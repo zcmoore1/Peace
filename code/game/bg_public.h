@@ -25,7 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // because games can change separately from the main system version, we need a
 // second version that must match between game and cgame
 
-#define	GAME_VERSION		BASEGAME "-24"
+#define	GAME_VERSION		BASEGAME "-25"
 
 #define	DEFAULT_GRAVITY		800
 #define	GIB_HEALTH			(-40)
@@ -808,6 +808,20 @@ void BG_BeginWeaponDraw(playerState_t *ps);
 // out (PM_Weapon_WeaponTimeAdjust, 5789dd, 578b55); only the first shot of a
 // pull clears it (PM_Weapon_StartFiring, 576fb0).
 #define PWF_PENDING_PULL 16
+// MW2's reload that took its gun's action delay. MW2 asks for a reload before
+// its hand step works the gun's action (PM_Weapon 44c4de, 44c571), so a reload
+// begun on the command a pump's or bolt's delay runs out, on a gun that owed it,
+// begins owing it: PM_SetWeaponReloadAddAmmoDelay arms its owed delay
+// (575cd9-575d43), and the reload's own delayed action runs on that same
+// command (FinishReloadStart 5783a9, FinishReload 578518 -> 576850). That pays
+// the action there and re-arms the reload's next delay from it: the first
+// round the action's rechamberBoltTime early (57691c-57697b), or, with no
+// round, the owed delay kept (5768ef-576900). MW2 nets the delay itself
+// (weaponDelay, 0x7422F0); this bit is that fact, set by PM_BeginReload and
+// read only in the reload's first segment (protocol 95). A reload that settles
+// its owed action later re-arms the same delay from that command:
+// playerState_t.reloadSettleClock keeps its reload clock.
+#define PWF_RELOAD_TOOK_DELAY 32
 // MW2's sprint time (player_sprintTime 4s; a start needs player_sprintMinTime
 // 1s left). Used while sprinting, refilled 1:1 while not (playerState_t.sprintUsed).
 #define BG_SPRINT_TIME        4000

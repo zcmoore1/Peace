@@ -41,7 +41,7 @@ command and back on the next, and the Fayde fires on the command after that.
 | plain refire, waiting for the pump/bolt | 960 ms | 944 ms |
 | no reload, NAC off the pump/bolt (close note) | 936 ms | 664 ms |
 | ...and swapping back | full pump | full bolt |
-| instant reload, NAC on the first round in | 608 ms | 1808 ms |
+| instant reload, NAC on the first round in | 616 ms | 1808 ms |
 | **instant reload, Y on the settle command: fastest NAC** | **464 ms** | **608 ms** |
 | ...and swapping back | full pump | full bolt |
 | instant reload, YY one command later: Fayde, fires at | 488 ms | 632 ms |
@@ -53,7 +53,11 @@ at 600) and the M300 `cheytac_mp` (the shot 50, the bolt 865 with its round 600
 into it, one magazine reload of 2267 with the magazine at 1799). The settle
 comes out at 449 ms into the SPAS reload (its pump's own 449, before the
 start's shell at 600) and 600 ms into the M300's (its bolt, before the
-magazine). The SPAS Fayde fires at 51% of a plain refire, as MW2's does.
+magazine). The reload's delayed action that pays it re-arms the first round
+from that command, the round's time less the action's (MW2's 0x576850, its
+overshoot dropped), so the SPAS's shell comes 151 ms after the settle, a
+command after an ordinary reload's at 8 ms, and the M300's magazine 1199 ms
+after it. The SPAS Fayde fires at 51% of a plain refire, as MW2's does.
 Retiming a gun's fire cycle or reload moves every row automatically. The two
 rows without a reload include MW2's READY command between the shot and its
 action: the shot ends READY on its last command and the pump or bolt starts

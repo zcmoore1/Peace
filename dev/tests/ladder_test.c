@@ -2544,6 +2544,46 @@ static void TestSFLadderLikePump(int dt) {
         CHECK(answers[0][phase][2] == answers[1][phase][2]);
     }
 }
+/* MW2's reload that takes its gun's action delay: +reload pressed on the
+ * command the pump's or bolt's close note crosses (C) begins a reload that pays
+ * the action there and arms its first round the action's delay early
+ * (0x576850): that round's command (D) is a delay command, so a ladder grabbed
+ * on it finishes its holster at once (MW2's path A, 0x579474 -> 0x57928C): the
+ * hands are empty on D, the round is lost and the action stays paid. Grabbed a
+ * command earlier, the holster runs its own time and nothing is loaded either.
+ * Every command from the tables: the reload's first segment (a magazine's loop
+ * where it has no start), its first round, and the action's delay. */
+static void TestGrabOnTheReloadsDelay(int dt) {
+    static const int guns[] = { WP_SHOTGUN, WP_M40A3 };
+    int g, early;
+    for (g = 0; g < 2; g++) for (early = 0; early < 2; early++) {
+        held_t h = Held(guns[g], dt);
+        int first = BG_WeaponReloadSegLength(h.gun, RSEQ_START) > 0 ? RSEQ_START : RSEQ_LOOP;
+        int round = Note(h.gun, first, WNOTE_MAG_IN), bolt = h.close - h.open, t, c, d, n = 0, ammo;
+        HeldShot(&h);
+        move.cmd.buttons = 0;
+        c = h.F + 1 + Commands(bolt, dt);
+        HeldTo(&h, &n, c - 1);
+        CHECK(ps.weaponstate == WEAPON_BOLTING && Owed(h.gun));
+        move.cmd.buttons = BUTTON_RELOAD; QuickTick(dt); ++n; move.cmd.buttons = 0;
+        CHECK(n == c && ps.weaponstate == WEAPON_RELOADING && (ps.weapFlags & PWF_RELOAD_TOOK_DELAY) && !Owed(h.gun));
+        ammo = ps.ammo[h.gun];
+        t = round - (bolt < round ? bolt : 1);
+        d = c + Commands(BG_ReloadTime(&ps, t > 1 ? t : 1), dt);
+        CHECK(d > c + 1);
+        HeldTo(&h, &n, d - 1 - early);
+        CHECK(ps.weaponstate == WEAPON_RELOADING && ps.ammo[h.gun] == ammo);
+        HeldGrab(&h, &n);
+        if (!early) {
+            CHECK(ps.weaponstate == WEAPON_LADDER && !Holstering() && ps.weapon == h.gun);
+        } else {
+            CHECK(ps.weaponstate == WEAPON_DROPPING && Holstering() && ps.weaponTime == BG_LADDER_DROP_TIME);
+            HeldTo(&h, &n, n + Commands(BG_LADDER_DROP_TIME, dt));
+            CHECK(ps.weaponstate == WEAPON_LADDER);
+        }
+        CHECK(ps.ammo[h.gun] == ammo && !Owed(h.gun) && fired[h.gun] == 1);
+    }
+}
 /* The lock needs a round in the clip (0x578AD0-0x578AE1). The SPAS's last
  * round fired and the trigger never let go: the dry fire keeps the gun up on
  * the ladder until its time runs out (MW2's gate, 0x578C31), then the holster
@@ -2623,6 +2663,7 @@ int main(void) {
         TestHeldTriggerGrab(steps[i]);
         TestHeldTriggerHolster(steps[i]);
         TestHeldTriggerBurst(steps[i]);
+        TestGrabOnTheReloadsDelay(steps[i]);
         TestBottomExit(steps[i]);
         TestPredictionReplay(steps[i]);
     }

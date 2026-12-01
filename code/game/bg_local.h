@@ -81,6 +81,12 @@ typedef struct {
 	// equipment) ends on this command.
 	qboolean	delayedAction;
 	qboolean	recoveryEnds;
+	// actionOwed: the gun in hand owed its pump or bolt as the command's checks
+	// began (MW2's needsRechamber, which its reload check, 44c4de, still finds
+	// set on the command the action's delay runs out: its hand step, 44c571,
+	// pays it after). With delayedAction, a reload begun on this command takes
+	// that delay as its own (PM_BeginReload).
+	qboolean	actionOwed;
 	// burstPending: MW2's BurstFirePending (576a70) as PM_Weapon asks it once
 	// a Pmove step, after the time step and before its checks (44c444-44c4b3): a
 	// burst is under way and none of the checks is run.

@@ -4603,6 +4603,7 @@ void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
 	ps->weaponAction = 0;
 	ps->weaponDraw = 0;
 	ps->weapFlags = 0;
+	ps->reloadSettleClock = 0;
 	ps->stats[STAT_UNCHAMBERED] = 0;
 	ps->pickupTarget = ENTITYNUM_NONE;
 	ps->pickupSerial = ps->pickupTime = ps->pickupHeld = ps->pickupSlot = 0;
@@ -4615,6 +4616,21 @@ PM_BeginReload
 Reload always starts from scratch - there is no partial reload to resume.
 Starts at the first segment with the anim clock at 0; the notes and the segment
 runner do the rest.
+
+MW2 asks for a reload before its hand step works the gun's action (PM_Weapon,
+44c4de, then 44c571). So a reload begun on the command the gun's pump or bolt
+delay runs out (pml.delayedAction), on a gun that owed that action as the
+command began (pml.actionOwed), begins owing it: PM_SetWeaponReloadAddAmmoDelay
+arms the reload's owed delay (575cd9-575d43), and the reload's own delayed
+action runs on this same command, the delay having run out on it
+(FinishReloadStart 5783a9, FinishReload 578518 -> 576850). It pays the action
+here (5768c5, its event 5768d8) and arms the reload's next delay from this
+command: the reload takes the action's delay as its own (PWF_RELOAD_TOOK_DELAY:
+PM_ReloadNoteTime, PM_ReloadSettleCrossed). Step 4 has paid the action already
+where its close note crossed on this command; where the held trigger's lock
+ended the action at the top of it the close note paid nothing
+(PM_WeaponTimeAdjust), and the reload pays it here. Nothing else is asked: the
+clock still starts from 0, and whatever the reload begins out of is abandoned.
 ===============
 */
 static void PM_BeginReload( void ) {
@@ -4626,7 +4642,15 @@ static void PM_BeginReload( void ) {
 	// MW2's PM_BeginWeaponReload starts a new pull of the trigger (575efe) and
 	// a reload that nothing has asked to stop (PM_SetReloadingState).
 	pm->ps->weaponShotCount = 0;
-	pm->ps->weapFlags     &= ~PWF_RELOAD_INTERRUPT;
+	pm->ps->weapFlags     &= ~( PWF_RELOAD_INTERRUPT | PWF_RELOAD_TOOK_DELAY );
+	pm->ps->reloadSettleClock = 0;
+	if ( pml.delayedAction && pml.actionOwed ) {
+		pm->ps->weapFlags |= PWF_RELOAD_TOOK_DELAY;
+		if ( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << pm->ps->weapon ) ) {
+			pm->ps->stats[STAT_UNCHAMBERED] &= ~( 1 << pm->ps->weapon );
+			PM_AddEvent( EV_WEAPON_NOTETRACK );
+		}
+	}
 	PM_StartTorsoAnim( TORSO_GESTURE );
 	// The sound belongs to WNOTE_MAG_OUT, not to starting the reload.
 }
@@ -4831,6 +4855,111 @@ static int PM_ReloadFirstSeq( int weapon ) {
 	return BG_WeaponReloadSegLength( weapon, RSEQ_START ) > 0 ? RSEQ_START : RSEQ_LOOP;
 }
 
+// Whether the reload is in its first segment (the start of no length on the
+// reload's first command included).
+static qboolean PM_InReloadFirstSegment( void ) {
+	return pm->ps->weaponAnimSeq == RSEQ_START ||
+		pm->ps->weaponAnimSeq == PM_ReloadFirstSeq( pm->ps->weapon );
+}
+
+/*
+===============
+PM_ActionBoltTime
+
+The gun's action delay: its fire clip from the open note to the close note,
+MW2's rechamberBoltTime as the rechamber arms it (575bd8-575c03: 0 armed as 1,
+as the table carries it), or -1 for a gun with no action to work.
+===============
+*/
+static int PM_ActionBoltTime( int weapon ) {
+	const bg_weaponNote_t *n;
+	int open = 0, close = -1;
+
+	if ( weapon < 0 || weapon >= MAX_WEAPONS || BG_WeaponFireLength( weapon ) <= 0 ) {
+		return -1;
+	}
+	for ( n = bg_weaponFire[weapon].notes; n->note != WNOTE_NONE; n++ ) {
+		if ( n->note == WNOTE_BOLT_OPEN ) open = n->time;
+		if ( n->note == WNOTE_BOLT_CLOSED ) close = n->time;
+	}
+	return close > open ? close - open : -1;
+}
+
+// The reload's first round: the first WNOTE_MAG_IN of its first segment (MW2's
+// reloadStartAddTime with reloadStartAdd, or a magazine's reloadAddTime), or
+// NULL for a first segment that loads nothing.
+static const bg_weaponNote_t *PM_ReloadFirstRound( int weapon ) {
+	const bg_weaponNote_t *n;
+
+	for ( n = PM_SegNotes( weapon, PM_ReloadFirstSeq( weapon ) ); n->note != WNOTE_NONE; n++ ) {
+		if ( n->note == WNOTE_MAG_IN ) {
+			return n;
+		}
+	}
+	return NULL;
+}
+
+// The delay MW2's reload delayed action re-arms for the first round
+// (57691c-57697b): the round's time t less the action's bolt, or less 1 where
+// the bolt is not shorter than the round's; never under 1 (576976).
+static int PM_ReloadRearm( int t, int bolt ) {
+	t -= bolt < t ? bolt : 1;
+	return t < 1 ? 1 : t;
+}
+
+/*
+===============
+PM_ReloadNoteTime
+
+Where a note of the playing segment lands on its clock: a fire clip's and the
+SF's at their authored times, a reload's retimed by its perks (BG_ReloadTime).
+
+The first round of the reload's first segment, on a gun with an action, is
+MW2's reload delayed action's when the reload owed that action (576850): run
+on the command the delay it was armed with runs out, it pays the action and
+re-arms the delay as the round's time less the action's (57691c-57697b:
+MW2's rechamberBoltTime as its weapon file has it, or 1 where that is not
+less than the round's), counted from that command, its overshoot dropped
+(578b89-578b9c). A reload that took its gun's delay (PWF_RELOAD_TOOK_DELAY,
+PM_BeginReload) ran it on its first command, clock 0, so its round comes the
+action's delay early; one that settled its owed action later (the settle
+point, PM_ReloadSettleCrossed) ran it on that command, whose clock step 4
+keeps (reloadSettleClock), so its round comes that long after it. Until it
+has run, the reload's delay is the settle's, not the round's (575cd9-575d43),
+so the round is not on the clock at all. Neither lives past the first segment.
+A round re-armed to come before the next command comes on it (MW2 loads it at
+once, 576976: no gun has one). Scaled once, after that, as the settle point
+is. Every reader of a note's time asks here, so the round releases the lock,
+is a delay command and fills the magazine where it lands.
+===============
+*/
+static int PM_ReloadNoteTime( const bg_weaponNote_t *n ) {
+	int t = n->time, bolt;
+
+	if ( pm->ps->weaponAnimSeq >= ASEQ_FIRE ) {
+		return t;
+	}
+	if ( n != PM_ReloadFirstRound( pm->ps->weapon ) || ( bolt = PM_ActionBoltTime( pm->ps->weapon ) ) < 0 ) {
+		return BG_ReloadTime( pm->ps, t );
+	}
+	// The re-arm subtracts rechamberBoltTime as the weapon file has it. The
+	// table carries a 0 there as a 1ms bolt (the rechamber arms 0 as 1,
+	// 575bd8-575c03; PM_ActionBoltTime), and that 0 subtracts nothing.
+	if ( bolt == 1 ) {
+		bolt = 0;
+	}
+	if ( pm->ps->weapFlags & PWF_RELOAD_TOOK_DELAY ) {
+		return BG_ReloadTime( pm->ps, PM_ReloadRearm( t, bolt ) );
+	}
+	if ( pm->ps->reloadSettleClock > 0 ) {
+		return pm->ps->reloadSettleClock + BG_ReloadTime( pm->ps, PM_ReloadRearm( t, bolt ) );
+	}
+	if ( PM_InReloadFirstSegment() && ( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << pm->ps->weapon ) ) ) {
+		return 0x7fffffff;	// owed: not on this clock until the settle has run
+	}
+	return BG_ReloadTime( pm->ps, t );
+}
+
 /*
 ===============
 PM_ReloadSettleCrossed
@@ -4842,35 +4971,37 @@ starts on such a gun, the action is settled after the gun's OWN action length
 counted on the reload's clock, but never later than the reload's first
 segment's first round or its end (MW2 arms it in RELOAD_START and in
 RELOADING alike, 575c50). Derived from the gun's tables; no time is written
-here.
+here. Where it pays the action, step 4 keeps the reload clock of that command
+(reloadSettleClock), from which MW2 re-arms the delay for the first round
+(576850; PM_ReloadNoteTime).
+
+A reload that took its gun's delay (PWF_RELOAD_TOOK_DELAY) has paid the action
+on its first command already. With a round to come, MW2 re-armed the delay for
+it (PM_ReloadNoteTime) and there is nothing here. A first segment with no
+round keeps the delay it was armed with (5768ef-576900): it runs out at the
+same point, a delay command with nothing left to pay.
 
 True on the command the reload clock crosses that point.
 ===============
 */
 static qboolean PM_ReloadSettleCrossed( int oldElapsed ) {
-	int weapon = pm->ps->weapon, open = 0, close = -1, add = -1, cap, t, first;
-	const bg_weaponNote_t *n;
+	int weapon = pm->ps->weapon, cap, t;
+	const bg_weaponNote_t *round;
 
-	first = PM_ReloadFirstSeq( weapon );
-	if ( ( pm->ps->weaponAnimSeq != RSEQ_START && pm->ps->weaponAnimSeq != first ) ||
-	     pm->ps->weaponAnimTime < 0 || oldElapsed < 0 ||
-	     BG_WeaponFireLength( weapon ) <= 0 ||
-	     !( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << weapon ) ) ) {
+	if ( !PM_InReloadFirstSegment() || pm->ps->weaponAnimTime < 0 || oldElapsed < 0 ||
+	     ( t = PM_ActionBoltTime( weapon ) ) < 0 ) {
 		return qfalse;
 	}
-	for ( n = bg_weaponFire[weapon].notes; n->note != WNOTE_NONE; n++ ) {
-		if ( n->note == WNOTE_BOLT_OPEN ) open = n->time;
-		if ( n->note == WNOTE_BOLT_CLOSED ) close = n->time;
-	}
-	for ( n = PM_SegNotes( weapon, first ); n->note != WNOTE_NONE; n++ ) {
-		if ( n->note == WNOTE_MAG_IN && add < 0 ) add = n->time;
-	}
-	if ( close <= open ) {
+	round = PM_ReloadFirstRound( weapon );
+	if ( pm->ps->weapFlags & PWF_RELOAD_TOOK_DELAY ) {
+		if ( round ) {
+			return qfalse;
+		}
+	} else if ( !( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << weapon ) ) ) {
 		return qfalse;
 	}
-	cap = BG_WeaponReloadSegLength( weapon, first );
-	if ( add >= 0 && add < cap ) cap = add;
-	t = close - open;
+	cap = BG_WeaponReloadSegLength( weapon, PM_ReloadFirstSeq( weapon ) );
+	if ( round && round->time < cap ) cap = round->time;
 	if ( t > cap ) t = cap;
 	t = BG_ReloadTime( pm->ps, t );
 	return oldElapsed < t && pm->ps->weaponAnimTime >= t;
@@ -4895,7 +5026,7 @@ static qboolean PM_RunWeaponNotes( int oldElapsed, int newElapsed ) {
 	n = PM_SegNotes( pm->ps->weapon, pm->ps->weaponAnimSeq );
 
 	for ( ; n->note != WNOTE_NONE; n++ ) {
-		int noteTime = pm->ps->weaponAnimSeq >= ASEQ_FIRE ? n->time : BG_ReloadTime(pm->ps, n->time);
+		int noteTime = PM_ReloadNoteTime( n );
 		if ( !( oldElapsed < noteTime && newElapsed >= noteTime ) ) {
 			continue;
 		}
@@ -4982,7 +5113,7 @@ static qboolean PM_WeaponDelayEnds( int oldElapsed ) {
 		return qfalse;
 	}
 	for ( n = PM_SegNotes( pm->ps->weapon, pm->ps->weaponAnimSeq ); n->note != WNOTE_NONE; n++ ) {
-		int noteTime = pm->ps->weaponAnimSeq >= ASEQ_FIRE ? n->time : BG_ReloadTime( pm->ps, n->time );
+		int noteTime = PM_ReloadNoteTime( n );
 		if ( ( n->note == WNOTE_MAG_IN || n->note == WNOTE_BOLT_CLOSED ) &&
 		     oldElapsed < noteTime && pm->ps->weaponAnimTime >= noteTime ) {
 			return qtrue;
@@ -5076,6 +5207,10 @@ static void PM_AdvanceReloadSegments( qboolean attackPressed ) {
 			// by (578b71) and PM_SetReloadingState gives the next its whole
 			// time (575e20). (A magazine's reload is one segment.)
 			pm->ps->weaponAnimTime = 0;
+			// The first segment is over: a delay its reload took, or re-armed
+			// from its settle, is behind it.
+			pm->ps->weapFlags &= ~PWF_RELOAD_TOOK_DELAY;
+			pm->ps->reloadSettleClock = 0;
 		}
 		// The trigger down as a start or a pass ends asks the reload to stop.
 		if ( rl->interruptible && attack && pm->ps->weaponAnimSeq != RSEQ_END ) {
@@ -5114,7 +5249,8 @@ static void PM_AdvanceReloadSegments( qboolean attackPressed ) {
 			pm->ps->weaponstate    = WEAPON_READY;
 			pm->ps->weaponAnimTime = -1;
 			pm->ps->weaponAnimSeq  = RSEQ_START;
-			pm->ps->weapFlags     &= ~PWF_RELOAD_INTERRUPT;
+			pm->ps->weapFlags     &= ~( PWF_RELOAD_INTERRUPT | PWF_RELOAD_TOOK_DELAY );
+			pm->ps->reloadSettleClock = 0;
 			PM_StartTorsoAnim( TORSO_STAND );
 			return;
 		}
@@ -6283,6 +6419,8 @@ static void PM_Weapon( void ) {
 	qboolean reload;
 	qboolean chamberClosed = qfalse;
 	qboolean reloadSettled = qfalse;
+	qboolean paid = qfalse;
+	qboolean actionEnded = qfalse;
 	qboolean yyReturned = qfalse;
 	int buttons = (pm->ps->pm_flags & PMF_FROZEN) ? pm_rawButtons : pm->cmd.buttons;
 	qboolean selectorPress = (pm->cmd.buttons & BUTTON_SELECTFIRE) && !(pm->ps->weapFlags & PWF_SELECTOR_HELD);
@@ -6404,9 +6542,12 @@ static void PM_Weapon( void ) {
 		pm->ps->weaponTime -= pml.msec;
 	}
 	// Only a reload is ever asked to stop (MW2's two INTERUPT states are
-	// reload states): whatever took the gun out of one ended the request.
+	// reload states): whatever took the gun out of one ended the request, and
+	// the delay it took or re-armed (MW2's weaponDelay is a reload's only in a
+	// reload state).
 	if ( pm->ps->weaponstate != WEAPON_RELOADING ) {
-		pm->ps->weapFlags &= ~PWF_RELOAD_INTERRUPT;
+		pm->ps->weapFlags &= ~( PWF_RELOAD_INTERRUPT | PWF_RELOAD_TOOK_DELAY );
+		pm->ps->reloadSettleClock = 0;
 	}
 
 	// MW2 counts a cooking grenade down here, after the timers and before
@@ -6432,6 +6573,10 @@ static void PM_Weapon( void ) {
 	// state (578b7b, after the lock): Peace's delays are on the anim clock,
 	// which the lock's end of an action stops, so it is read before the lock.
 	pml.delayedAction = PM_WeaponDelayEnds( oldElapsed );
+	// The debt MW2's reload check finds (needsRechamber): its hand step pays it
+	// after every check of the command, and step 4 here after the transitions.
+	pml.actionOwed = pm->ps->weapon > WP_NONE && pm->ps->weapon < MAX_WEAPONS &&
+		( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << pm->ps->weapon ) ) != 0;
 	PM_WeaponTimeAdjust( oldWeaponTime );
 	// The ladder left with its holster unfinished: an ordinary drop from here,
 	// before any check reads it (MW2's change check finds no PMF_LADDER, 578c72).
@@ -6661,6 +6806,7 @@ static void PM_Weapon( void ) {
 	//    the gun on its command (the SF NAC) left the mode as it was, and
 	//    one a command later keeps it (owner's rule: the SF is a bolt).
 	if ( chamberClosed || reloadSettled ) {
+		paid = ( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << pm->ps->weapon ) ) != 0;
 		pm->ps->stats[STAT_UNCHAMBERED] &= ~( 1 << pm->ps->weapon );
 	}
 	if ( chamberClosed && BG_IS_SELECT_SEQ( pm->ps->weaponAnimSeq ) ) {
@@ -6668,7 +6814,12 @@ static void PM_Weapon( void ) {
 		if ( pm->ps->weaponAnimSeq == ASEQ_SELECT_AUTO ) *flags |= BG_GUN_AUTO;
 		else *flags &= ~BG_GUN_AUTO;
 	}
-	if ( reloadSettled ) {
+	// MW2 raises the reload delayed action's event only for an action it pays
+	// (5768d8); the delay a reload kept after taking it pays nothing. Where it
+	// pays, it re-arms the delay for the first round from this command
+	// (57691c-57697b), whose reload clock is kept for it (PM_ReloadNoteTime).
+	if ( reloadSettled && paid ) {
+		pm->ps->reloadSettleClock = pm->ps->weaponAnimTime;
 		PM_AddEvent( EV_WEAPON_NOTETRACK );
 	}
 	if ( pm->ps->pm_flags & PMF_PENDING_MAG ) {
@@ -6688,16 +6839,18 @@ static void PM_Weapon( void ) {
 	//     still has to play. Same shape as advancing a reload segment. The
 	//     SF ends here too, at its own segment's length
 	//     (BG_ActionLength), and its last command goes on as a bolt's does: a
-	//     reload or the trigger asked for on it is taken on it. Ended
-	//     with the trigger still down from the shot, the gun was made READY
-	//     under MW2's lock at the top of this command (FinishRechamber with
-	//     weaponTime 1, 578b06-578b0f; PM_WeaponTimeAdjust) and never gets
-	//     here: step 5 holds it, and it fires nothing until the trigger is
-	//     let go.
+	//     reload or the trigger asked for on it is taken on it, unless its
+	//     close note crossed on that same command (below, after step 4e).
+	//     Ended with the trigger still down from the shot, the gun was made
+	//     READY under MW2's lock at the top of this command (FinishRechamber
+	//     with weaponTime 1, 578b06-578b0f; PM_WeaponTimeAdjust) and never
+	//     gets here: step 5 holds it, and it fires nothing until the trigger
+	//     is let go.
 	if ( pm->ps->weaponstate == WEAPON_BOLTING && pm->ps->weaponAnimTime >= 0 &&
 	     pm->ps->weaponAnimTime >= BG_ActionLength( pm->ps ) ) {
 		pm->ps->weaponstate    = WEAPON_READY;
 		pm->ps->weaponAnimTime = -1;
+		actionEnded = qtrue;
 	}
 
 	// 4d. The mirror of 4c. A gun sitting READY with its action still open has
@@ -6747,6 +6900,20 @@ static void PM_Weapon( void ) {
 	       ( ( pm->ps->weaponstate == WEAPON_BOLTING || pm->ps->weaponstate == WEAPON_READY ) &&
 	         pm->ps->ammo[pm->ps->weapon] <= 0 ) ) ) {
 		PM_BeginReload();
+		return;
+	}
+
+	//     The close note and the action's end in one Pmove step (a tail after
+	//     the note no longer than the step: the SPAS's 18ms, or a hitch), the
+	//     trigger let go: the command is over, and a trigger pressed on it
+	//     fires on the next. MW2's CheckForRechamber pays the action on the
+	//     command its delay runs out, finds its time run out too, finishes the
+	//     rechamber and returns 1 for the delay (575abd-575acc, 575b07,
+	//     575b51-575b6b), and its hand step returns before its fire check
+	//     (57946e). The reload above is still taken: MW2's reload check comes
+	//     first (44c4de). Held from the shot, the lock ended the action at the
+	//     top of the command instead (PM_WeaponTimeAdjust).
+	if ( chamberClosed && actionEnded ) {
 		return;
 	}
 

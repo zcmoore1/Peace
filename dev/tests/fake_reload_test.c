@@ -52,8 +52,10 @@
  * an internet client a snapshot every 50ms (sv_onlineGame 0) and
  * FAKERELOAD_HOSTHOLD=0 gives ioquake3's own host, which read its snapshots
  * without the held frame.
- * FAKERELOAD_SKREE=check runs the skree's checks alone (Skrees, below). */
+ * FAKERELOAD_SKREE=check runs the skree's checks alone (Skrees, below).
+ * FAKERELOAD_MNAC=check runs the M NAC's checks alone (MNacs, below). */
 #include "../../code/qcommon/q_shared.h"
+#include "../../code/qcommon/qcommon.h"
 #include "../../code/game/bg_public.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -157,6 +159,8 @@ static int clSeen;						/* the client has seen the gun go away */
 static int onlineGame = 1;				/* sv_onlineGame; FAKERELOAD_ONLINEGAME in the print modes */
 static int ownHost;						/* this run's client is the server's own host */
 static int lastSnapTime;				/* the server's lastSnapshotTime for its one client */
+static int codecSnapshots;				/* snapshots cross the real playerstate codec (MNacs) */
+cvar_t *cl_shownet;						/* msg.c's */
 /* SV_ClientSnapshotMsec, on the server's frames: what an internet client waits. */
 static int RemoteInterval(void) {
 	int msec = onlineGame ? 100 : 50;
@@ -178,7 +182,7 @@ static int otherPartial;				/* the slot-1 gun's magazine is not full (the skree)
  * gun's action closed, its magazine), and the client's frame that built it
  * (prediction, the picture, and the time of the last command its base had
  * run). */
-typedef struct { int ran, weapon, state, closed, ammo; } svCmd_t;
+typedef struct { int ran, weapon, state, closed, ammo, took; } svCmd_t;
 typedef struct {
 	int predWeapon, predState, predTime, picWeapon, picState, detached, baseTime;
 	int moveDrop, moveDraw, moveReturn;	/* the move layer drawn: the drop clip, a draw clip, easing home */
@@ -241,6 +245,7 @@ static void RunOnServer(int index) {
 		BG_GetSlot(&svPs, SLOT_PRIMARY, &g);
 		svAt[index].ran = 1; svAt[index].weapon = svPs.weapon; svAt[index].state = svPs.weaponstate;
 		svAt[index].closed = ActionClosed(&svPs); svAt[index].ammo = g.ammo;
+		svAt[index].took = ( svPs.weapFlags & PWF_RELOAD_TOOK_DELAY ) != 0;
 	}
 	if (curNow >= recordFrom) {	/* every command, so a one-command shot is seen */
 		if (svPs.weapon == GUN && svPs.ammo[GUN] < rounds) {	/* a round left the magazine */
@@ -363,6 +368,14 @@ static int Snapshot(void) {
 	if (!ownHost && lastSnapTime && levelTime - lastSnapTime < RemoteInterval()) return -1;
 	lastSnapTime = levelTime;
 	sq[sqTail].arrive = PENDING; sq[sqTail].serverTime = levelTime; sq[sqTail].ps = svPs;
+	if (codecSnapshots) {	/* what a real client gets: the playerstate through the real codec */
+		static byte data[MAX_MSGLEN];
+		msg_t msg; playerState_t zero;
+		memset(&zero, 0, sizeof(zero));
+		MSG_Init(&msg, data, sizeof(data)); MSG_WriteDeltaPlayerstate(&msg, &zero, &svPs);
+		CHECK(!msg.overflowed); MSG_BeginReading(&msg);
+		MSG_ReadDeltaPlayerstate(&msg, &zero, &sq[sqTail].ps);
+	}
 	return sqTail++;
 }
 
@@ -2245,6 +2258,221 @@ static void Skrees(void) {
 	startShift = 0;
 }
 
+/* The owner's M NAC and C NAC, end to end. MW2 asks for a reload before its
+ * hand step works the pump or bolt (PM_Weapon 44c4de, 44c571), so X down on
+ * the command before the close note's (C) begins a reload on C that pays the
+ * action there and takes its delay as its own: the reload's first round comes
+ * the action's delay early (576850), and a Y first seen on that round's
+ * command (D) is an instant swap, the action paid and the round lost. The
+ * client never has X's bit (only the server's use step sets it): until its
+ * prediction's base has run C it predicts the plain close on C and the gun
+ * READY at the action's end (E), so the trigger pressed on the first command
+ * it fires on (F: E, or E+1 where the close note and the end are one command,
+ * MW2's CheckForRechamber returning 1 there, 575b51-575b6b) fires a shot only
+ * the client sees (the owner's M NAC); without it, the same swap with no shot
+ * (his C NAC). +reload on C is the same on the server, and predicted exactly.
+ * Every snapshot crosses the real playerstate codec here, so prediction's base
+ * carries the reload's taken delay (PWF_RELOAD_TOOK_DELAY) as a real client's
+ * does. Nothing in the game names any of it.
+ *
+ * At every snapshot phase, on your own host and with 100ms of ping, at 8, 16
+ * and 33ms commands, the SPAS and the M300, each command counted from the
+ * action's and found by running the phase:
+ *  - the server, whatever the trigger: the reload on C, taking the delay; D on
+ *    the command its clock reaches the first round less the action's delay
+ *    (the tables, BG_ReloadTime); Y on D the next gun on D, the action paid,
+ *    nothing loaded; one shot fired in all;
+ *  - the client: every frame whose base has run X's command predicts what
+ *    the server did (the use bit, or after C the reload's taken delay, came
+ *    with the base), and no frame before it predicts a reload; without the
+ *    trigger no shot is predicted, with it on F the shot the server never
+ *    fires, exactly where the base had not run X's command by F;
+ *  - the picture: the next gun not before D, and once drawn never left; it
+ *    never draws a reload prediction never had (Run1), and the run ends on
+ *    prediction, converged;
+ *  - +reload on C, the trigger on F: the same server, and a prediction that
+ *    never differs from it, never detached; X with Y on C: the plain NAC on
+ *    both sides, the action owed and nothing reloaded.
+ * What the picture draws frame by frame (the fake shot, the reload's start,
+ * the gun going down, the next gun) is counted and printed.
+ *
+ * FAKERELOAD_MNAC=check runs these checks alone. */
+static const struct { int weapon; const char *name; } mnacGuns[] = {
+	{ WP_SHOTGUN, "SPAS pump" },
+	{ WP_M40A3, "M300 bolt" }
+};
+/* The shot on the frame at `at`; `button` down on command x alone (NONE: none);
+ * Y first seen on command y (NONE: none); the trigger again on command rt
+ * (NONE: none); every command counted from the shot's. */
+static void MNacRun(int r, int at, int button, int x, int y, int rt) {
+	script_t s = Script(ACT_NONE, button);
+	s.fireAt = 0; s.fireLen = CL_FRAME;
+	if (x != NONE) { s.reloadAt = x * CL_FRAME; s.reloadLen = CL_FRAME; }
+	if (y != NONE) s.swapAt = (y - 1) * CL_FRAME;
+	if (rt != NONE) { s.fire2At = rt * CL_FRAME; s.fire2Len = CL_FRAME; }
+	Run(rtts[r], &s, at);
+}
+typedef struct { int at, a, S, C, E, F, D; } mnacPhase_t;
+/* The reload's first round less the action's delay (or 1 where that is not
+ * less), never under 1, on the reload clock (BG_ReloadTime): MW2's 576850,
+ * which subtracts rechamberBoltTime as the weapon file has it (the table
+ * carries a 0 as a 1ms bolt). */
+static int MNacDelay(void) {
+	int open = FakeReloadNoteTime(GUN, ASEQ_FIRE, WNOTE_BOLT_OPEN), close = FakeReloadNoteTime(GUN, ASEQ_FIRE, WNOTE_BOLT_CLOSED);
+	int first = BG_WeaponReloadSegLength(GUN, RSEQ_START) > 0 ? RSEQ_START : RSEQ_LOOP;
+	int round = FakeReloadNoteTime(GUN, first, WNOTE_MAG_IN), bolt = close - open, t;
+	CHECK(open > 0 && close > open && round > 0);
+	if (bolt == 1) bolt = 0;
+	t = round - (bolt < round ? bolt : 1);
+	return BG_ReloadTime(&svPs, t > 1 ? t : 1);
+}
+/* The phase's landmarks, from the shot alone (S, C, E: the action's first
+ * command, its close note's, its end's; F the first a pressed trigger fires
+ * on) and from X down on C-1 alone (D). */
+static mnacPhase_t MNacPhase(int r, int shift) {
+	mnacPhase_t p;
+	int i, c, wait;
+	p.at = BurstAt(r, shift);
+	MNacRun(r, p.at, X, NONE, NONE, NONE);
+	p.a = ActionIdx();
+	CHECK(p.a != NONE && O.converged && !O.svReload && !O.predReload && !O.detachedMs && O.svShots == 1);
+	p.S = p.C = p.E = p.D = NONE;
+	for (i = p.a; i < numCmds && p.E == NONE; i++) {
+		if (!svAt[i].ran) continue;
+		if (p.S == NONE && svAt[i].state == WEAPON_BOLTING) p.S = i - p.a;
+		if (p.S != NONE && p.C == NONE && svAt[i].closed) p.C = i - p.a;
+		if (p.S != NONE && svAt[i].state == WEAPON_READY) p.E = i - p.a;
+	}
+	CHECK(p.S != NONE && p.C != NONE && p.E != NONE && p.S < p.C && p.C <= p.E);
+	/* a trigger pressed on the action's last command fires on it, unless its
+	 * close note crossed on it too: then on the next */
+	p.F = p.E + (p.C == p.E);
+	MNacRun(r, p.at, X, NONE, NONE, p.F);
+	CHECK(ActionIdx() == p.a && O.svShots == 2 && O.svRoundCmd[1] == cmds[p.a + p.F].serverTime);
+	if (p.F > p.E) {
+		MNacRun(r, p.at, X, NONE, NONE, p.E);
+		CHECK(ActionIdx() == p.a && O.svShots == 1);
+	}
+	MNacRun(r, p.at, X, p.C - 1, NONE, NONE);
+	CHECK(ActionIdx() == p.a && O.svReload && O.converged && O.svShots == 1);
+	c = p.a + p.C;
+	CHECK(svAt[c - 1].state == WEAPON_BOLTING && !svAt[c - 1].closed);
+	CHECK(svAt[c].state == WEAPON_RELOADING && svAt[c].took && svAt[c].closed && svAt[c].ammo == startAmmo - 1);
+	for (i = c + 1; i < numCmds && svAt[i].ran && svAt[i].ammo == svAt[c].ammo; i++)
+		CHECK(svAt[i].state == WEAPON_RELOADING);
+	CHECK(i < numCmds && svAt[i].ran && svAt[i].ammo > svAt[c].ammo);
+	p.D = i - p.a;
+	/* on the command the reload's clock reaches the round less the delay */
+	wait = MNacDelay();
+	CHECK(cmds[p.a + p.D].serverTime - cmds[c].serverTime >= wait);
+	CHECK(cmds[p.a + p.D - 1].serverTime - cmds[c].serverTime < wait);
+	return p;
+}
+typedef struct { int fakeShot, firePicMs, reloadPic, dropPic, nextLate; } mnac_t;
+/* What every run of X down on C-1 (or +reload on C) and Y first seen on D obeys. */
+static mnac_t MNacRules(const mnacPhase_t *p, int exact) {
+	mnac_t q;
+	int i, c = p->a + p->C, d = p->a + p->D, next = NONE, xTime = cmds[c - 1].serverTime;
+	bg_weaponInstance_t g;
+	memset(&q, 0, sizeof(q));
+	/* the server */
+	CHECK(ActionIdx() == p->a && O.svShots == 1 && O.converged && svPs.weapon == OTHER_GUN);
+	CHECK(svAt[c].state == WEAPON_RELOADING && svAt[c].took && svAt[c].closed);
+	CHECK(svAt[d - 1].weapon == GUN && svAt[d - 1].state == WEAPON_RELOADING);
+	CHECK(svAt[d].weapon == OTHER_GUN && svAt[d].state == WEAPON_RAISING);
+	BG_GetSlot(&svPs, SLOT_PRIMARY, &g);
+	CHECK(ActionClosed(&svPs) && g.ammo == startAmmo - 1);
+	/* the client */
+	for (i = p->a; i < numCmds; i++) {
+		if (!svAt[i].ran) continue;
+		if (clAt[i].baseTime >= xTime || exact) {
+			CHECK(clAt[i].predWeapon == svAt[i].weapon && clAt[i].predState == svAt[i].state);
+		} else {
+			CHECK(clAt[i].predState != WEAPON_RELOADING);
+		}
+		if (i > p->a + p->S && clAt[i].predWeapon == GUN && clAt[i].predState == WEAPON_FIRING) q.fakeShot = 1;
+		if (i > p->a + p->S && clAt[i].picWeapon == GUN && clAt[i].picState == WEAPON_FIRING) q.firePicMs += CL_FRAME;
+		if (clAt[i].picWeapon == GUN && clAt[i].picState == WEAPON_RELOADING) q.reloadPic = 1;
+		if (next == NONE && clAt[i].picWeapon == GUN && clAt[i].picState == WEAPON_DROPPING) q.dropPic = 1;
+		if (next == NONE && clAt[i].picWeapon == OTHER_GUN) next = i;
+		if (next != NONE) CHECK(clAt[i].picWeapon == OTHER_GUN);
+	}
+	CHECK(next != NONE && next >= d);
+	q.nextLate = (next - d) * CL_FRAME;
+	if (exact) CHECK(!O.detachedMs && !q.fakeShot);
+	return q;
+}
+static void MNacsAt(int frame) {
+	int g, r;
+	SetFrame(frame);
+	for (g = 0; g < (int)ARRAY_LEN(mnacGuns); g++) for (r = 0; r <= 2; r += 2) {
+		int shift, span = BurstSpan(r), step = BurstStep(r), n = 0, fakes = 0, reloads = 0, drops = 0;
+		int lateMin = 1 << 30, lateMax = -1, fireMin = 1 << 30, fireMax = -1, dMin = 1 << 30, dMax = -1, eMin = 1 << 30, eMax = -1;
+		int fMin = 1 << 30, fMax = -1;
+		GUN = mnacGuns[g].weapon;
+		for (shift = 0; shift < span; shift += step) {
+			mnacPhase_t p = MNacPhase(r, shift);
+			mnac_t q;
+			n++;
+			if (p.D - p.C < dMin) dMin = p.D - p.C;
+			if (p.D - p.C > dMax) dMax = p.D - p.C;
+			if (p.E - p.C < eMin) eMin = p.E - p.C;
+			if (p.E - p.C > eMax) eMax = p.E - p.C;
+			if (p.F - p.C < fMin) fMin = p.F - p.C;
+			if (p.F - p.C > fMax) fMax = p.F - p.C;
+			/* the C NAC: no trigger */
+			MNacRun(r, p.at, X, p.C - 1, p.D, NONE);
+			q = MNacRules(&p, 0);
+			CHECK(!q.fakeShot && !q.firePicMs);
+			if (q.reloadPic) reloads++;
+			if (q.dropPic) drops++;
+			if (q.nextLate < lateMin) lateMin = q.nextLate;
+			if (q.nextLate > lateMax) lateMax = q.nextLate;
+			/* the M NAC: the trigger on F */
+			MNacRun(r, p.at, X, p.C - 1, p.D, p.F);
+			q = MNacRules(&p, 0);
+			/* a shot only the client fires: predicted wherever the base had not run X's command by F */
+			if (q.fakeShot) {
+				fakes++;
+				CHECK(q.firePicMs > 0);
+				if (q.firePicMs < fireMin) fireMin = q.firePicMs;
+				if (q.firePicMs > fireMax) fireMax = q.firePicMs;
+			}
+			CHECK(q.fakeShot == (clAt[p.a + p.F].baseTime < cmds[p.a + p.C - 1].serverTime));
+			/* +reload on C, the trigger on F: the same server, predicted exactly */
+			MNacRun(r, p.at, R, p.C, p.D, p.F);
+			MNacRules(&p, 1);
+			/* X with Y on C: the plain NAC, on both sides */
+			MNacRun(r, p.at, X, p.C - 1, p.C, NONE);
+			CHECK(svAt[p.a + p.C].weapon == OTHER_GUN && svAt[p.a + p.C].state == WEAPON_RAISING);
+			CHECK(!ActionClosed(&svPs) && !O.svReload && !O.predReload && !O.detachedMs && O.converged);
+		}
+		startShift = 0;
+		printf("  M NAC, %-9s %2dms commands, %s: D C+%d..%d, E C+%d..%d, F C+%d..%d; the server's instant swap, the action paid,"
+			" at every phase; the trigger on F: a shot only the client fires at %3d%% of phases",
+			mnacGuns[g].name, CL_FRAME, r ? "RTT 100" : "own host", dMin, dMax, eMin, eMax, fMin, fMax, Pct(fakes, n));
+		if (fakes) printf(" (its fire clip drawn %d..%dms)", fireMin, fireMax);
+		printf("; without it none; the reload's start drawn at %d%%, the gun going down at %d%%, the next gun %d..%dms after D\n",
+			Pct(reloads, n), Pct(drops, n), lateMin, lateMax);
+		if (GUN == WP_SHOTGUN) CHECK(fakes > 0);	/* MW2's 18ms tail: on your own host too */
+	}
+}
+static void MNacs(void) {
+	int keepFrame = CL_FRAME, keepHold = hostHold, keepAfter = runAfter, keepGun = GUN, g;
+	if (maxPackets || SV_FRAME != 50) return;	/* the shipped rates, a packet a frame */
+	for (runAfter = 0, g = 0; g < (int)ARRAY_LEN(mnacGuns); g++) {
+		int t = BG_WeaponFireLength(mnacGuns[g].weapon) + BG_WeaponReloadTime(mnacGuns[g].weapon) + 2500;
+		if (t > runAfter) runAfter = t;
+	}
+	codecSnapshots = 1;
+	MNacsAt(8);
+	MNacsAt(16);
+	MNacsAt(33);
+	codecSnapshots = 0;
+	CL_FRAME = keepFrame; hostHold = keepHold; runAfter = keepAfter; GUN = keepGun;
+	startShift = 0;
+}
+
 int main(void) {
 	FakeReloadPictureInit();
 	if (getenv("FAKERELOAD_SVFPS")) SV_FRAME = 1000 / atoi(getenv("FAKERELOAD_SVFPS"));
@@ -2272,6 +2500,11 @@ int main(void) {
 	if (getenv("FAKERELOAD_SKREE") && !strcmp(getenv("FAKERELOAD_SKREE"), "check")) {	/* its checks alone */
 		TestClockBase(); Skrees();
 		printf("PASS: %d skree checks\n", checks);
+		return 0;
+	}
+	if (getenv("FAKERELOAD_MNAC") && !strcmp(getenv("FAKERELOAD_MNAC"), "check")) {	/* its checks alone */
+		TestClockBase(); MNacs();
+		printf("PASS: %d M NAC checks\n", checks);
 		return 0;
 	}
 	MeasureAnchors();
@@ -2317,9 +2550,10 @@ int main(void) {
 	FakeReloads(); FakeBullets(); FakeBulletWindows(); WildScopes();
 	Burstloads();
 	Skrees();
+	MNacs();
 #ifdef FAKERELOAD_ENGINE
 	printf("  %d runs on your own host also run through the real Com_Frame and loopback, identically\n", engineRuns);
 #endif
-	printf("PASS: %d fake reload, fake bullet, burstload, skree and wild scope checks\n", checks);
+	printf("PASS: %d fake reload, fake bullet, burstload, skree, M NAC and wild scope checks\n", checks);
 	return 0;
 }

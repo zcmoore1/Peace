@@ -23,6 +23,19 @@
   the pass's end, and the start shows no shell though it loads one. The reload
   end's close note (488ms, the frame it always had) is Peace's own; MW2's
   reload end has none.
+- A reload begun on the command the pump's shell is chambered (X a frame
+  before it, or `+reload` on it) takes the pump's delay as MW2's does: the pump
+  is paid there and the start's shell comes 449ms early, **151ms** into the
+  start (19, 10 and 5 commands at 8, 16 and 33ms; 76ms with Sleight of Hand).
+  Y first seen on that command is an instant swap, the pump done and the shell
+  lost: the owner's M NAC, with the trigger pressed as the pump ends (18ms
+  after the shell, a shot only your screen fires; where the shell and the end
+  fall in one command, a trigger pressed on it fires on the next, as MW2's),
+  or C NAC without it (`CLAUDE.md`, "The reload's delayed action is MW2's";
+  `dev/FAKE_RELOAD.md`). A reload begun earlier, owing the pump, pays it 449ms
+  in and re-arms the start's shell from that command, 151ms later, as MW2's
+  reload delayed action does: at 8 and 16ms commands a command after an
+  ordinary reload's shell.
 - Pump completion eases from the last rendered pose over **100ms**. YY follows
   the current draw/drop clip back to ready, with an eased return capped at
   **250ms** and a 40ms fade to idle. Interrupting a draw reverses that same clip

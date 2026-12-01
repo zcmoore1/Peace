@@ -81,14 +81,20 @@ event rings: four playerstate events and every entity's own ring, with the
 view kick's cgame import and client-side bullets, MW2's spawn class speed and
 stance, the M16's per-instance underbarrel ammunition, MW2's mode switch, its
 frozen flag, its held trigger, the G19's select fire, MW2's burst fire and the
-G19's select-fire switch (SF) worked as a bolt) uses protocol **94**, game
-**-24**. Game -24 is the SF worked as a bolt: it left its own state,
-`WEAPON_SELECTING`, for `WEAPON_BOLTING` playing its own segment (G19 Select
-Fire, below), so a weaponstate value's meaning changed and a game module and
-a cgame from different builds would disagree; the wire is unchanged, so the
-protocol stays 94. Protocol 94 / game -23 added MW2's burst
+G19's select-fire switch (SF) worked as a bolt, and MW2's reload that takes
+its gun's action delay) uses protocol **95**, game **-25**. Protocol 95 /
+game -25 added `PWF_RELOAD_TOOK_DELAY` in `weapFlags` (now 6 bits: MW2 nets
+the delay itself, `weaponDelay`, netfield 0x7422F0), so prediction replays a
+reload that took its pump's or bolt's delay as the server ran it (the owner's
+M NAC and C NAC), and `reloadSettleClock` (16 bits), the reload clock on the
+command a reload begun owing its action paid it, from which MW2 re-arms the
+delay for the first round. Game -24 is the SF worked as a bolt: it left its
+own state, `WEAPON_SELECTING`, for `WEAPON_BOLTING` playing its own segment
+(G19 Select Fire, below), so a weaponstate value's meaning changed and a game
+module and a cgame from different builds would disagree; the wire was unchanged, so the
+protocol stayed 94. Protocol 94 / game -23 added MW2's burst
 fire: a burst gun's pending trigger pull, `PWF_PENDING_PULL` in `weapFlags`
-(now 5 bits; MW2's `weapHandFlags` bit 0, netfield 0x7427E0).
+(5 bits then; MW2's `weapHandFlags` bit 0, netfield 0x7427E0).
 Protocol 93 adds the select-fire button latch, two animation sequences and the
 committed mode of each inventory slot. Protocol
 92 / game -21 added MW2's held trigger: the shot count `weaponShotCount` (3

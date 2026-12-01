@@ -1,4 +1,4 @@
-# Fake reload, fake bullet, burstload, skree and wild scope
+# Fake reload, fake bullet, burstload, skree, M NAC and wild scope
 
 MW2 behaviour, emergent from MW2's own use/reload. No code names any of these.
 
@@ -39,6 +39,23 @@ scripts do every one of these with `+usereload`.
   the snapshot phase; more online) shows no flash, just a plain swap, with
   the reload starting first once X is earlier still. A G19 with a full
   magazine has nothing to reload, so every X and Y there is a real SF NAC.
+- **M NAC and C NAC** (the owner's names). In the SPAS's pump or the M300's
+  bolt, press X exactly a frame before the command the pump or bolt closes on
+  (C), then Y so that it is first seen on the command the reload's first round
+  would come on, the action's delay early (D): 151ms after C on the SPAS (19,
+  10 and 5 commands at 125, 62 and 30 fps; about half that with Sleight of
+  Hand), 1199ms on the M300. The next gun is up at once, the pump or bolt is
+  done, and nothing is loaded. Press the trigger as the pump ends (E, 18ms
+  after C on the SPAS; where C and E are one command, on the command after,
+  as MW2 fires nothing on it) and your screen also fires a shot the server
+  never fires: the M NAC. Without the trigger it is the same swap with no shot: the
+  C NAC. `+reload` on C (instead of X a frame before) is the same swap,
+  predicted exactly, with no shot. X a frame earlier is the skree's side (Y on
+  C a whole holster, the pump owed); X on C or later an ordinary reload; Y
+  on C the plain NAC (owed); Y a command off D a whole holster (paid). The
+  M300's bolt has 265ms after C, longer than the client's snapshot is ever
+  old on your own host or at 100ms of ping, so there its M NAC shows no shot.
+  The G19's SF owes nothing, so it has no window.
 - **Wild scope.** With a scoped gun (the M300), hold aim, do the fake reload,
   and knife straight after. The knife plays while you stay scoped (a fake
   knife).
@@ -113,6 +130,23 @@ scripts do every one of these with `+usereload`.
    0x44C4DE), and a gun going down or coming up takes no reload. X early
    enough for its snapshot to be the base before Y's command shows the reload
    start, then the plain holster.
+   The M NAC is the same bit one command later. X a frame before the close
+   note's command (C) reaches the weapon on C itself, and MW2's reload check
+   comes before its hand step pays the pump (0x44C4DE, 0x44C571): the reload
+   begins owing it, and its own delayed action runs on C, pays it and takes
+   its delay as the reload's (0x576850), so its first round comes the pump's
+   or bolt's `rechamberBoltTime` early (`PWF_RELOAD_TOOK_DELAY`; CLAUDE.md,
+   "The reload's delayed action is MW2's"). Y first seen on that round's
+   command (D) is an instant swap, paid, the round lost. The client, without
+   the bit, predicts the plain close on C and the gun READY at the action's
+   end (E), so the trigger on the first command it fires on (F: E, or E+1
+   where the close note crossed on E too, MW2's `CheckForRechamber` returning
+   1 there, 0x575B51-0x575B6B) fires a shot only the client sees until a
+   snapshot taken after X's command is its base; that snapshot carries the
+   use bit, or after C the reload's taken delay, and prediction is then the
+   server's exactly (both cross the real codec in the suite). The picture
+   follows it at once: prediction's reload is a real action, so the fire clip
+   gives way to the reload's start (rule 4), and then to the next gun on D.
 3. **No knife while a scoped gun is aimed** (MW2's melee rule;
    `BG_WeaponScopeOverlay`, from the rifle's `scope_overlay`). During a fake
    reload the client thinks the gun is reloading, so it is not aiming, and its
@@ -451,6 +485,51 @@ the bolt. An X so early that its reload has paid the pump or bolt (MW2's
 reload delayed action) or filled a round by Y's command is a reload that Y
 cuts short, not the skree, and is not tried. A G19 with a full magazine is a
 real SF NAC wherever X is, before Y, with it or after it.
+
+The M NAC (`MNacs`; `FAKERELOAD_MNAC=check` runs it alone): on the SPAS and
+the M300, X down on the command before C and Y first seen on D, over every
+snapshot phase, on your own host and at 100 ms of ping, at 125, 62 and 30
+fps, every snapshot through the real playerstate codec. D is the command the
+reload clock, started on C, reaches the first round less the action's delay
+(`BG_ReloadTime`): the SPAS's C+19, C+10 and C+5, the M300's C+150, C+75 and
+C+37 (C+36 at some phases at 30 fps and 100 ms, where the clock's drift
+stretched a command); the action's end E is C+2–3, C+1–2 and C+1 on the SPAS
+(C+0–1 at 30 fps and 100 ms), C+33–34, C+16–17 and C+7–9 on the M300. A
+trigger pressed on E fires on it, except where the close note crossed on E
+too: there it fires on E+1 (MW2's `CheckForRechamber` returns 1 for the
+delay, and its hand step returns before its fire check), so the first
+command it fires on, F, is E but for the SPAS at 30 fps and 100 ms, where it
+is C+1 at every phase. At every phase the server swaps instantly on D, the
+action paid, nothing loaded and one shot fired, whatever the trigger does;
+every frame whose base has run X's command predicts exactly what the server
+did, and none before it predicts a reload. With the trigger pressed on F the
+client fires a shot the server never fires exactly where its base had not
+run X's command by F:
+
+| | 125 fps | 62 fps | 30 fps |
+|---|---|---|---|
+| SPAS, your own host | 96% of phases, the fire clip drawn 8–56 ms | 96%, 16–64 ms | 96%, 33–66 ms |
+| SPAS, 100 ms ping | 100%, 96–192 ms | 100%, 96–192 ms | 100%, 66–165 ms |
+| M300, your own host or 100 ms ping | none | none | none |
+
+At 200 ms of ping, which the suite does not run, the M300's base is older
+than its 265 ms at some phases: a shot only the client fires at 32%, 28% and
+24% of phases at 125, 62 and 30 fps (its fire clip drawn 8–32, 16–48 and 33
+ms). The SPAS's comes at every phase (192–288, 192–288 and 165–264 ms), with
+the old gun going down first at every phase and the next gun 56–152, 48–144
+and 33–132 ms after D.
+
+Without the trigger nothing is fired on either side (the C NAC). The picture
+draws the reload's start once prediction knows of X: on your own host at
+every phase, before D, and the next gun on D. At 100 ms of ping on the SPAS
+it draws the reload's start at 36%, 32% and 44% of phases and the old gun
+going down from D (the whole holster the client predicts without X) at 60%,
+52% and 24%, and the next gun 0–56, 0–48 and 0–33 ms after D, once the
+correction comes. The M300's D is far enough after C that the reload's start
+is always drawn and the next gun always on D. Once drawn, the next gun stays.
+`+reload` on C, the trigger on F, is the same server and a prediction that
+never differs from it, never detached; X with Y on C is the plain NAC on both
+sides, the pump or bolt owed.
 
 Fake bullet. What matters is how long after X the trigger goes out. X and
 the trigger in one command is a real shot, then the reload; the trigger one

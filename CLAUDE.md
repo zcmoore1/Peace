@@ -234,8 +234,13 @@ source for MW2 behaviour; the owner rejects it.
   (0x575B07-0x575BA9), and keeps doing so on each such command while the
   trigger is held. Its delay ran out all the same (0x578B7B), so a knife
   pressed there is lost (`PM_Weapon` reads the delay before the lock;
-  `TestHeldEndOnTheBolt`). Full auto (the machinegun's `m4_mp`, the rocket launcher's
-  `rpg_mp`, the Quake 3 guns) is
+  `TestHeldEndOnTheBolt`). With the trigger let go, that step's close note
+  pays the action and step 4c ends it, and the command is over: a trigger
+  pressed on it fires on the next (MW2's `CheckForRechamber` returns 1 for a
+  delay that ran out, 0x575B51-0x575B6B, and its hand step returns before its
+  fire check, 0x57946E; a reload asked for on it is still taken, its check
+  coming first; `mnac_test.c`'s `TestSharedStep`). Full auto (the
+  machinegun's `m4_mp`, the rocket launcher's `rpg_mp`, the Quake 3 guns) is
   never locked, and each of its shots is given its whole time on the command the
   last one's ran out (MW2's `StartFiring` assigns `iFireTime`, 0x576E9C-0x576E9F,
   after the crossing dropped the overshoot, 0x578B71): held, it fires every
@@ -373,8 +378,48 @@ source for MW2 behaviour; the owner rejects it.
   the holster is spent and finishes in step 3, skipping step 4, and the gun
   comes back owing its whole pump, as in MW2. YY a command or more later leaves a
   ready gun with no pump — the Fayde; YY before it pumps again; an ordinary
-  reload gains nothing. Never add a state test or a placed time to this. (The M
-  NAC, a return with the pump still workable, is future work.)
+  reload gains nothing. Never add a state test or a placed time to this.
+  Where it pays, MW2's reload delayed action re-arms the reload's delay for its
+  first round from that command, the round's time less the action's
+  (0x576850, 0x57691C-0x57697B), its overshoot dropped (0x578B89-0x578B9C):
+  step 4 keeps the reload clock it paid on (`reloadSettleClock`, networked,
+  read only in the first segment) and the round lands that long after it
+  (`PM_ReloadNoteTime`; until the settle has run the round is not on the
+  clock). So an owed reload's first round can come a command after an
+  ordinary reload's: the SPAS's start shell 151ms after its 449ms settle, the
+  M300's magazine 1199ms after its 600, the Masterkey's 600 after its 1.
+  MW2 asks for a reload before its hand step works the action (PM_Weapon,
+  0x44C4DE before 0x44C571), so a reload begun on the command the pump's or
+  bolt's delay runs out (C: its close note's, `pml.delayedAction`), on a gun
+  that owed the action as the command began (`pml.actionOwed`, MW2's
+  needsRechamber), begins owing it, and its own delayed action runs on C
+  (0x5783A9/0x578518 -> 0x576850): the action is paid there (step 4 has paid
+  it already where the close note crossed; where the held trigger's lock ended
+  the action first, `PM_BeginReload` pays it) and the reload takes the delay as
+  its own (`PWF_RELOAD_TOOK_DELAY`, networked, read only in the reload's first
+  segment): its first round comes the action's delay early, the round's time
+  less `rechamberBoltTime` (or 1 where that is not less, never under 1:
+  0x57691C-0x57697B; `PM_ReloadNoteTime`, scaled by `BG_ReloadTime` after),
+  and a first segment with no round keeps its settle point as a delay command
+  that pays nothing and raises no event (0x5768EF-0x576900). The moved round
+  is an ordinary note: it takes the lock, is a delay command (a knife on it is
+  lost; equipment's drop, a sprint's lowering and a ladder's holster are spent
+  on it) and fills in step 4. Nothing else of the reload moves, and its clock
+  still starts from 0. So X down on the command before C (or `+reload` on C)
+  and Y first seen on that round's command D is an instant swap with the action
+  paid and the round lost: the owner's M NAC with the trigger pressed on the
+  first command it fires on (the action's end E, or the command after it
+  where the close note crossed on E too), where the client, which never has
+  X's bit, fires a shot the server never fires; his C NAC without it. With MW2's data: the SPAS's D
+  is C + 151ms (C+19/10/5 at 8/16/33ms, C+10/5/3 with Sleight of Hand), the
+  M300's C + 1199ms. X a command earlier is the owed reload above (its settle
+  the fastest NAC, Y on C the skree), X on C an ordinary reload, Y on C the
+  plain NAC (owed), Y a command off D a whole drop (paid). The SF owes nothing,
+  so it has no window; nothing of the Masterkey's moves: MW2's raw
+  `rechamberBoltTime` 0, which the table carries as a 1ms bolt, subtracts
+  nothing (`PM_ReloadNoteTime`).
+  Nothing names it: `dev/tests/mnac_test.c` and the fake reload harness's
+  `MNacs` only press the buttons.
   A gun whose bolt is 1ms into its action (MW2's `rechamberBoltTime` 0, which
   MW2 never arms as 0: the Masterkey, and CoD4's W1200) settles on the reload's
   first command. A swap already waiting when that reload starts therefore always
@@ -1145,7 +1190,12 @@ source for MW2 behaviour; the owner rejects it.
   out of the action a command or more before Y's, so Y is a whole holster with
   the pump or bolt owed (an SF lost) and the reload lost, while the client
   shows the NAC's next gun until a snapshot tells it of the reload (X pressed
-  with Y or after it is a real NAC on both sides). `+reload` is the
+  with Y or after it is a real NAC on both sides). X pressed exactly a frame
+  before the close note's command begins the reload on it, which takes the
+  action's delay (The reload's delayed action is MW2's, above): Y on its
+  moved first round's command is the owner's M NAC (with the trigger on the
+  first command it fires on after the action, a shot only the client fires,
+  as the client never has X's bit) or C NAC (without). `+reload` is the
   weapon's own button, predicted exactly, with no such tricks — as in MW2,
   where the scripts do every trick with `+usereload`. A reload request beats the
   trigger on the same command, as MW2 checks reload before it fires. Never
@@ -1354,7 +1404,7 @@ source for MW2 behaviour; the owner rejects it.
   stats remain signed int16: their bit 15 must stay unused.
 - `weaponAnimSeq` uses 3 bits for three reload segments, fire and the two G19 selector directions.
 - `weaponstate` — 4 bits, values 0-9 (`WEAPON_LADDER` the last; the G19's
-  SF is `WEAPON_BOLTING`). GAME_VERSION -24 (protocol 94 unchanged): the SF
+  SF is `WEAPON_BOLTING`). GAME_VERSION -24 (protocol 94 then unchanged): the SF
   left its own state, `WEAPON_SELECTING`, for `WEAPON_BOLTING` on its own
   segment, so a weaponstate value's meaning changed and a game module and a
   cgame from different builds would disagree.
@@ -1362,8 +1412,8 @@ source for MW2 behaviour; the owner rejects it.
   fired latch (1), previous action buttons (3), cancel return acknowledgement,
   swap edge latch, post-throw recovery, `WA_LEFT_EMPTY`, and `WA_ATTACK_HELD`
   (the last step's trigger, MW2's `pm->oldcmd`, for a reload's fresh press;
-  written every step and kept through a freeze). Protocol 94 (GAME_VERSION
-  -24) requires client, server and all modules rebuilt together. Older
+  written every step and kept through a freeze). Protocol 95 (GAME_VERSION
+  -25) requires client, server and all modules rebuilt together. Older
   builds/demos are incompatible.
 - `weaponShotCount` — MW2's `weapState[hand].weaponShotCount` (ps+0x200, its
   netfield's 3 bits, 0x742600): the shots of this pull of the trigger, 0 to
@@ -1380,8 +1430,19 @@ source for MW2 behaviour; the owner rejects it.
   set only while reloading; protocol 92), and since protocol 94 a fifth for
   `PWF_PENDING_PULL` (a burst gun's pending trigger pull, MW2's
   `weapHandFlags` bit 0, netfield 0x7427E0; 16, above `PWF_SELECTOR_HELD`'s
-  8). None is a clock, and none is rebased. A sixth needs `msg.c`
-  widened. Protocol 80 adds `jumpLand` (signed 12 bits),
+  8), and since protocol 95 (GAME_VERSION -25) a sixth for
+  `PWF_RELOAD_TOOK_DELAY` (32: a reload that took its gun's action delay, the
+  fact MW2 nets as `weaponDelay`, netfield 0x7422F0; set only by
+  `PM_BeginReload`, cleared when the reload's first segment ends and at the
+  top of every command that finds the gun not reloading, so the state of the
+  command a swap takes the gun out of the reload on still carries it; nothing
+  reads it there). None is a clock, and none is rebased. A seventh
+  needs `msg.c` widened. Beside it protocol 95 adds `reloadSettleClock` (16
+  bits, MW2's `weaponDelay` width): the reload clock on the command an owed
+  reload's delayed action paid the action, from which MW2 re-arms the delay
+  for the first round; written only by step 4, cleared where the bit is. It
+  is a reading of the reload's own clock, not a time, so the replay never
+  rebases it. Protocol 80 adds `jumpLand` (signed 12 bits),
   `jumpWait` (10), `jumpOriginZ` (float) and `sprintUsed` (14): durations and a
   height, none rebased. Protocol 81 adds `cursorHintEntIndex`
   (`GENTITYNUM_BITS`; an entity number, never rebased) and widens
@@ -1663,7 +1724,11 @@ worked as a bolt: before the click's command the SF is lost, on it the hands
 are empty at once and the mode is not committed, after it the new mode
 stays); `TestSFLadderLikePump` grabs the SPAS's pump and the SF side by side
 around their close notes and requires the same commands (left by a jump, the
-pump is worked again and the SF is not).
+pump is worked again and the SF is not). `TestGrabOnTheReloadsDelay` is a
+reload taken on the close note's command (`+reload` on it), on the SPAS and
+the M300 at all four rates: grabbed on its moved first round's command the
+hands are empty at once, the round lost and the action paid; grabbed a
+command earlier the holster runs its time.
 `TestHeldTriggerBurst` is the burst gun there, at the same four rates: the M16 rifle's burst playing out on a
 ladder grabbed inside it, the drop on the last shot's crossing (the
 cooldown's command), hung with the trigger held since the first shot for no
@@ -1679,6 +1744,37 @@ held trigger hangs it and the jump fires one round, a pending pull ends it
 with the trigger down and is a whole burst after the raise, and without Y
 back it ends and the jump raises the other gun. `QuickTick` holds the
 picture's hang to pmove's after every command (`PictureAgrees`).
+
+`dev/tests/mnac_test.c` (in `run-masterkey`) is MW2's reload that takes its
+gun's action delay, through the real `Pmove`, the client's selection and the
+server's use step at 8, 16 and 33ms commands, with and without Sleight of
+Hand, every command counted from the action's landmarks (C its close note's,
+E its end's) and every time from the tables: X on the command before C (and
+`+reload` on C) begins the reload on C with `PWF_RELOAD_TOOK_DELAY`, the
+action paid with one event, its first round on D (the round's time less the
+action's delay) and the rest of the reload the ordinary one's; Y on D instant,
+paid, the round lost, Y on C the plain NAC (owed), Y on every other command
+from C to D+1 a whole drop; X a command earlier the owed reload (its settle
+the fastest NAC, Y on C the skree, its first round re-armed from its settle,
+whose reload clock lives through the first segment, crosses the real codec and
+is gone a command after a swap), X on C no window; on D a knife lost (and
+no other command of the first segment a delay command), a frag prepared and a
+sprint lowered at once; on D-1 each ordinary; the trigger pressed on E fires
+nothing on the server; held from the shot, C and its window a command sooner;
+a freeze from C begins nothing, one after C keeps the round on D; the server's
+state between C and D through the real codec and the commands replayed from
+it reach D, and from an owed reload's base before its settle or between it
+and its first round, the round; the SPAS at every command length from 8 to
+66ms that puts its close note and its end in one command, the trigger let go
+and held (the lock ends the action first, and the reload pays it; let go and
+pressed again on that command, it fires on the next); the Masterkey (its
+round where an ordinary reload's is, every command the ordinary reload's,
+also with a command of another length that leaves the reload's clock 1ms
+short of the round; begun owing, its round a command after an ordinary
+reload's) and the G19's SF (nothing owed, no window). The branch with no
+round in the first segment is written from the table and was checked on the
+SPAS's pre-MW2 tables, which no shipped gun has any more; so was an owed
+reload's round no later than its settle, on a start shell moved to 400ms.
 
 `dev/tests/sf_test.c` (in `run-masterkey`) runs the SPAS's pump, the
 M300's bolt and the G19's SF side by side through the real
@@ -1911,7 +2007,24 @@ its drop cut in from the clip's first frame at the whole drop's rate until
 prediction ends it (`SkreeCut`; MW2's picture, owner's choice 1b); X
 with Y or after it is a real NAC on both sides; X long before it draws the
 reload start, then a plain holster; and a G19 with a full magazine is a real
-SF NAC whatever X does. `FAKERELOAD_SKREE=check` runs its checks alone. It
+SF NAC whatever X does. `FAKERELOAD_SKREE=check` runs its checks alone. On
+the SPAS and the M300 it runs the owner's M NAC and C NAC (`MNacs`) at 8, 16
+and 33ms commands over every snapshot phase, on your own host and at 100ms of
+ping, every snapshot through the real playerstate codec: X down on the command
+before the close note's (C) and Y first seen on the moved round's command (D)
+is the server's instant swap, the action paid and nothing loaded, on the
+command the reload clock reaches the round less the action's delay; every
+frame whose base has run X's command predicts the server exactly (the bit
+came with it), and none before predicts a reload; the trigger on the first
+command it fires on (F: the action's end E, or E+1 where the close note
+crossed on E too, which fires nothing) is a shot only the client fires
+exactly where its base had not run X's command by F (the SPAS's 18ms tail: at
+nearly every phase, on your own host too; at these pings never the M300's
+265ms, which 200ms of ping reaches at about a quarter of phases), without it
+none; the picture never draws the next gun before D (at 100ms of ping up to
+56ms after it) and, once drawn, never leaves it; `+reload` on C is predicted
+exactly, never detached; X with Y on C is the plain NAC on both sides.
+`FAKERELOAD_MNAC=check` runs its checks alone. It
 also drives the picture directly where no modelled lag reaches: a correction
 whose snapshot lands exactly on the shot's READY command keeps the shot the
 picture began (`TestCorrectionOnTheReadyCommand`: `BG_ShotAwaitsAction` is a

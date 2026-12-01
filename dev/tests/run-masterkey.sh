@@ -13,6 +13,9 @@ ${CC:-cc} $flags dev/tests/masterkey_selection_test.c code/cgame/cg_playerstate.
 out/tests/masterkey-selection-test
 ${CC:-cc} $flags dev/tests/moni_test.c code/cgame/cg_playerstate.c dev/tests/pickup_pmove_driver.c $game $common -Wl,--gc-sections -lm -o out/tests/moni-test
 out/tests/moni-test
+# MW2's reload that takes its gun's action delay (the owner's M NAC and C NAC, on the server)
+${CC:-cc} $flags dev/tests/mnac_test.c code/cgame/cg_playerstate.c dev/tests/pickup_pmove_driver.c $game $common code/qcommon/msg.c code/qcommon/huffman.c -Wl,--gc-sections -lm -o out/tests/mnac-test
+out/tests/mnac-test
 ${CC:-cc} $flags dev/tests/empty_switch_test.c code/cgame/cg_event.c code/cgame/cg_playerstate.c dev/tests/pickup_pmove_driver.c $game $common -Wl,--gc-sections -lm -o out/tests/empty-switch-test
 out/tests/empty-switch-test
 # MW2's trigger, held against pressed: the shot limit's lock, the dry fire, the knife's end, the reload's stop

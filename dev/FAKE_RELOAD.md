@@ -223,6 +223,18 @@ The SPAS and the M300 in hand, 125 fps client, sv_fps 20 (MW2's fixed 50ms
 frame, and the shipped autoexec's). Times are from the moment the client sees
 the gun at rest.
 
+Re-measured with the SPAS on `spas12_mp`'s times and the M300 on
+`cheytac_mp`'s: every number on this page is unchanged but three, all from
+the run's printout. The SPAS's fake reload after a Semtex cancel at 200 ms of
+ping reads 248–48 (it read 280–48), and the M300's wild scope after one 296
+(272): the harness's Semtex cancel now presses its Y once, timed from the
+gun's quick drop and the Semtex's prepare, where it re-read the server's drop
+time every frame and so, after the gun was back, held the lethal button and
+pressed Y a second time, later the longer the gun's own drop (the M300's is
+1200 now). And the M300's skree at 125 fps shows the next gun for 16–64 ms,
+as the SPAS's (16–56 before), and an X 330 ms before Y at 100 ms of ping now
+fits in the SPAS's pump at 30 fps too.
+
 Re-measured at protocol 86, with MW2's event rings, the view kick and
 client-side bullets in: every number on this page was unchanged (the suite's
 summary, `FAKERELOAD_PHASES=1` and `FAKERELOAD_MAXPACKETS=30`, compared line
@@ -296,7 +308,7 @@ time and tap length on the SPAS, and shows `+reload` never fakes):
 | knife         | M300 | 64–48    | 128–88    | 248–48    | 296–56    |
 | frag          | SPAS | 80–48    | 144–48    | 168–48    | 320–80    |
 | frag          | M300 | 88–48    | 152–48    | 176–48    | 224–80    |
-| Semtex cancel | SPAS | 104–48   | 176–48    | 200–64    | 280–48    |
+| Semtex cancel | SPAS | 104–48   | 176–48    | 200–64    | 248–48    |
 | Semtex cancel | M300 | 112–48   | 184–48    | 208–64    | 256–48    |
 
 (Online a 48ms tap is seen only where one of the 100ms snapshots falls inside
@@ -392,7 +404,7 @@ ping. X a frame before Y (its command C - 2):
 | X a frame before Y | 125 fps (8ms) | 62 fps (16ms) | 30 fps (33ms) |
 |---|---|---|---|
 | own host, phases that draw the next gun | 100% | 100% | 96% (G19 94%) |
-| own host, drawn for | 16–64 ms (M300 16–56) | 16–64 ms | 33–66 ms |
+| own host, drawn for | 16–64 ms | 16–64 ms | 33–66 ms |
 | 100 ms ping, phases | 100% | 100% | 100% |
 | 100 ms ping, drawn for | 104–200 ms | 96–192 ms | 66–165 ms |
 
@@ -433,8 +445,8 @@ ms before Y at 125 fps, 32–80 at 62 and 33–99 at 30, depending on the phase
 (and at that phase never again for any earlier X); X more than the base is
 ever old before Y (104, 144 and 231 ms) draws the reload starting, then the
 plain holster, at every phase. At 100 ms of ping that X is 240, 272 and 330
-ms before Y, which fits in the bolt at every rate, in the pump at 125 and 62
-fps and in the SF only at 125 fps (at some phases); the suite requires it of
+ms before Y, which fits in the bolt and the pump at every rate (MW2's 467ms
+pump) and in the SF only at 125 fps (at some phases); the suite requires it of
 the bolt. An X so early that its reload has paid the pump or bolt (MW2's
 reload delayed action) or filled a round by Y's command is a reload that Y
 cuts short, not the skree, and is not tried. A G19 with a full magazine is a
@@ -500,7 +512,7 @@ Wild scope (M300, aim held): a knife this long after the gun is back, from
 |---------------|-------|-------|--------|--------|
 | knife         | ≤56   | ≤80   | ≤208   | ≤256   |
 | frag          | ≤32   | ≤160  | ≤184   | ≤232   |
-| Semtex cancel | ≤56   | ≤128  | ≤152   | ≤272   |
+| Semtex cancel | ≤56   | ≤128  | ≤152   | ≤296   |
 
 (With a snapshot every 50ms online the ping columns read ≤80, ≤152, ≤256;
 ≤104, ≤128, ≤232; ≤80, ≤152, ≤256.)

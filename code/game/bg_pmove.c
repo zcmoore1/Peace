@@ -3102,23 +3102,35 @@ static const bg_weaponNote_t bgnotes_mag_bfg[] = {
 	{ 0, WNOTE_NONE, 0 }
 };
 
-/* SPAS-12 - timings taken from the MW2 viewmodel animations.
-   Frame counts off the .smd files at 60fps:
-     start_reload 17f -> 283ms   insert 25f -> 417ms   after_reload 32f -> 533ms
-   The pack has no .qc, so the rate is inferred: 30fps would make a full
-   8-shell reload 6.7s and the refire 1.27s, which is plainly wrong; 60fps
-   lands on MW2's actual cadence. If it plays sluggish, halve these. */
+/* SPAS-12: MW2's spas12_mp (weapons/mp/spas12_mp), its times in ms. The
+   authored viewmodel clips are fitted to these (view.cfg's rates), never the
+   other way round. */
+#define SPAS_FIRE_TIME			469		/* fireTime: the shot */
+#define SPAS_RECHAMBER_TIME		467		/* rechamberTime: the pump, from READY */
+#define SPAS_RECHAMBER_BOLT		449		/* rechamberBoltTime: the shell chambered, into the pump */
+#define SPAS_RELOAD_START		1000	/* reloadStartTime */
+#define SPAS_RELOAD_START_ADD	600		/* reloadStartAddTime: reloadStartAdd 1, the start's own shell */
+#define SPAS_RELOAD				666		/* reloadTime: one pass, one shell (reloadAmmoAdd 1) */
+#define SPAS_RELOAD_END			1000	/* reloadEndTime */
+#define SPAS_FIRST_RAISE		1075	/* firstRaiseTime: the plain pullout, as raiseTime */
+/* A pass's shell is reloadAddTime (1000) into it, which MW2 arms as the delay
+   no later than the state's own time (min(add, time), 575c9f-575cbb): the
+   pass's last command. The start's shell is its reloadStartAddTime (575cbf-
+   575cd5). The start's magazine-out note is Peace's sound cue, on the authored
+   frame it always had (120 of 283 before the start took MW2's 1000); the end's
+   close note is Peace's own (MW2's RELOAD_END has no delay), on its frame too
+   (260 of 533). */
 static const bg_weaponNote_t bgnotes_spas_start[] = {
-	{  120, WNOTE_MAG_OUT, 0 },
+	{  424, WNOTE_MAG_OUT, 0 },
+	{ SPAS_RELOAD_START_ADD, WNOTE_MAG_IN, 1 },	/* the start's own shell */
 	{ 0, WNOTE_NONE, 0 }
 };
 static const bg_weaponNote_t bgnotes_spas_loop[] = {
-	{  250, WNOTE_MAG_IN, 1 },		/* one shell. 250ms matches the reloadAddTime
-									   seen in shipped CoD4 weapon files. */
+	{ SPAS_RELOAD, WNOTE_MAG_IN, 1 },		/* one shell, as the pass ends */
 	{ 0, WNOTE_NONE, 0 }
 };
 static const bg_weaponNote_t bgnotes_spas_end[] = {
-	{  260, WNOTE_BOLT_CLOSED, 0 },	/* action closes; carries no rounds */
+	{  488, WNOTE_BOLT_CLOSED, 0 },	/* action closes; carries no rounds */
 	{ 0, WNOTE_NONE, 0 }
 };
 
@@ -3157,26 +3169,28 @@ static const bg_weaponNote_t bgnotes_shell_end[] = {
    The remaining time after the chamber note is settle. The gun cannot fire
    during it because step 7 returns on WEAPON_BOLTING - the STATE holds the
    gun, never the clock, exactly as it does through a reload tail. */
+/* MW2's shot, then its rechamber, in one clip (the Masterkey's layout): the
+   pump opens at fireTime and its shell is chambered rechamberBoltTime into it. */
 static const bg_weaponNote_t bgnotes_spas_fire[] = {
-	{  150, WNOTE_BOLT_OPEN, 0 },		/* ~f9 of 38: recoil done, pump starts */
-	{  500, WNOTE_BOLT_CLOSED, 0 },	/* ~f30 of 38: shell chambered */
+	{ SPAS_FIRE_TIME, WNOTE_BOLT_OPEN, 0 },		/* the shot over, the pump starts */
+	{ SPAS_FIRE_TIME + SPAS_RECHAMBER_BOLT, WNOTE_BOLT_CLOSED, 0 },	/* shell chambered */
 	{ 0, WNOTE_NONE, 0 }
 };
 
-// Authored rifle data uses the same open/close and round-in notes as the pump.
+// The M300 is MW2's cheytac_mp (the Intervention), from its weapon.json: the
+// shot (fireTime) and the bolt (rechamberTime, closing rechamberBoltTime in) in
+// one clip, as the pump's. Its reload is a magazine's, one segment
+// (segmentedReload 0): reloadTime, the magazine in at reloadAddTime (reloadAmmoAdd
+// 0 fills it). The magazine-out note is Peace's sound cue; its longer empty
+// reload (reloadEmptyTime) is not modelled.
 static const bg_weaponNote_t bgnotes_m40_fire[] = {
 	{ M40_BOLT_OPEN_MS, WNOTE_BOLT_OPEN, 0 },
 	{ M40_BOLT_CLOSE_MS, WNOTE_BOLT_CLOSED, 0 },
 	{ 0, WNOTE_NONE, 0 }
 };
-static const bg_weaponNote_t bgnotes_m40_start[] = {
-	{ M40_BOLT_OPEN_MS, WNOTE_MAG_OUT, 0 }, { 0, WNOTE_NONE, 0 }
-};
-static const bg_weaponNote_t bgnotes_m40_loop[] = {
-	{ M40_ROUND_IN_MS, WNOTE_MAG_IN, 1 }, { 0, WNOTE_NONE, 0 }
-};
-static const bg_weaponNote_t bgnotes_m40_end[] = {
-	{ M40_RELOAD_CLOSE_MS, WNOTE_BOLT_CLOSED, 0 }, { 0, WNOTE_NONE, 0 }
+static const bg_weaponNote_t bgnotes_m40_reload[] = {
+	{ M40_MAG_OUT_MS, WNOTE_MAG_OUT, 0 },
+	{ M40_MAG_IN_MS, WNOTE_MAG_IN, 0 }, { 0, WNOTE_NONE, 0 }
 };
 
 // The rifle's reload is MW2's m16_shotgun_mp: reloadTime 2029 with the
@@ -3209,7 +3223,7 @@ static const bg_weaponAnimSeg_t bg_weaponFire[MAX_WEAPONS] = {
 	/* WP_NONE            */ { 0, bgnotes_none },
 	/* WP_GAUNTLET        */ { 0, bgnotes_none },
 	/* WP_MACHINEGUN      */ { 0, bgnotes_none },
-	/* WP_SHOTGUN         */ { 633, bgnotes_spas_fire },
+	/* WP_SHOTGUN         */ { SPAS_FIRE_TIME + SPAS_RECHAMBER_TIME, bgnotes_spas_fire },
 	/* WP_GRENADE_LAUNCHER*/ { 0, bgnotes_none },
 	/* WP_ROCKET_LAUNCHER */ { 0, bgnotes_none },
 	/* WP_LIGHTNING       */ { 0, bgnotes_none },
@@ -3421,9 +3435,9 @@ static const bg_weaponReload_t bg_weaponReloads[MAX_WEAPONS] = {
 	/* WP_NONE            */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
 	/* WP_GAUNTLET        */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
 	/* WP_MACHINEGUN      */ { { SEG_NONE, { 1000, bgnotes_mag },       SEG_NONE } },
-	/* WP_SHOTGUN         */ { { { 283, bgnotes_spas_start },
-	                             { 417, bgnotes_spas_loop },
-	                             { 533, bgnotes_spas_end } }, qtrue },
+	/* WP_SHOTGUN         */ { { { SPAS_RELOAD_START, bgnotes_spas_start },
+	                             { SPAS_RELOAD, bgnotes_spas_loop },
+	                             { SPAS_RELOAD_END, bgnotes_spas_end } }, qtrue },
 	/* WP_GRENADE_LAUNCHER*/ { { SEG_NONE, { 1200, bgnotes_mag_heavy }, SEG_NONE } },
 	/* WP_ROCKET_LAUNCHER */ { { SEG_NONE, { 1200, bgnotes_mag_heavy }, SEG_NONE } },
 	/* WP_LIGHTNING       */ { { SEG_NONE, { 800,  bgnotes_mag_fast },  SEG_NONE } },
@@ -3440,9 +3454,7 @@ static const bg_weaponReload_t bg_weaponReloads[MAX_WEAPONS] = {
 	/* WP_FRAG            */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
 	/* WP_FLASH           */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
 	/* WP_SEMTEX          */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
-	/* WP_M40A3           */ { { { M40_RELOAD_START_MS, bgnotes_m40_start },
-	                             { M40_RELOAD_LOOP_MS, bgnotes_m40_loop },
-	                             { M40_RELOAD_END_MS, bgnotes_m40_end } }, qtrue },
+	/* WP_M40A3           */ { { SEG_NONE, { M40_RELOAD_LOOP_MS, bgnotes_m40_reload }, SEG_NONE } },
 	/* WP_THROWING_KNIFE  */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
 	/* WP_TACTICAL_INSERTION */ { { SEG_NONE, SEG_NONE, SEG_NONE } },
 	/* WP_M16             */ { { SEG_NONE, { M16_RELOAD_MS, bgnotes_m16_reload }, SEG_NONE } },
@@ -3462,7 +3474,7 @@ static const int bg_weaponDropTime[MAX_WEAPONS] = {
 	200,	// WP_NONE
 	200,	// WP_GAUNTLET
 	200,	// WP_MACHINEGUN
-	829,	// WP_SHOTGUN (MW2 SPAS-12 normal drop; ladder uses its universal time)
+	829,	// WP_SHOTGUN (spas12_mp dropTime; ladder uses its universal time)
 	250,	// WP_GRENADE_LAUNCHER
 	250,	// WP_ROCKET_LAUNCHER
 	200,	// WP_LIGHTNING
@@ -3488,7 +3500,7 @@ static const int bg_weaponRaiseTime[MAX_WEAPONS] = {
 	250,	// WP_NONE
 	250,	// WP_GAUNTLET
 	250,	// WP_MACHINEGUN
-	1075,	// WP_SHOTGUN (MW2 SPAS-12 normal raise; YY still cancels it)
+	1075,	// WP_SHOTGUN (spas12_mp raiseTime; YY still cancels it)
 	300,	// WP_GRENADE_LAUNCHER
 	300,	// WP_ROCKET_LAUNCHER
 	250,	// WP_LIGHTNING
@@ -3612,8 +3624,10 @@ int BG_WeaponReloadTime( int weapon ) {
 // Sprint transitions. Same shape as drop/raise: a real per-weapon time that is
 // always stamped, never zero. The instant version is not authored anywhere - it
 // only happens when something else clears the lock in the same command.
+// The SPAS's are spas12_mp's sprintInTime and sprintOutTime (300, 300); the
+// generated guns' come from their weapon.json.
 static const int bg_weaponSprintInTime[MAX_WEAPONS] = {
-	150, 150, 200, 200, 250, 250, 200, 250, 200, 300, 120,
+	150, 150, 200, 300, 250, 250, 200, 250, 200, 300, 120,
 #ifdef MISSIONPACK
 	250, 250, 250,
 #endif
@@ -3622,7 +3636,7 @@ static const int bg_weaponSprintInTime[MAX_WEAPONS] = {
 	G19_SPRINT_IN_MS, // WP_G19
 };
 static const int bg_weaponSprintOutTime[MAX_WEAPONS] = {
-	180, 180, 250, 250, 300, 300, 250, 300, 250, 350, 150,
+	180, 180, 250, 300, 300, 300, 250, 300, 250, 350, 150,
 #ifdef MISSIONPACK
 	300, 300, 300,
 #endif
@@ -3816,12 +3830,15 @@ qboolean BG_OffhandOut(const playerState_t *ps) {
 }
 
 // MW2's firstRaiseTime, for a gun that has taken it (keyed by weapon): the M16
-// rifle's, m16_shotgun_mp's, from its weapon.json.
+// rifle's, m16_shotgun_mp's, and the M300's, cheytac_mp's, from their
+// weapon.json, and the SPAS's, spas12_mp's.
 static const struct {
 	int weapon;
 	int time;
 } bg_weaponFirstRaise[] = {
-	{ WP_M16, M16_FIRST_RAISE_MS }
+	{ WP_M16, M16_FIRST_RAISE_MS },
+	{ WP_SHOTGUN, SPAS_FIRST_RAISE },
+	{ WP_M40A3, M40_FIRST_RAISE_MS }
 };
 
 int BG_WeaponFirstRaiseTime(int weapon) {
@@ -4802,23 +4819,41 @@ qboolean BG_DryFiring( const playerState_t *ps ) {
 
 /*
 ===============
+PM_ReloadFirstSeq
+
+The reload's first segment: its start, or, for a reload with none (a
+magazine's, segmentedReload 0), its loop. A start of no length is no segment:
+PM_AdvanceReloadSegments walks on from it without restarting the clock, so
+the loop's clock is the reload's from its begin, as MW2's RELOADING is.
+===============
+*/
+static int PM_ReloadFirstSeq( int weapon ) {
+	return BG_WeaponReloadSegLength( weapon, RSEQ_START ) > 0 ? RSEQ_START : RSEQ_LOOP;
+}
+
+/*
+===============
 PM_ReloadSettleCrossed
 
 MW2's reload delayed action on a gun that still owes its pump or bolt
 (PM_SetWeaponReloadAddAmmoDelay / PM_Weapon_ReloadDelayedAction): when a reload
 starts on such a gun, the action is settled after the gun's OWN action length
 (its fire cycle from the action opening to its close - MW2's rechamberBoltTime)
-counted on the reload's clock, but never later than the reload start's first
-round or its end. Derived from the gun's tables; no time is written here.
+counted on the reload's clock, but never later than the reload's first
+segment's first round or its end (MW2 arms it in RELOAD_START and in
+RELOADING alike, 575c50). Derived from the gun's tables; no time is written
+here.
 
 True on the command the reload clock crosses that point.
 ===============
 */
 static qboolean PM_ReloadSettleCrossed( int oldElapsed ) {
-	int weapon = pm->ps->weapon, open = 0, close = -1, add = -1, cap, t;
+	int weapon = pm->ps->weapon, open = 0, close = -1, add = -1, cap, t, first;
 	const bg_weaponNote_t *n;
 
-	if ( pm->ps->weaponAnimSeq != RSEQ_START || pm->ps->weaponAnimTime < 0 || oldElapsed < 0 ||
+	first = PM_ReloadFirstSeq( weapon );
+	if ( ( pm->ps->weaponAnimSeq != RSEQ_START && pm->ps->weaponAnimSeq != first ) ||
+	     pm->ps->weaponAnimTime < 0 || oldElapsed < 0 ||
 	     BG_WeaponFireLength( weapon ) <= 0 ||
 	     !( pm->ps->stats[STAT_UNCHAMBERED] & ( 1 << weapon ) ) ) {
 		return qfalse;
@@ -4827,13 +4862,13 @@ static qboolean PM_ReloadSettleCrossed( int oldElapsed ) {
 		if ( n->note == WNOTE_BOLT_OPEN ) open = n->time;
 		if ( n->note == WNOTE_BOLT_CLOSED ) close = n->time;
 	}
-	for ( n = PM_SegNotes( weapon, RSEQ_START ); n->note != WNOTE_NONE; n++ ) {
+	for ( n = PM_SegNotes( weapon, first ); n->note != WNOTE_NONE; n++ ) {
 		if ( n->note == WNOTE_MAG_IN && add < 0 ) add = n->time;
 	}
 	if ( close <= open ) {
 		return qfalse;
 	}
-	cap = BG_WeaponReloadSegLength( weapon, RSEQ_START );
+	cap = BG_WeaponReloadSegLength( weapon, first );
 	if ( add >= 0 && add < cap ) cap = add;
 	t = close - open;
 	if ( t > cap ) t = cap;
@@ -5876,7 +5911,7 @@ in weaponShotCount), the command still naming the gun (578abc-578aca) and a
 round in its magazine (BG_GetAmmoInClip 43aad0, 578ad0-578ae1), the gun's time
 becomes 1 (578ae6). The shot over and the knife's end leave the gun READY
 (578b16-578b39), the action over leaves it READY as well (FinishRechamber
-578b06-578b0f, step 4c), and anything else keeps its state with the 1 (a raise
+578b06-578b0f), and anything else keeps its state with the 1 (a raise
 stays a raise, 578b25-578b28). The 1 runs out on the next command, which asks
 again, so the gun does nothing for as long as the trigger stays down. A command
 that asks with the trigger up ends the pull: its count goes back to 0
@@ -5892,9 +5927,16 @@ PM_LadderLeft to give back.
 
 The lock is only ever that time, so whatever zeroes the time lets the gun
 fire: YY's return, a grenade's, a change or a reload (MW2's PM_Weapon_Idle
-and PM_BeginWeaponReload). An action's end keeps its 1 to step 4c, which
-makes it READY: its close note, the only thing in between that gives a lock
-away, always crosses on an earlier command.
+and PM_BeginWeaponReload). An action's end is READY here, at the top of the
+command, as MW2's FinishRechamber makes it, before any of the command's notes:
+so a close note that crosses on this same command (the action's tail after it
+no longer than the Pmove step: the SPAS's 18ms, at 24 command lengths from
+26 to 64ms, or on a hitch) neither gives the lock away nor pays the action.
+MW2's CheckForRechamber pays only a gun still RECHAMBERING (575abd-575acc),
+and this one is READY, still owing it with its delay spent: it starts the
+whole rechamber again from READY (575b07-575ba9), which is step 4d here, the
+trigger still held. Its delay ran out all the same (578b7b), so the command
+is still a delay command (PM_Weapon reads it before the lock).
 
 A burst gun (fireType 2-, 3- or 4-Round Burst) meets MW2's cooldown first
 (578939-5789cd): on the command its shot's time runs out with no burst pending
@@ -5961,6 +6003,13 @@ static void PM_WeaponTimeAdjust( int oldTime ) {
 		// the action from this READY on this same command (MW2's
 		// CheckForRechamber, 575b07-575ba9: READY, no weaponDelay).
 		pm->ps->weaponstate = WEAPON_READY;
+		break;
+	case WEAPON_BOLTING:
+		// The action's end: MW2's FinishRechamber (578b06-578b0f), the action
+		// over before any note of this command could run. One that still owes
+		// it (its close note on this same command) works it again from step 4d.
+		pm->ps->weaponstate = WEAPON_READY;
+		pm->ps->weaponAnimTime = -1;
 		break;
 	case WEAPON_RAISING:
 		// The gun's quick raise after the knife is MW2's MELEE_END.
@@ -6377,15 +6426,18 @@ static void PM_Weapon( void ) {
 	// pending pull is latched just before it (44c40a).
 	attackBefore = ( pm->ps->weaponAction & WA_ATTACK_HELD ) != 0;
 	PM_UpdatePendingTriggerPull( attackBefore );
+	// MW2 latches its delayedAction in the same call, after the timers and
+	// before every check (44c42b), so its checks see the delay of the state
+	// they found. It is MW2's own counter, run out whatever the lock did to the
+	// state (578b7b, after the lock): Peace's delays are on the anim clock,
+	// which the lock's end of an action stops, so it is read before the lock.
+	pml.delayedAction = PM_WeaponDelayEnds( oldElapsed );
 	PM_WeaponTimeAdjust( oldWeaponTime );
 	// The ladder left with its holster unfinished: an ordinary drop from here,
 	// before any check reads it (MW2's change check finds no PMF_LADDER, 578c72).
 	PM_LadderLeft();
 
 	heldBefore = ( pm->ps->weaponAction & WA_HELD_MASK ) >> WA_HELD_SHIFT;
-	// MW2 latches its delayedAction here, after the timers and before every
-	// check (44c42b), so its checks see the delay of the state they found.
-	pml.delayedAction = PM_WeaponDelayEnds( oldElapsed );
 	// Whether a burst is under way is asked once, after the time step and
 	// before the checks (44c444-44c4b3): while one is, MW2 runs none of them.
 	// No knife or equipment starts (PM_UpdateWeaponAction), no ladder holster
@@ -6637,10 +6689,11 @@ static void PM_Weapon( void ) {
 	//     SF ends here too, at its own segment's length
 	//     (BG_ActionLength), and its last command goes on as a bolt's does: a
 	//     reload or the trigger asked for on it is taken on it. Ended
-	//     with the trigger still down from the shot, the gun is READY under
-	//     MW2's lock (FinishRechamber with weaponTime 1, 578b06-578b0f, put on
-	//     at the top of this command): step 5 holds it, and it fires nothing
-	//     until the trigger is let go.
+	//     with the trigger still down from the shot, the gun was made READY
+	//     under MW2's lock at the top of this command (FinishRechamber with
+	//     weaponTime 1, 578b06-578b0f; PM_WeaponTimeAdjust) and never gets
+	//     here: step 5 holds it, and it fires nothing until the trigger is
+	//     let go.
 	if ( pm->ps->weaponstate == WEAPON_BOLTING && pm->ps->weaponAnimTime >= 0 &&
 	     pm->ps->weaponAnimTime >= BG_ActionLength( pm->ps ) ) {
 		pm->ps->weaponstate    = WEAPON_READY;
@@ -6979,8 +7032,6 @@ static void PM_Weapon( void ) {
 		addTime = 50;
 		break;
 	case WP_SHOTGUN:
-		addTime = 633;			// MW2 Shoot anim, 38f @60fps
-		break;
 	case WP_M40A3:
 	case WP_MASTERKEY:
 		addTime = BG_WeaponFireLength(pm->ps->weapon);

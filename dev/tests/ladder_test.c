@@ -1517,8 +1517,10 @@ static void HeldGrabDuring(int gun, int dt, int where, int ms) {
     switch (where) {
     case 0:
         /* MW2's change check refuses a shot with time left (0x578C31): the
-         * gun stays up and FIRING on the ladder until the shot's last command */
-        CHECK(h.F >= 2);
+         * gun stays up and FIRING on the ladder until the shot's last command.
+         * A shot of one command (the M300's, cheytac_mp's 50ms, at 66ms
+         * commands) has no command inside it to grab on. */
+        if (h.F < 2) return;
         HeldGrab(&h, &n);
         for (;;) {
             CHECK(Attached() && ps.weapon == gun && ps.weaponstate == WEAPON_FIRING && !Holstering());

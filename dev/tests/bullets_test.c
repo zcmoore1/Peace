@@ -302,6 +302,14 @@ static const int guns[] = { WP_MACHINEGUN, WP_G19, WP_SHOTGUN, WP_RAILGUN, WP_LI
 #endif
 };
 
+/* A run long enough for the sweep to carry a gun's shots across the victim and
+ * the wall: 240 commands, or eight of its fire cycles (a shot and its pump or
+ * bolt, from its table) where that is longer. */
+static int SweepCommands( int weapon ) {
+	int cycle = ( BG_WeaponFireLength( weapon ) + CMD_MSEC - 1 ) / CMD_MSEC + 2;
+	return 8 * cycle > 240 ? 8 * cycle : 240;
+}
+
 /* The shooter's own screen, live: every shot exactly where the server's went. */
 static void TestOwnShots( void ) {
 	static const int renders[] = { 1, 3 }, lags[] = { 0, 2 };
@@ -311,7 +319,7 @@ static void TestOwnShots( void ) {
 		run_t r;
 		memset( &r, 0, sizeof( r ) );
 		r.weapon = guns[g]; r.gametype = GT_FFA; r.viewer = SHOOTER; r.renderEvery = renders[i];
-		r.snapEvery = 6; r.lag = lags[j]; r.commands = 240; r.move = m; r.ads = a; r.turn = qtrue;
+		r.snapEvery = 6; r.lag = lags[j]; r.commands = SweepCommands( guns[g] ); r.move = m; r.ads = a; r.turn = qtrue;
 		r.predicted = qtrue;
 		Run( &r );
 		CHECK( bs_markCount > 0 );

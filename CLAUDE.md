@@ -136,7 +136,7 @@ source for MW2 behaviour; the owner rejects it.
   transfers the retained sprint entry, carry or exit into the existing
   move-layer return. The picture is the ordinary sprint exit's, minus its
   lock: a carry (entry finished, or the loop) plays the exit over the whole
-  `BG_WeaponSprintOutTime` (250ms SPAS / 260ms M300), an exit already under
+  `BG_WeaponSprintOutTime` (300ms SPAS and M300, MW2's), an exit already under
   way keeps its own pace, and a partial entry runs back over the whole
   sprint-out time, as a sprint tap's reversal does. No `MOVE_RETURN_MS` cap
   and no second easing: the clock is linear and the authored clip eases the
@@ -224,7 +224,17 @@ source for MW2 behaviour; the owner rejects it.
   with the trigger let go, and the gun fires nothing until the trigger has
   been let go: let go on the action's last command and pulled on the next, it
   fires on the command a let-go trigger would have, so holding gains nothing
-  (`dev/tests/trigger_test.c`). Full auto (the machinegun's `m4_mp`, the rocket launcher's
+  (`dev/tests/trigger_test.c`). The action's end is READY at the top of its
+  command (MW2's FinishRechamber, 0x578B06-0x578B0F), before that command's
+  notes: a close note crossed on the same Pmove step (a tail after it no
+  longer than the step: the SPAS's 18ms, at many command lengths from 26ms
+  on, or a hitch) neither gives the lock away nor pays the action, as MW2's
+  `CheckForRechamber` pays only a gun still RECHAMBERING (0x575ABD-0x575ACC);
+  the READY gun, still owing it, works the whole action again from step 4d
+  (0x575B07-0x575BA9), and keeps doing so on each such command while the
+  trigger is held. Its delay ran out all the same (0x578B7B), so a knife
+  pressed there is lost (`PM_Weapon` reads the delay before the lock;
+  `TestHeldEndOnTheBolt`). Full auto (the machinegun's `m4_mp`, the rocket launcher's
   `rpg_mp`, the Quake 3 guns) is
   never locked, and each of its shots is given its whole time on the command the
   last one's ran out (MW2's `StartFiring` assigns `iFireTime`, 0x576E9C-0x576E9F,
@@ -322,7 +332,9 @@ source for MW2 behaviour; the owner rejects it.
   second cancel.
 - **An open action is a debt, and it is never resumed.** Firing sets the
   weapon's bit in `STAT_UNCHAMBERED`; only the close note's step-4 commit, the
-  reload's delayed action, or MW2's dry fire clears it. The dry fire is MW2's
+  reload's delayed action, or MW2's dry fire clears it (a close note on the
+  command the held trigger's lock ends the action commits nothing: see the
+  single-shot gun above). The dry fire is MW2's
   `PM_Weapon_CheckFiringAmmo` (0x576FE0), which clears the rechamber
   (`BG_ClearRechamber`, 0x577094) whenever it dry-fires a gun with no round in
   its magazine and none in reserve; it only ever finds a debt on the last
@@ -352,8 +364,10 @@ source for MW2 behaviour; the owner rejects it.
 - **The reload's delayed action is MW2's (owner's rule: do what MW2 does).**
   When a reload starts on a gun that still owes its pump or bolt, the action is
   settled after the gun's OWN action length (fire-cycle open to close, MW2's
-  `rechamberBoltTime`) on the reload clock, capped by the reload start's first
-  round or its end (`PM_ReloadSettleCrossed`; derived from the tables, never a
+  `rechamberBoltTime`) on the reload clock, capped by the first round of the
+  reload's first segment or that segment's end (its start, or a magazine's one
+  segment where there is no start: MW2 arms it in RELOAD_START and RELOADING
+  alike, 0x575C50; `PM_ReloadSettleCrossed`; derived from the tables, never a
   written time). It lands like a note: step 2b releases the lock, step 4 settles
   the debt alongside the queued fill. So Y on that command is the fastest NAC —
   the holster is spent and finishes in step 3, skipping step 4, and the gun
@@ -365,7 +379,7 @@ source for MW2 behaviour; the owner rejects it.
   MW2 never arms as 0: the Masterkey, and CoD4's W1200) settles on the reload's
   first command. A swap already waiting when that reload starts therefore always
   meets it, on any timing: shoot, Y, Y, X on the Masterkey is MW2's Moni, and
-  the SPAS (449 of its 467 in MW2, 283 here) cannot do it. Nothing names it;
+  the SPAS (449 of its 467, as MW2's) cannot do it. Nothing names it;
   `dev/tests/moni_test.c` only presses the buttons.
 - **A swap asked for during the shot begins on the shot's last command (owner's
   rule: do what MW2 does).** MW2's change check refuses FIRING only while the
@@ -1487,27 +1501,35 @@ source for MW2 behaviour; the owner rejects it.
   `assets/baseq3/models/weapons2/<model>/`. CMake copies `assets/baseq3` into
   the build's `baseq3` on every build.
 - `dev/tools/import_spas.py` runs under `blender --background --python` and
-  builds the IQM. **`SOURCE_FPS` is 60**, inferred, not stated by the pack: 38
-  fire frames are MW2's ~1.7 shots/sec and 26 draw frames its snappy draw only
-  at 60. It will not overwrite a hand-edited `view.cfg`.
+  builds the IQM. **`SOURCE_FPS` is 60**, inferred, not stated by the pack;
+  it is only the rate of a clip with no gameplay time. Every SPAS clip with
+  one is stretched to it (`CLIP_SECONDS`): the draw and drop, the fire clip
+  (MW2's fireTime 469 + rechamberTime 467 = 936) and the reload's three (1000,
+  666, 1000), the owner's call until the art is re-made. It will not overwrite
+  a hand-edited `view.cfg`.
 - Clip lengths and the gameplay timers in `bg_pmove.c` are the SAME numbers.
   When they disagree the clip is time-warped to fit and reads as jittery.
 - Material strings are baked into the IQM (`models/weapons2/spas12/...`), so
   moving an asset folder breaks its textures until re-export.
-- SPAS normal holster is 829ms and draw is 1075ms, matching the dumped MW2
-  multiplayer SPAS weapon's `dropTime`/`raiseTime`. `view.cfg`, the IQM and the
-  importer (`CLIP_SECONDS`) carry those same lengths. Its custom first draw
-  still includes the existing pump/check, now 1708ms (draw + 633ms fire cycle).
-  Ladder holster stays the universal 100ms. Transition-note ordering and YY
-  cancellation are unchanged.
+- Every SPAS time is the dumped MW2 multiplayer `spas12_mp`'s: holster 829ms
+  and draw 1075ms (`dropTime`/`raiseTime`), the shot 469 and the pump 467 with
+  the shell chambered 449 into it, a reload start of 1000 with its own shell at
+  600, 666 a shell after it and a 1000 end, sprint in and out 300 (loop 699),
+  aim 200/200, and a first draw of 1075, the plain pullout as MW2's
+  (`firstRaiseAnim`). `view.cfg`, the IQM and the importer (`CLIP_SECONDS`)
+  carry those same lengths; the authored clips are stretched uniformly to them
+  until they are re-made (`view.cfg`'s header lists what that shows). The end's
+  close note (488, the frame it always had) is Peace's own. Ladder holster
+  stays the universal 100ms. Transition-note ordering and YY cancellation are
+  unchanged.
 - Export IQM triangle indices clockwise for Quake's GL_FRONT culling, while
   retaining outward normals. Blender keeps CCW indices. Reusing Blender order
   in the game renders inside surfaces and hides the front post during ADS.
 - `peace_spas.shader` maps the gun material explicitly to `gun_skin.jpg`, an
   original generated UV skin. The explicit map avoids an older loose `gun.tga`
   shadowing it after a build. Re-exporting must preserve authored textures.
-- SPAS sprint has separate non-looping entry (200ms), looping carry (600ms),
-  and non-looping exit (250ms). `dev/tools/build_spas_sprint.py` bakes the
+- SPAS sprint has separate non-looping entry (300ms), looping carry (699ms),
+  and non-looping exit (300ms), `spas12_mp`'s. `dev/tools/build_spas_sprint.py` bakes the
   original motion from `assets/source/spas12/sprint.json` without Blender;
   the full importer invokes it too. Sprint-in/out follow predicted transition
   locks for presentation only. Sprint/holster retention also covers draw,
@@ -1544,7 +1566,9 @@ timing in it is read from the shipped tables; never write a literal there, or
 retiming a weapon breaks the test without telling you anything. Its reload
 tests pin MW2's trigger against a segmented reload (a press in the start's
 first 0.4 forgotten, the segment the trigger stops always played out with its
-round), and `TestPumpCannotBeShortCircuited` MW2's held trigger (no second
+round, the start's own shell, MW2's reloadStartAdd, counted from its notes),
+the reset read from the reload's first segment (a magazine's loop where there
+is no start), and `TestPumpCannotBeShortCircuited` MW2's held trigger (no second
 shot until a release). `dev/tests/trigger_test.c` (in `run-masterkey`) drives
 the held trigger through the real `Pmove` and the client's selection at 8, 16
 and 33ms commands: the lock on the SPAS, the M300 and the Masterkey (the
@@ -1553,7 +1577,14 @@ auto, what releases the lock (YY, a grenade's return, a swap with the count
 at its limit), the shot count's cap at 4 through YY within one pull (each
 count through the real codec), the last round held (the reload out of the
 shot, the dry fire with nowhere to go), the knife's end (from an empty hand,
-nothing to lock), and the reload's stop.
+nothing to lock), and the reload's stop (a segmented reload's; a magazine's,
+the M300's, is never stopped and fires on its last command).
+`TestHeldEndOnTheBolt` finds, from the tables, every command length from 8 to
+66ms at which a single-shot gun's close note and its action's end share a
+command (the SPAS's 18ms tail: 24 lengths), and a hitch at 8ms that spans
+both: with the trigger held the action is worked again there, owed, three
+times over, a knife pressed on it is lost, the trigger let go pays it on that
+command, and nothing fires until a release.
 
 `dev/tests/run-masterkey.sh` (and `.cmd`) also builds `state_end_test.c`:
 what the command a weapon state ends does, MW2's `ProcessHand` (0x579450),
@@ -1583,8 +1614,9 @@ button held) and equipment's throw holds `BG_QUICK_ACTION_HOLD` whole from its
 command, the rapid drop, the quick raise and the recovery's end following on
 their whole times, for the frag, flash, Semtex, TI and throwing knife;
 a knife pressed on a reload's round or settle is lost while the round seats
-or the pump is paid, and one pressed on the SPAS's or M300's reload end's
-close note is taken (MW2's RELOAD_END has no delay). The held trigger at
+or the pump is paid, and one pressed on the SPAS's reload end's close note
+is taken (MW2's RELOAD_END has no delay; the M300's magazine reload has no
+end). The held trigger at
 those ends (`TestHeldTriggerAtTheEnds`): with the SPAS's or M300's pull spent
 (a frag thrown out of the lock, the trigger let go after the return) the
 sprint-out stays lowered under the lock while the trigger is down and ends
@@ -1652,7 +1684,10 @@ picture's hang to pmove's after every command (`PictureAgrees`).
 M300's bolt and the G19's SF side by side through the real
 `Pmove`, the client's selection and the server's use step at 8, 16 and 33ms
 commands, and requires the same commands counted from each action's own
-start, close note and end, and the bolt's rule: Y (and `weapalt`) from the
+start, close note and end, at every place each gun has as a command of its
+own (the SPAS's 18ms after its close note makes the command after its close
+note its last at 16 and 33ms: those places are compared between the other
+two), and the bolt's rule: Y (and `weapalt`) from the
 hip and aimed, at the action's first command, inside it, on the command
 before the close note, on it (the NAC: instant, not closed) and after it; a
 sprint inside it and a sprint then Y; YY; a frag; the trigger held from inside
@@ -2186,7 +2221,14 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
 - M300 Praetorian (`WP_M40A3`) is a separate, appended weapon (15 basegame / 18 missionpack). The
   Sniper preset occupies the former Scout index; custom-class indices and
   existing serialized weapon IDs are unchanged. Railgun remains selectable.
-- `assets/source/m40a3/weapon.json` is the rifle's timing source. Run
+- `assets/source/m40a3/weapon.json` is the rifle's timing source: every time
+  in it is MW2's `cheytac_mp` (the Intervention): raise 1000, first raise 1000
+  (its plain pullout), drop 1200, quick drop and raise 250, the shot 50 and the
+  bolt 865 closing 600 into it, one magazine reload of 2267 with the magazine
+  in at 1799 (MW2's `segmentedReload` 0: the trigger never stops it, and an
+  owed bolt settles 600 into it), sprint 300/699/300 and aim 400/600. Its
+  magazine-out cue, one reload length (MW2's empty reload is 3867), the
+  reserve and the hip spread are Peace's. Run
   `python3 dev/tools/build_m40a3.py` after changes; it generates the IQM, MD3,
   clip/sight configs and `bg_m40a3_data.h`. `--check` is deterministic/read-only.
   Keep every IQM/MD3 surface below 1000 vertices for GL1. Run

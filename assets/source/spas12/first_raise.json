@@ -1,7 +1,6 @@
 {
-  "duration_ms": 1708,
+  "duration_ms": 1075,
   "segments": [
-    {"source": "draw.smd", "start": 0},
-    {"source": "Shoot.smd", "start": 8}
+    {"source": "draw.smd", "start": 0}
   ]
 }

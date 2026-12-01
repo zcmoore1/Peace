@@ -221,7 +221,7 @@ static void Landmarks(void) {
 	CHECK(start >= 0 && close > start && length > close);
 	CHECK(S == (G->attachment ? 0 : Frames(start) + 1));
 	CHECK(C == S + Frames(close - start) && E == S + Frames(length - start));
-	CHECK(S + 3 < C && C + 3 < E);
+	CHECK(S + 3 < C && C < E);
 	/* the close note's event on C alone; nothing closed before it, all of it after */
 	for (n = 0; n <= E; n++) {
 		CHECK(R[n].notetrack == (n == C) && R[n].closed == (n >= C) && R[n].fired == (n == 0 && !G->attachment));
@@ -243,6 +243,17 @@ static int At(int at) {
 	case AT_CAFTER: return C + 1;
 	case AT_E1BEFORE: return E - 1;
 	default: return E;
+	}
+}
+
+/* Whether a gun has the place as a command of its own: with a tail after the
+ * close note no longer than a command or two (the SPAS's 18ms, at 16ms
+ * commands and longer), the command after C is E, or the one before E is C. */
+static int Distinct(int at) {
+	switch (at) {
+	case AT_CAFTER: return C + 1 < E;
+	case AT_E1BEFORE: return E - 1 > C;
+	default: return 1;
 	}
 }
 
@@ -497,28 +508,37 @@ static void Freeze(int at, int k, int answer[ANSWERS]) {
 	(void)at;
 }
 
-/* Runs a case at the given places for the three guns, and compares them. */
+/* Runs a case at the given places for the three guns, and compares them: at
+ * every place each gun has (Distinct); a place one gun lacks is compared
+ * between the others. */
 static void SideBySide(const char *name, case_t run, const int *places, int count) {
-	int answers[GUNS][ANSWERS], landmark[GUNS][3], g, p;
+	int answers[GUNS][ANSWERS], landmark[GUNS][3], has[GUNS], g, p, ref, compared;
 	for (g = 0; g < GUNS; g++) {
 		G = &guns[g]; Landmarks();
 		landmark[g][0] = S; landmark[g][1] = C; landmark[g][2] = E;
 	}
 	for (p = 0; p < count; p++) {
+		ref = -1; compared = 0;
 		for (g = 0; g < GUNS; g++) {
 			G = &guns[g]; S = landmark[g][0]; C = landmark[g][1]; E = landmark[g][2];
 			where = name;
 			memset(answers[g], 0, sizeof(answers[g]));
+			has[g] = Distinct(places[p]);
+			if (!has[g]) continue;
 			run(places[p], At(places[p]), answers[g]);
+			if (ref < 0) ref = g;
 		}
-		for (g = 1; g < GUNS; g++) {
-			if (memcmp(answers[0], answers[g], sizeof(answers[0]))) {
+		for (g = 0; g < GUNS; g++) {
+			if (!has[g] || g == ref) continue;
+			if (memcmp(answers[ref], answers[g], sizeof(answers[0]))) {
 				fprintf(stderr, "%s at %s, %d ms commands: %s differs from %s\n",
-					name, atName[places[p]], msec, guns[g].name, guns[0].name);
+					name, atName[places[p]], msec, guns[g].name, guns[ref].name);
 			}
 			G = &guns[g];
-			CHECK(!memcmp(answers[0], answers[g], sizeof(answers[0])));
+			CHECK(!memcmp(answers[ref], answers[g], sizeof(answers[0])));
+			compared++;
 		}
+		CHECK(compared >= 1);	/* every place has at least two guns side by side */
 	}
 }
 

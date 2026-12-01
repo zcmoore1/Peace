@@ -10,9 +10,19 @@
   shot, that holster hangs for as long as it is held (MW2's lock), and jumping
   off still holding fires at once, or starts the pump the shot still owes,
   with no raise (`dev/LADDERS.md`).
-  These normal swap lengths match the [MW2 multiplayer SPAS weapon data](https://github.com/FreeTheTech101/IW4-Dump-Files/blob/master/weapons/mp/spas12_mp).
-  The existing custom first deployment includes a pump/check and takes 1708ms;
-  it is separate from the normal raise.
+  Every SPAS time matches the [MW2 multiplayer SPAS weapon data](https://github.com/FreeTheTech101/IW4-Dump-Files/blob/master/weapons/mp/spas12_mp):
+  the shot (fireTime **469ms**), the pump (rechamberTime **467ms**, the shell
+  chambered rechamberBoltTime **449ms** into it), the reload (a **1000ms** start
+  that loads its own shell at **600ms**, MW2's reloadStartAdd, then **666ms** a
+  shell, and a **1000ms** end), sprint **300/300** (carry 699), aim **200/200**,
+  and a first deployment of **1075ms** (firstRaiseTime), the plain draw as MW2's
+  firstRaiseAnim is its pullout. The authored clips are stretched uniformly to
+  these times until they are re-made (the owner's call): the recoil is over at
+  222ms while the shot lasts to 469, the pump closes on screen at 739ms while
+  the shell counts at 918, the loop's shell goes in at 60% while it counts at
+  the pass's end, and the start shows no shell though it loads one. The reload
+  end's close note (488ms, the frame it always had) is Peace's own; MW2's
+  reload end has none.
 - Pump completion eases from the last rendered pose over **100ms**. YY follows
   the current draw/drop clip back to ready, with an eased return capped at
   **250ms** and a 40ms fade to idle. Interrupting a draw reverses that same clip
@@ -26,15 +36,21 @@
   makes it READY on the shot's last command and the pump starts there, a command
   sooner than with the trigger let go, and nothing fires until the trigger is
   let go; let go on the pump's last command and pulled on the next, it fires
-  where a let-go trigger would. Held through its last shell with a reserve, it
+  where a let-go trigger would. The pump's last 18ms come after its shell: at a
+  command length where the shell and the pump's end fall on one command (26,
+  28, 32, 34, 36-37, 39-40, 43-44, 47-49, 52-56 and 59-64ms) or on a hitch spanning
+  both, MW2's lock ends the pump first, the shell is not counted, and the held
+  trigger works the whole pump again rather than fire (MW2's FinishRechamber
+  before its CheckForRechamber). Held through its last shell with a reserve, it
   reloads on that command, out of the shot, the pump owed; with nothing anywhere
   and nowhere to go, it dry-fires there and never pumps (MW2's
   `PM_Weapon_CheckFiringAmmo` forgives the action, 0x577094). A knife pressed
   in the shot and still held at its end leaves the SPAS READY there, with no
   quick raise, pumping. The trigger stops a shell reload at the end of the
-  segment it is in, its shell included: a press in the loop at once, in the
-  start only past 0.4 of it (a press before that is forgotten), and a trigger
-  down as a segment ends; then the end plays (`dev/tests/trigger_test.c`).
+  segment it is in, its shell included (the start's own too): a press in the
+  loop at once, in the start only past 0.4 of it (a press before 400ms is
+  forgotten), and a trigger down as a segment ends; then the end plays
+  (`dev/tests/trigger_test.c`).
 - The synthetic holster still follows the draw backwards, but samples that
   path with ease-out progress `f*(2-f)`. This gives the start of a quick YY
   noticeable movement instead of lingering in the draw's near-still final
@@ -45,13 +61,13 @@
   sprint latches, as in MW2: tap sprint again, aim, or let go of forward),
   then press Y again. The gun comes back to ready exactly as it does when a
   sprint stops, using the existing transition return: from the carry (entry
-  finished, or the carry loop) it plays the **250ms** sprint-out; a partial
-  entry runs back over the same 250ms, as a sprint tap reverses it; an exit
+  finished, or the carry loop) it plays the **300ms** sprint-out; a partial
+  entry runs back over the same 300ms, as a sprint tap reverses it; an exit
   already under way keeps its pace. The authored easing is used once, on a
   linear clock, so it leaves the carry at the exit's pace and settles into
   ready as gently. Gameplay is ready immediately; firing takes over the
   picture at once. Aiming during the return looks like aiming out of a
-  sprint: the 150ms aim finishes while the gun is still settling.
+  sprint: the 200ms aim finishes while the gun is still settling.
 - Sprint can begin or continue in the air, as in MW2. Its entry/carry/exit
   animations use the same weapon states as on the ground. Holding jump ends a
   sprint (MW2), and a held sprint button sprints again once jump is let go.
@@ -118,8 +134,9 @@ Generation prompt (built-in tool, UV guide supplied as the edit target):
 
 ## Sprint animation
 
-Sprint now has three distinct clips: a **200ms sprint-in transition**, a
-**600ms repeating carry loop**, and a **250ms sprint-out**. Both hands keep
+Sprint now has three distinct clips: a **300ms sprint-in transition**, a
+**699ms repeating carry loop**, and a **300ms sprint-out**, `spas12_mp`'s
+sprintInTime, sprintLoopTime and sprintOutTime. Both hands keep
 their existing grip as the shotgun turns into a low, horizontal carry across
 the body, muzzle to the left. Vertical running bounce dominates the loop;
 small lateral sway and roll keep it from looking rigid. The carry is centered

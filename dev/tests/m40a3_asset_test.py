@@ -42,7 +42,7 @@ for i in range(h[17]):
     name,first,count,fps,loop=struct.unpack_from('<3IfI',data,h[18]+20*i)
     name=label(name); expected=clips[name]
     assert (first,count,loop)==(expected[0],expected[1],expected[3]) and abs(fps-expected[2])<.0001
-    duration=recipe['raise_ms']+recipe['fire_ms'] if name=='first_raise' else recipe.get(name+'_ms',1600)
+    duration=recipe.get(name+'_ms',1600)
     assert abs(1000*count/fps-duration)<.001, 'Gameplay/picture timing mismatch'
 poses=[struct.unpack_from('<iI20f',data,h[16]+88*i) for i in range(h[15])]
 assert h[13]==h[15]==6 and sum(p[1].bit_count() for p in poses)==h[20]
@@ -66,8 +66,8 @@ def diff(a,b):return max(abs(x-y) for c,d in zip(a,b) for x,y in zip(c,d))
 idle=clip('idle')[0]; entry=clip('sprint_in'); carry=clip('sprint_loop'); leave=clip('sprint_out')
 for a,b in [(idle,entry[0]),(entry[-1],carry[0]),(carry[0],leave[0]),(leave[-1],idle),
             (clip('raise')[-1],idle),(clip('first_raise')[-1],idle),
-            (clip('reload_start')[-1],clip('reload_loop')[0]),
-            (clip('reload_loop')[-1],clip('reload_end')[0]),(clip('reload_end')[-1],idle)]:
+            # one magazine (cheytac_mp's reloadTime): from idle and back to it
+            (idle,clip('reload_loop')[0]),(clip('reload_loop')[-1],idle)]:
     assert diff(a,b)<.001, 'Authored endpoint pop'
 assert diff(entry[0],entry[-1])>1 and diff(carry[0],carry[len(carry)//4])>.05
 assert diff(carry[-1],carry[0])<=max(diff(a,b) for a,b in zip(carry,carry[1:]))*1.05

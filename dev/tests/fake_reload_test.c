@@ -199,8 +199,10 @@ static int Buttons(int now) {
 	if (S.action == ACT_KNIFE && now >= startPress && now < startPress + TAP) b |= BUTTON_MELEE;
 	if (S.action == ACT_FRAG && now >= startPress && now < startPress + TAP) b |= BUTTON_LETHAL;
 	if (S.action == ACT_SEMTEX_CANCEL) {
-		/* hold until the Semtex is out, then Y cancels it back to the gun */
-		int out = BG_HolsterTime(&svPs) + BG_WeaponRaiseTime(WP_SEMTEX) + 200;
+		/* hold until the Semtex is out (the gun's quick drop and the
+		   Semtex's prepare), then Y cancels it back to the gun: one press,
+		   from the times of the press, not the state the server is in now */
+		int out = BG_WeaponQuickDropTime(GUN) + BG_WeaponRaiseTime(WP_SEMTEX) + 200;
 		if (now >= startPress && now < startPress + out + 100) b |= BUTTON_LETHAL;
 		if (now >= startPress + out && now < startPress + out + CL_FRAME) b |= BUTTON_WEAPON_SWAP;
 	}
@@ -2226,9 +2228,15 @@ static void SkreesAt(int frame) {
 	gunAttachment = fullMag = 0;
 }
 static void Skrees(void) {
-	int keepFrame = CL_FRAME, keepHold = hostHold, keepAfter = runAfter, keepGun = GUN;
+	int keepFrame = CL_FRAME, keepHold = hostHold, keepAfter = runAfter, keepGun = GUN, g;
 	if (maxPackets || SV_FRAME != 50) return;	/* the shipped rates, a packet a frame */
-	runAfter = 3000; otherPartial = 1;
+	/* a shot and its action, then a whole reload pass, and the client's
+	   correction after it */
+	for (runAfter = 0, g = 0; g < SKREE_GUNS; g++) {
+		int t = BG_WeaponFireLength(skreeGuns[g].weapon) + BG_WeaponReloadTime(skreeGuns[g].weapon) + 2500;
+		if (t > runAfter) runAfter = t;
+	}
+	otherPartial = 1;
 	SkreesAt(8);
 	SkreesAt(16);
 	SkreesAt(33);

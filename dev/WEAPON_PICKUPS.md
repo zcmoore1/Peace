@@ -54,9 +54,12 @@ that deployment remains pending until first drawn. Once drawing starts, it is
 consumed even if interrupted. Subsequent raises use the normal animation. The
 optional `first_raise` clip participates in generic non-reload sprint retention;
 the existing drop cancel releases it normally. It cannot override readiness,
-ammo or chamber notes. The SPAS has a draw/check clip composed from the original
-draw and pump frames in `assets/source/spas12/first_raise.json`. Other viewmodels
-fall back to their ordinary raise until first-deployment artwork is supplied.
+ammo or chamber notes. The SPAS, the M300 and the M16 rifle take MW2's
+`firstRaiseTime` (1075, 1000 and 850 ms) over MW2's `firstRaiseAnim`, which is
+their plain pullout: the SPAS's clip is composed in
+`assets/source/spas12/first_raise.json` (the draw alone), the M300's and the
+rifle's are generated. Other viewmodels fall back to their ordinary raise until
+first-deployment artwork is supplied.
 
 `cg_sight 0` (iron) / `cg_sight 1` (red dot) now seed the spawn loadout. They no
 longer change every owned gun immediately. The existing class serialization is

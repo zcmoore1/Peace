@@ -728,20 +728,33 @@ static int FirstRound(int gun) {
 	return -1;
 }
 /* MW2's settle (PM_ReloadSettleCrossed's rule, from the tables): the gun's
- * own action length, open to close, capped by the start's first round or
- * its end. */
+ * own action length, open to close, capped by the reload's first segment's
+ * first round or its end (the first segment: the start, or a magazine's loop
+ * when it has none). */
 static int Settle(int gun) {
 	const bg_weaponNote_t *n;
-	int open = 0, close = -1, add = -1, cap = BG_WeaponReloadSegLength(gun, RSEQ_START), t;
+	int first = BG_WeaponReloadSegLength(gun, RSEQ_START) > 0 ? RSEQ_START : RSEQ_LOOP;
+	int open = 0, close = -1, add = -1, cap = BG_WeaponReloadSegLength(gun, first), t;
 	for (n = bg_weaponFire[gun].notes; n->note != WNOTE_NONE; n++) {
 		if (n->note == WNOTE_BOLT_OPEN) open = n->time;
 		if (n->note == WNOTE_BOLT_CLOSED) close = n->time;
 	}
-	for (n = PM_SegNotes(gun, RSEQ_START); n->note != WNOTE_NONE; n++)
+	for (n = PM_SegNotes(gun, first); n->note != WNOTE_NONE; n++)
 		if (n->note == WNOTE_MAG_IN && add < 0) add = n->time;
 	if (add >= 0 && add < cap) cap = add;
 	t = close - open;
 	return BG_ReloadTime(&ps, t < cap ? t : cap);
+}
+/* The rounds the reload's first round puts in a gun holding 'ammo': its
+ * note's count, or a magazine's whole (param 0). */
+static int FirstRoundFills(int gun, int ammo) {
+	const bg_weaponNote_t *n;
+	int seq;
+	for (seq = RSEQ_START; seq <= RSEQ_LOOP; seq++)
+		for (n = PM_SegNotes(gun, seq); n->note != WNOTE_NONE; n++)
+			if (n->note == WNOTE_MAG_IN)
+				return n->param && ammo + n->param < BG_WeaponMagSize(gun) ? n->param : BG_WeaponMagSize(gun) - ammo;
+	return 0;
 }
 static void TestKnifeOnADelay(int gun) {
 	int kind, early, k, when, ammo, reserve;
@@ -769,14 +782,16 @@ static void TestKnifeOnADelay(int gun) {
 		}
 		CHECK(ps.weapon == gun && ps.weaponstate == WEAPON_RELOADING && !(ps.weaponAction & WA_TYPE_MASK));
 		if (kind) CHECK(!Owes(gun) && ps.ammo[gun] == ammo);
-		else CHECK(ps.ammo[gun] == ammo + 1 && ps.ammoReserve[gun] == reserve - 1);
+		else CHECK(ps.ammo[gun] == ammo + FirstRoundFills(gun, ammo) &&
+			ps.ammoReserve[gun] == reserve - FirstRoundFills(gun, ammo));
 		Frame();
 		CHECK(ps.weapon == gun && fired[WP_KNIFE] == 0);	/* and the press is gone */
 	}
 }
 
-/* The reload end's close note (Peace's SPAS-12 and M300 data, which MW2's
- * reload end does not have) is no weapon delay: MW2's RELOAD_END has none
+/* The reload end's close note (Peace's SPAS-12 data, which MW2's reload end
+ * does not have; a magazine's reload, the M300's, has no end) is no weapon
+ * delay: MW2's RELOAD_END has none
  * (FinishReload stamps reloadEndTime alone, 0x5785EB-0x578606;
  * PM_SetWeaponReloadAddAmmoDelay gives one only to RELOADING and
  * RELOAD_START, 0x575C50), and its knife check takes a reload state on any
@@ -794,6 +809,7 @@ static void TestKnifeOnTheEndsNote(int gun) {
 		Setup(gun, Other(gun));
 		ps.ammo[gun] = BG_WeaponMagSize(gun) - 1;
 		close = EndNote(gun);
+		if (close < 0) return;	/* no end, or no close note in it */
 		CHECK(close > 2 * msec);
 		buttons = BUTTON_RELOAD; Frame(); buttons = 0;
 		for (t = 0; t < 20000 && ps.weaponAnimSeq != RSEQ_END; t += msec) Frame();

@@ -93,10 +93,20 @@ static int SettleTime( void ) {
 	     + BG_WeaponSprintOutTime( WP_SHOTGUN );
 }
 
-/* Elapsed reload time at which the Nth shell seats, counting from 1. */
+/* The shells the start feeds of its own (MW2's reloadStartAdd), from its notes. */
+static int StartShells( void ) {
+	const bg_weaponNote_t *n = PM_SegNotes( WP_SHOTGUN, RSEQ_START );
+	int shells = 0;
+	for ( ; n->note != WNOTE_NONE; n++ ) if ( n->note == WNOTE_MAG_IN ) shells += n->param;
+	return shells;
+}
+
+/* Elapsed reload time at which the Nth shell seats, counting from 1: the
+   start's own first, then one a pass. */
 static int ShellSeats( int nth ) {
+	if ( nth <= StartShells() ) return NoteTime( WP_SHOTGUN, RSEQ_START, WNOTE_MAG_IN );
 	return Seg( WP_SHOTGUN, RSEQ_START )
-	     + ( nth - 1 ) * Seg( WP_SHOTGUN, RSEQ_LOOP )
+	     + ( nth - StartShells() - 1 ) * Seg( WP_SHOTGUN, RSEQ_LOOP )
 	     + NoteTime( WP_SHOTGUN, RSEQ_LOOP, WNOTE_MAG_IN );
 }
 
@@ -192,32 +202,36 @@ static void StopsAndFires( int passes, int loaded, int reserve, int step ) {
 }
 
 /* The trigger pressed at any point of the start or the first pass and held:
-   the segment it is in plays out (the pass's shell goes in), then the end. */
+   the segment it is in plays out (its shell goes in: the start's own, if it
+   feeds one, or the pass's), then the end. */
 static void TestAttackInterrupt( int step ) {
 	const int start = Seg( WP_SHOTGUN, RSEQ_START ), loop = Seg( WP_SHOTGUN, RSEQ_LOOP );
-	const int seats = ShellSeats( 1 ), i0 = 1;
+	const int own = StartShells(), seats = ShellSeats( own + 1 ), i0 = 1;
 	/* the start's first command, its 0.4 and just past, the pass before its
-	   shell, the shell's own command and after it */
+	   shell, the shell's own command and after it (while the pass lasts: a
+	   pass whose shell is its last command has no after) */
 	const int times[] = { i0, start * 2 / 5, start * 2 / 5 + 1, start - 1,
 		( start + seats ) / 2, seats - 1, seats, seats + 1, start + loop - 1 };
 	int i;
 	for ( i = 0; i < ARRAY_LEN( times ); i++ ) {
 		qboolean inStart = times[i] < start;
+		int fed = own + ( inStart ? 0 : 1 );
+		if ( times[i] >= start + loop ) continue;
 		BeginReload( WP_SHOTGUN, 3, 10 );
 		reloadElapsed = 0;
 		ReloadTo( times[i] - 1 );
 		CHECK( testPs.weaponstate == WEAPON_RELOADING && testPs.weaponAnimSeq == ( inStart ? RSEQ_START : RSEQ_LOOP ) );
-		StopsAndFires( inStart ? 0 : 1, inStart ? 3 : 4, inStart ? 10 : 9, step );
+		StopsAndFires( inStart ? 0 : 1, 3 + fed, 10 - fed, step );
 	}
 }
 
-/* An empty tube, the trigger held from the start: the start plays out, and as
-   it has no round to fire, one pass (MW2's PM_SetReloadingState keeps the
-   request, 0x575E3B-0x575E4A), then the end. */
+/* An empty tube, the trigger held from the start: the start plays out, and
+   unless it fed a round of its own, it has no round to fire, so one pass (MW2's
+   PM_SetReloadingState keeps the request, 0x575E3B-0x575E4A), then the end. */
 static void TestEmptyTube( int step ) {
 	BeginReload( WP_SHOTGUN, 0, 10 );
 	reloadElapsed = 0;
-	StopsAndFires( 1, 1, 9, step );
+	StopsAndFires( StartShells() > 0 ? 0 : 1, 1, 9, step );
 }
 
 /* A tap, let go at once: in the start's first 0.4 it is forgotten and the
@@ -229,8 +243,8 @@ static void TestReleasedAttack( int step ) {
 	int i;
 	for ( i = 0; i < ARRAY_LEN( taps ); i++ ) {
 		qboolean asked = taps[i] * 5 > start * 2;
-		int passes = !asked ? BG_WeaponMagSize( WP_SHOTGUN ) - 3 : taps[i] < start ? 0 : 1;
-		int loaded = !asked ? BG_WeaponMagSize( WP_SHOTGUN ) : taps[i] < start ? 3 : 4;
+		int passes = !asked ? BG_WeaponMagSize( WP_SHOTGUN ) - 3 - StartShells() : taps[i] < start ? 0 : 1;
+		int loaded = !asked ? BG_WeaponMagSize( WP_SHOTGUN ) : 3 + StartShells() + ( taps[i] < start ? 0 : 1 );
 		int stop, end;
 		BeginReload( WP_SHOTGUN, 3, 10 );
 		reloadElapsed = 0;
@@ -253,9 +267,10 @@ static void TestReleasedAttack( int step ) {
 	CHECK( 66 * 5 <= start * 2 );
 }
 
+/* One shell to load: the start's own, or one pass's. */
 static void TestNaturalEnd( int loaded, int reserve, int step ) {
 	BeginReload( WP_SHOTGUN, loaded, reserve );
-	RunFor( Seg( WP_SHOTGUN, RSEQ_START ) + Seg( WP_SHOTGUN, RSEQ_LOOP ), 1 );
+	RunFor( Seg( WP_SHOTGUN, RSEQ_START ) + ( StartShells() > 0 ? 0 : Seg( WP_SHOTGUN, RSEQ_LOOP ) ), 1 );
 	CHECK( testPs.weaponAnimSeq == RSEQ_END );
 	RunFor( 100, step );
 	testMove.cmd.buttons = BUTTON_ATTACK;
@@ -287,7 +302,8 @@ static void TestMagazineUnchanged( int step ) {
 
 static void TestSwapSprintPreserved( int sprint, int offset ) {
 	int remaining;
-	/* Interrupt on the command the SECOND shell would seat. */
+	/* Interrupt on the command the SECOND shell would seat (the start's own
+	   is the first, if it feeds one). */
 	BeginReload( WP_SHOTGUN, 3, 10 );
 	RunFor( ShellSeats( 2 ) - 1 + offset, 1 );
 	if ( sprint ) {
@@ -662,7 +678,10 @@ static void TestChamberCompletionOrdering( int weapon, int mode, int offset, int
 	CHECK( !(testPs.pm_flags & PMF_PENDING_MAG) );
 	if ( mode == 1 ) {
 		int t;
-		CHECK( testPs.weaponstate == WEAPON_BOLTING );
+		/* still working it, unless the press command also reached the action's
+		   end (a tail after the close note no longer than the command) */
+		CHECK( testPs.weaponstate == ( close + offset * step >= BG_WeaponFireLength( weapon ) ?
+			WEAPON_READY : WEAPON_BOLTING ) );
 		for ( t = 0; t < BG_WeaponFireLength( weapon ) && testPs.weaponstate == WEAPON_BOLTING; t += step )
 			Step( step );
 		/* The cycle ends READY; the next command lowers it with the whole entry. */
@@ -847,16 +866,25 @@ static int GunNote( const bg_weaponNote_t *n, int note ) {
 	for ( ; n->note != WNOTE_NONE; n++ ) if ( n->note == note ) return n->time;
 	return -1;
 }
+/* The reload's first segment: its start, or, with none (a magazine's), its loop. */
+static int FirstSeq( int weapon ) {
+	return Seg( weapon, RSEQ_START ) > 0 ? RSEQ_START : RSEQ_LOOP;
+}
 /* MW2's rule, from the gun's own tables: its action length (open to close on
-   the fire cycle), on the reload clock, capped by the reload start's first
-   round or its end. */
+   the fire cycle), on the reload clock, capped by the reload's first segment's
+   first round or its end. */
 static int ResetTime( int weapon ) {
 	int open = GunNote( bg_weaponFire[weapon].notes, WNOTE_BOLT_OPEN );
 	int close = GunNote( bg_weaponFire[weapon].notes, WNOTE_BOLT_CLOSED );
-	int add = GunNote( PM_SegNotes( weapon, RSEQ_START ), WNOTE_MAG_IN );
-	int cap = Seg( weapon, RSEQ_START ), t = close - ( open > 0 ? open : 0 );
+	int add = GunNote( PM_SegNotes( weapon, FirstSeq( weapon ) ), WNOTE_MAG_IN );
+	int cap = Seg( weapon, FirstSeq( weapon ) ), t = close - ( open > 0 ? open : 0 );
 	if ( add >= 0 && add < cap ) cap = add;
 	return t < cap ? t : cap;
+}
+/* The reload's first round, on its clock: the start's own, or the first pass's. */
+static int FirstRound( int weapon ) {
+	int add = GunNote( PM_SegNotes( weapon, RSEQ_START ), WNOTE_MAG_IN );
+	return add >= 0 ? add : Seg( weapon, RSEQ_START ) + GunNote( PM_SegNotes( weapon, RSEQ_LOOP ), WNOTE_MAG_IN );
 }
 static void ShootGun( int weapon ) {
 	memset( &testPs, 0, sizeof(testPs) );
@@ -915,7 +943,7 @@ static void TestShootReload( int step ) {
 		   comes before both the gun's own close and its first round */
 		CHECK( reset > 0 && close > 0 );
 		CHECK( 1 + reset < close );
-		CHECK( reset < Seg( w, RSEQ_START ) + GunNote( PM_SegNotes( w, RSEQ_LOOP ), WNOTE_MAG_IN ) );
+		CHECK( reset < FirstRound( w ) );
 
 		/* Reload is taken during the blast, on its last command, on the READY
 		   command after it and during the pump/bolt alike (MW2's reload check
@@ -996,7 +1024,7 @@ static void TestShootReload( int step ) {
 
 		/* Wait out the reset, then YY late: still ready, still no pump. */
 		ShootGun( w ); ReloadAtOnce();
-		RunFor( reset + Seg( w, RSEQ_START ) / 2, 1 );
+		RunFor( reset + Seg( w, FirstSeq( w ) ) / 2, 1 );
 		testMove.cmd.weapon = otherGun; Step( 1 );
 		testMove.cmd.weapon = w; Step( 1 );
 		CHECK( testPs.weaponstate == WEAPON_READY );
@@ -1143,7 +1171,10 @@ static void TestSprintOverTheCycle( int weapon, int point, int step, int full ) 
 	   no command inside the action before it. */
 	if ( point == SP_SHOT && press[point] < 1 ) return;
 	if ( ( point == SP_ACTION || point == SP_BEFORE_CLOSE ) && press[point] <= start ) return;
-	CHECK( press[SP_AFTER_CLOSE] < end );
+	/* With a tail after the close note no longer than a command (the SPAS's
+	   18ms at 16ms commands and longer), the command after the close note's is
+	   the action's last. */
+	CHECK( press[SP_AFTER_CLOSE] <= end );
 	lowered = press[point] <= start;
 
 	ShootGun( weapon );
@@ -1273,7 +1304,8 @@ static void TestTriggerAndReloadHeld( int step ) {
 		testPs.ammo[w] = BG_WeaponMagSize( w ) - 2;
 		testPs.ammoReserve[w] = BG_WeaponMaxReserve( w );
 		shots = 0;
-		for ( t = 0; t < 6000; t += step ) {
+		/* time for three reloads and three shots with their actions */
+		for ( t = 0; t < 3 * ( BG_WeaponReloadTime( w ) + BG_WeaponFireLength( w ) + 2 * step ); t += step ) {
 			testMove.cmd.buttons = BUTTON_ATTACK | ( bit ? 0 : BUTTON_RELOAD );
 			if ( bit ) testPs.weapFlags |= PWF_USE_RELOAD;	/* use/reload held: asked every command */
 			Step( step );

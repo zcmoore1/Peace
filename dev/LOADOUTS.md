@@ -184,11 +184,12 @@ SF allows or refuses the same way, by the same code:
   kept. (A pump or bolt left owed by an early reload is paid
   partway through the reload, by the reload's delayed action: the gun's own
   action length on the reload clock, capped by the first round or the end of
-  the reload's start segment (CLAUDE.md, "The reload's delayed action is
-  MW2's"; `PM_ReloadSettleCrossed`). At 16 ms commands, with the reload
-  pressed on the action's third command, the SPAS's pump is paid 18 commands
-  after the press and its reload ends 79 after it; the M300's bolt is paid 32
-  after it and its reload ends 93 after it. A lost SF is not owed, so nothing
+  the reload's first segment, its start or a magazine's one segment
+  (CLAUDE.md, "The reload's delayed action is MW2's";
+  `PM_ReloadSettleCrossed`). At 16 ms commands, with the reload pressed on the
+  action's third command, the SPAS's pump is paid 29 commands after the press
+  and its reload ends 126 after it; the M300's bolt is paid 38 after it and its
+  reload ends 142 after it. A lost SF is not owed, so nothing
   is paid and the mode stays as it was.) The **trigger** fires nothing inside
   the SF, and is taken on its last command; a trigger still down from a spent
   pull (a burst, say, and the SF begun out of a full-auto spray under it) is
@@ -295,8 +296,8 @@ from the pose its return shows. Sprint, Y, end the
 sprint (a fresh sprint press, aim, letting go of forward), Y brings the
 retained entry, carry or exit home through the same move-layer return, as
 the ordinary sprint exit would bring that posture home. A carry (finished
-entry or the loop) plays the whole exit, `BG_WeaponSprintOutTime` (250ms
-for SPAS, 260ms for M300); a partial entry runs back over the same whole
+entry or the loop) plays the whole exit, `BG_WeaponSprintOutTime` (300ms
+for the SPAS and the M300, MW2's); a partial entry runs back over the same whole
 exit time, like a sprint tap's reversal, so a slight entry eases home rather
 than flicking back; an exit under way keeps its pace. The clock is linear
 and uncapped by `MOVE_RETURN_MS`: the authored clip already eases the pose,

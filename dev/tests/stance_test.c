@@ -1061,6 +1061,10 @@ static void TestCrawlReload(void) {
 	for (t = 0; t < 400 && ps.weaponstate == WEAPON_RELOADING; t++) { Cmd(8, BUTTON_PRONE, 64, 0); CHECK(!Stopped() && !Overridden()); }
 	CHECK(ps.weaponstate == WEAPON_READY);
 	Floor(); Spawn(0, 0, STAND_Z, 0); Gun(WP_SHOTGUN); Settle(8); ProneRested(8);
+	{	/* short by more than the start's own shells, so a loop follows it */
+		const bg_weaponNote_t *n = PM_SegNotes(WP_SHOTGUN, RSEQ_START);
+		for (; n->note != WNOTE_NONE; n++) if (n->note == WNOTE_MAG_IN) ps.ammo[WP_SHOTGUN] -= n->param;
+	}
 	Hold(100, 8, BUTTON_PRONE, 64, 0);
 	Cmd(8, BUTTON_PRONE | BUTTON_ATTACK, 64, 0);
 	Cmd(8, BUTTON_PRONE | BUTTON_RELOAD, 64, 0);

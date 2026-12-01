@@ -486,6 +486,14 @@ static void ToLastFreeFrame(int death) {
  ToCommand();
  CHECK(level.time==death+ROUNDEND_FREEZE_DELAY-FRAME);
 }
+/* On past the deciding shot to its pump (spas12_mp's rechamber, from the
+ * command after the shot's last). Aim and a sprint are taken in it (a sprint
+ * lowers the gun once the pump is over, owing nothing), and it is over before
+ * the last free frame, where the gun is READY. */
+static void ToThePump(playerState_t *ps, int death) {
+ while(ps->weaponstate!=WEAPON_BOLTING) Run(1);
+ CHECK(level.time<death+ROUNDEND_FREEZE_DELAY-FRAME);
+}
 /* MW2's freeze is a flag on a living player whose Pmove runs on, reading only
  * the stance from the command and zeroing its moves and his velocity
  * (PmoveSingle 57440d-57445d): what was under way finishes, and nothing new
@@ -497,7 +505,7 @@ static void FrozenRunsOn(void) {
 
  Com_sprintf(caseText,sizeof(caseText),"frozen: the aim comes down");
  Reset(); death=WinningShot(24);
- while(level.time<death+BG_WeaponFireLength(WP_SHOTGUN)+FRAME) Run(1);
+ ToThePump(ps,death);
  shooterButtons=BUTTON_ADS; ToLastFreeFrame(death);
  CHECK(ps->pm_flags&PMF_ADS);
  ToFreeze(death);
@@ -506,7 +514,7 @@ static void FrozenRunsOn(void) {
 
  Com_sprintf(caseText,sizeof(caseText),"frozen: the sprint ends and the legs stop");
  Reset(); death=WinningShot(24);
- while(level.time<death+BG_WeaponFireLength(WP_SHOTGUN)+FRAME) Run(1);
+ ToThePump(ps,death);
  shooterView=away; shooterForward=127; ToCommand();
  shooterButtons=BUTTON_SPRINT; Run(CMD_MSEC*2); shooterButtons=0;
  ToLastFreeFrame(death);
@@ -525,9 +533,10 @@ static void FrozenRunsOn(void) {
 
  Com_sprintf(caseText,sizeof(caseText),"frozen: a reload under way finishes");
  Reset(); death=WinningShot(24);
- while(level.time<death+BG_WeaponFireLength(WP_SHOTGUN)+FRAME) Run(1);
- CHECK(ps->weaponstate==WEAPON_READY && ps->ammo[WP_SHOTGUN]==BG_WeaponMagSize(WP_SHOTGUN)-1);
+ ToThePump(ps,death);
+ CHECK(ps->ammo[WP_SHOTGUN]==BG_WeaponMagSize(WP_SHOTGUN)-1);
  ToLastFreeFrame(death);
+ CHECK(ps->weaponstate==WEAPON_READY);
  shooterButtons=BUTTON_RELOAD; Run(CMD_MSEC); shooterButtons=0;
  CHECK(ps->weaponstate==WEAPON_RELOADING && ps->ammo[WP_SHOTGUN]==BG_WeaponMagSize(WP_SHOTGUN)-1);
  ToFreeze(death);
@@ -537,7 +546,7 @@ static void FrozenRunsOn(void) {
 
  Com_sprintf(caseText,sizeof(caseText),"frozen: a swap under way finishes and no new one begins");
  Reset(); death=WinningShot(24);
- while(level.time<death+BG_WeaponFireLength(WP_SHOTGUN)+FRAME) Run(1);
+ ToThePump(ps,death);
  ToLastFreeFrame(death);
  shooterWeapon=WP_MACHINEGUN; Run(CMD_MSEC);
  CHECK(ps->weapon==WP_SHOTGUN && ps->weaponstate==WEAPON_DROPPING);
@@ -551,7 +560,7 @@ static void FrozenRunsOn(void) {
 
  Com_sprintf(caseText,sizeof(caseText),"frozen: a knife held at the freeze is thrown");
  Reset(); death=WinningShot(24);
- while(level.time<death+BG_WeaponFireLength(WP_SHOTGUN)+FRAME) Run(1);
+ ToThePump(ps,death);
  shooterView=atMate; ToLastFreeFrame(death);
  shooterButtons=BUTTON_LETHAL;	/* pressed in the last free frame, and held on */
  while(level.time<death+ROUNDEND_FREEZE_DELAY) {

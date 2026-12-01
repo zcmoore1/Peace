@@ -4,7 +4,7 @@
 cg_t cg;
 static int checks;
 static FILE *input;
-static modelPose_t authored[512];
+static modelPose_t authored[1024];	/* every frame of a shipped viewmodel: the M300 has 557 */
 static int authoredFrames;
 static qboolean nativePose;
 #define CHECK(x) do { checks++; if (!(x)) { \
@@ -1321,9 +1321,11 @@ static void TestPictureContinuity(weapAnimDef_t *def,int weapon,const char *path
   CHECK(PoseDistance(&after,&authored[def->clips[WANIM_FIRE].firstFrame])<.001f);
 
   /* Reload-ending YY releases the observed pose too; it never acquires the
-   * retained action layer that owns sprint/holster presentation. */
-  Ready(&ps,weapon);ps.weaponstate=WEAPON_RELOADING;ps.weaponAnimSeq=RSEQ_END;
-  ps.weaponAnimTime=BG_WeaponReloadSegLength(weapon,RSEQ_END)/2;
+   * retained action layer that owns sprint/holster presentation. The
+   * reload's last segment: its end, or a magazine's one segment. */
+  Ready(&ps,weapon);ps.weaponstate=WEAPON_RELOADING;
+  ps.weaponAnimSeq=BG_WeaponReloadSegLength(weapon,RSEQ_END)>0 ? RSEQ_END : RSEQ_LOOP;
+  ps.weaponAnimTime=BG_WeaponReloadSegLength(weapon,ps.weaponAnimSeq)/2;
   Picture(&ps,16,&before);
   ps.weaponstate=WEAPON_DROPPING;ps.weaponTime=BG_WeaponDropTime(weapon);
   Picture(&ps,0,&after);CHECK(PoseDistance(&before,&after)<.001f);

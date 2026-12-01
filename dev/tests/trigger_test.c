@@ -218,10 +218,6 @@ static void Cycle(const gun_t *g) {
 	close_ = PickupNoteTime(g->weapon, ASEQ_FIRE, WNOTE_BOLT_CLOSED);
 	fire_ = BG_WeaponFireLength(g->weapon);
 	CHECK(0 < open_ && open_ < close_ && close_ < fire_);
-	/* the close note, which gives the action's lock away, never shares a
-	   Pmove step with the action's end, where the held trigger's lock goes on:
-	   their gap is longer than Pmove's longest step */
-	CHECK(fire_ - close_ > 66);
 	CHECK(BG_ShotLimitReached(BG_WeaponFireType(g->weapon), 1));	/* MW2's single shot */
 	shotEnd = Frames(open_);
 }
@@ -309,6 +305,87 @@ static void TestHeldShot(void) {
 		Hold(Frames(fire_));
 		CHECK(shots == 1);
 	}
+}
+
+/* (1b) The close note and the action's end in one Pmove step (a tail after the
+ * close note no longer than the step: the SPAS's 18ms at 40 and 60ms commands,
+ * or a hitch), with the trigger held from the shot. MW2's lock ends the action
+ * at the top of the command (FinishRechamber, 0x578B06-0x578B0F), before its
+ * delay could pay it: CheckForRechamber pays only a gun still RECHAMBERING
+ * (0x575ABD-0x575ACC), so the READY gun still owes its action and starts it
+ * again, whole, from READY (0x575B07-0x575BA9). It never fires while the
+ * trigger is held; the command is still a delay command (0x578B7B: a knife
+ * pressed on it is lost). With the trigger up the close note pays it there and
+ * the gun is READY, chambered. Every rate at which some gun's commands do this
+ * is found from its tables, and none is written here. */
+static int coincidences;
+static void HeldEndOnTheBolt(const gun_t *g, int hitch) {
+	int cmd, cycle, endFrom;
+	Setup(g); Cycle(g);
+	Frame(BUTTON_ATTACK, 0);
+	Hold(shotEnd);
+	CHECK(PS->weaponstate == WEAPON_BOLTING && PS->weaponAnimTime == open_ && Owes(g));
+	for (cycle = 0; cycle < 3; cycle++) {
+		int base = msec;
+		if (hitch) {
+			/* 'base' ms commands to the last before the close note, then one
+			   command that reaches the action's end */
+			while (PS->weaponAnimTime + msec < close_) Hold(1);
+			msec = fire_ - PS->weaponAnimTime;
+			CHECK(msec <= 66 && PS->weaponAnimTime < close_);
+		} else {
+			endFrom = EndFrom(0);
+			CHECK(BoltFrom(0) == endFrom);
+			for (cmd = 1; cmd < endFrom; cmd++) {
+				Hold(1);
+				CHECK(PS->weaponstate == WEAPON_BOLTING && Owes(g) && shots == 1);
+			}
+		}
+		/* the bolt's and the end's command: worked again, owed, no shot */
+		Hold(1);
+		msec = base;
+		CHECK(PS->weaponstate == WEAPON_BOLTING && PS->weaponAnimTime == open_);
+		CHECK(PS->weaponTime == fire_ - open_ && Owes(g) && shots == 1 && Rounds(g) == BG_WeaponMagSize(g->weapon) - 1);
+	}
+	/* let go: the action is worked to its end and pays there, READY, and the
+	   next pull fires */
+	for (cmd = 0; cmd < 2 * Frames(fire_) && PS->weaponstate == WEAPON_BOLTING; cmd++) Frame(0, 0);
+	CHECK(PS->weaponstate == WEAPON_READY && !Owes(g) && PS->weaponTime == 0 && shots == 1);
+	Frame(BUTTON_ATTACK, 0);
+	CHECK(shots == 2 && PS->weaponstate == WEAPON_FIRING);
+}
+static void TestHeldEndOnTheBolt(void) {
+	int k, rate;
+	for (k = 0; k < 3; k++) {
+		const gun_t *g = singleShot[k];
+		for (rate = 8; rate <= 66; rate++) {
+			msec = rate;
+			Setup(g); Cycle(g);
+			if (BoltFrom(0) != EndFrom(0)) continue;
+			coincidences++;
+			HeldEndOnTheBolt(g, 0);
+			/* the trigger let go after the shot: chambered on that command */
+			Setup(g);
+			Frame(BUTTON_ATTACK, 0);
+			Idle(shotEnd + EndFrom(1) - 1);
+			CHECK(PS->weaponstate == WEAPON_BOLTING && Owes(g));
+			Frame(0, 0);
+			CHECK(PS->weaponstate == WEAPON_READY && !Owes(g) && PS->weaponTime == 0);
+			/* a knife pressed on it, the trigger held: a delay command, lost */
+			Setup(g);
+			Frame(BUTTON_ATTACK, 0);
+			Hold(shotEnd + EndFrom(0) - 1);
+			CHECK(PS->weaponstate == WEAPON_BOLTING && Owes(g));
+			Frame(BUTTON_ATTACK | BUTTON_MELEE, 0);
+			CHECK(PS->weapon == g->weapon && PS->weaponstate == WEAPON_BOLTING &&
+				PS->weaponAnimTime == open_ && Owes(g) && shots == 1);
+		}
+		/* a hitch over both, at 8ms commands: the same */
+		msec = 8;
+		Setup(g); Cycle(g);
+		if (fire_ - close_ + msec <= 66) HeldEndOnTheBolt(g, 1);
+	}
+	printf("the close note and the action's end in one Pmove step: %d gun-rate pairs\n", coincidences);
 }
 
 /* The shot count's cap: MW2's StartFiring adds one for every shot but a
@@ -684,7 +761,6 @@ static void Segments(const gun_t *g) {
 	loop_ = BG_ReloadSegmentTime(PS, RSEQ_LOOP);
 	end_ = BG_ReloadSegmentTime(PS, RSEQ_END);
 	feed = PickupNoteTime(g->weapon, RSEQ_START, WNOTE_MAG_IN) >= 0 ? 1 : 0;
-	CHECK(start_ > 0 && loop_ > 0 && end_ > 0);
 }
 /* The command the end begins on, after the start and 'passes' loop passes. */
 static int EndBegins(int passes) { return Frames(start_) + passes * Frames(loop_); }
@@ -718,6 +794,17 @@ static void TestReloadInterrupt(void) {
 		int mag = BG_WeaponMagSize(g->weapon), full;
 		msec = rates[i];
 		Setup(g); Segments(g);
+		if (!BG_WeaponReload(g->weapon)->interruptible) {
+			/* a magazine's reload (MW2's segmentedReload 0, the Intervention's)
+			   is never asked to stop: held from the command after R, it plays
+			   out and the trigger fires on its last command */
+			CHECK(start_ == 0 && end_ == 0 && loop_ > 0);
+			Setup(g); GunAmmo(g, 1, 20);
+			Frame(BUTTON_RELOAD, 0);
+			ReloadRun(g, EndBegins(1), mag, 1, 1 << 20);
+			continue;
+		}
+		CHECK(start_ > 0 && loop_ > 0 && end_ > 0);
 		full = EndBegins(mag - 1 - feed);
 		CHECK(mag - 1 - feed >= 2);
 		/* held from the command after R: the start plays out, then the end */
@@ -814,6 +901,7 @@ static void TestFireTypes(void) {
 int main(void) {
 	TestFireTypes();
 	TestHeldShot();
+	TestHeldEndOnTheBolt();
 	TestShotCountCap();
 	TestFullAuto();
 	TestLockReleases();

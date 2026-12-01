@@ -59,6 +59,15 @@ static int Note(int weapon,int seq,int kind) {
  for(;note->note!=WNOTE_NONE;note++) if(note->note==kind) return note->time;
  return -1;
 }
+static int NoteParam(int weapon,int seq,int kind) {
+ const bg_weaponNote_t *note=PM_SegNotes(weapon,seq);
+ for(;note->note!=WNOTE_NONE;note++) if(note->note==kind) return note->param;
+ return -1;
+}
+/* The reload's first segment: its start, or, with none (a magazine's), its loop. */
+static int FirstSeq(int weapon) {
+ return BG_WeaponReloadSegLength(weapon,RSEQ_START)>0 ? RSEQ_START : RSEQ_LOOP;
+}
 
 static void TestClasses(void) {
  bg_class_t cl, copy, before;
@@ -1854,21 +1863,27 @@ static void TestKnifeOutOfReload(void) {
  const int guns[]={WP_SHOTGUN,WP_M40A3};
  int g,when,t;
  for(g=0;g<ARRAY_LEN(guns);g++) for(when=0;when<4;when++) {
-  int gun=guns[g], start, seat, press, ammo, total;
+  int gun=guns[g], start, seat, seatSeq, press, ammo, total, before, after, add;
   KnifeGunReady(gun,1,0);
-  ps.ammo[gun]-=2; total=ps.ammo[gun]+ps.ammoReserve[gun];
+  ps.ammo[gun]-=2; total=ps.ammo[gun]+ps.ammoReserve[gun]; before=ps.ammo[gun];
   start=BG_ReloadSegmentTime(&ps,RSEQ_START);
-  CHECK(Note(gun,RSEQ_START,WNOTE_MAG_IN)<0);	/* the first round is the loop's */
-  seat=start+BG_ReloadTime(&ps,Note(gun,RSEQ_LOOP,WNOTE_MAG_IN));
-  /* mid-start, the command before the first round seats, the command it seats on,
-   * and the command after */
-  press=when ? seat+when-2 : start/2;
+  /* the first round: the start's own (MW2's reloadStartAdd) or, after the
+     start, the loop's; a magazine's (no start) fills it */
+  seatSeq=Note(gun,RSEQ_START,WNOTE_MAG_IN)>=0 ? RSEQ_START : RSEQ_LOOP;
+  seat=(seatSeq==RSEQ_START ? 0 : start)+BG_ReloadTime(&ps,Note(gun,seatSeq,WNOTE_MAG_IN));
+  add=NoteParam(gun,seatSeq,WNOTE_MAG_IN);
+  after=add>0 && before+add<BG_WeaponMagSize(gun) ? before+add : BG_WeaponMagSize(gun);
+  /* halfway to the first round, the command before it seats, the command it
+   * seats on, and the command after */
+  press=when ? seat+when-2 : seat/2;
   PM_BeginReload(); Run(press-1);
-  CHECK(ps.weaponstate==WEAPON_RELOADING && ps.weaponAnimSeq==(when ? RSEQ_LOOP : RSEQ_START));
-  CHECK(ps.ammo[gun]==BG_WeaponMagSize(gun)-(when==3 ? 1 : 2));
+  CHECK(ps.weaponstate==WEAPON_RELOADING && ps.weaponAnimSeq==seatSeq);
+  CHECK(ps.ammo[gun]==(when==3 ? after : before));
   ammo=ps.ammo[gun];
   KnifeOutAndBack(gun);
   CHECK(ps.ammo[gun]==ammo && ps.ammo[gun]+ps.ammoReserve[gun]==total && !fired[gun]);
+  /* a magazine seated before the press has nothing left to load */
+  if(ps.ammo[gun]==BG_WeaponMagSize(gun)) { CHECK(when==3 && !add); continue; }
   /* never resumed: the next reload starts from 0 and fills the gun */
   move.cmd.buttons=BUTTON_RELOAD; Step(1); move.cmd.buttons=0;
   CHECK(ps.weaponstate==WEAPON_RELOADING && ps.weaponAnimSeq==RSEQ_START &&
@@ -1884,10 +1899,10 @@ static void TestKnifeOutOfReloadSettle(void) {
  const int guns[]={WP_SHOTGUN,WP_M40A3};
  int g,when,t;
  for(g=0;g<ARRAY_LEN(guns);g++) for(when=0;when<3;when++) {
-  int gun=guns[g], settle, add=Note(gun,RSEQ_START,WNOTE_MAG_IN), cap, ammo, total;
+  int gun=guns[g], settle, add=Note(gun,FirstSeq(gun),WNOTE_MAG_IN), cap, ammo, total;
   KnifeGunReady(gun,1,0);
   settle=Note(gun,ASEQ_FIRE,WNOTE_BOLT_CLOSED)-Note(gun,ASEQ_FIRE,WNOTE_BOLT_OPEN);
-  cap=BG_WeaponReloadSegLength(gun,RSEQ_START);
+  cap=BG_WeaponReloadSegLength(gun,FirstSeq(gun));
   if(add>=0 && add<cap) cap=add;
   if(settle>cap) settle=cap;
   settle=BG_ReloadTime(&ps,settle);

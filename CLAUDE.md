@@ -1452,11 +1452,13 @@ source for MW2 behaviour; the owner rejects it.
   reload's delayed action paid the action, from which MW2 re-arms the delay
   for the first round; written only by step 4, cleared where the bit is. It
   is a reading of the reload's own clock, not a time, so the replay never
-  rebases it. Protocol 80 adds `jumpLand` (signed 12 bits),
-  `jumpWait` (10), `jumpOriginZ` (float) and `sprintUsed` (14): durations and a
-  height, none rebased. Protocol 81 adds `cursorHintEntIndex`
-  (`GENTITYNUM_BITS`; an entity number, never rebased) and widens
-  `slotFlags` to 3 bits for `BG_GUN_GENERATION`, a slot's bit that never
+  rebases it. Protocol 80 adds `jumpLand` (signed 12 bits: `MSG_ReadBits`
+  extends a signed width that is not whole bytes from the field's own top bit;
+  read from the byte's, every value with bit 7 set came back negative and a
+  client replayed the landing), `jumpWait` (10), `jumpOriginZ` (float) and
+  `sprintUsed` (14): durations and a height, none rebased. Protocol 81 adds
+  `cursorHintEntIndex` (`GENTITYNUM_BITS`; an entity number, never rebased) and
+  widens `slotFlags` to 3 bits for `BG_GUN_GENERATION`, a slot's bit that never
   travels with a dropped instance. Protocol 83 adds `cursorHint`
   (`cursorHint_t`, MW2's ps+0x194): the hint's type, rewritten by every
   end-frame pass where the index is sticky. Server only, never rebased; pmove

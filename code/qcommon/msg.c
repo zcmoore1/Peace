@@ -664,7 +664,7 @@ void MSG_WriteDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *
 	MSG_WriteDeltaKey( msg, key, from->forwardmove, to->forwardmove, 8 );
 	MSG_WriteDeltaKey( msg, key, from->rightmove, to->rightmove, 8 );
 	MSG_WriteDeltaKey( msg, key, from->upmove, to->upmove, 8 );
-	MSG_WriteDeltaKey( msg, key, from->buttons, to->buttons, 16 );
+	MSG_WriteDeltaKey( msg, key, from->buttons, to->buttons, 32 );
 	MSG_WriteDeltaKey( msg, key, from->weapon, to->weapon, 8 );
 }
 
@@ -694,7 +694,7 @@ void MSG_ReadDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *t
 		to->upmove = MSG_ReadDeltaKey( msg, key, from->upmove, 8);
 		if( to->upmove == -128 )
 			to->upmove = -127;
-		to->buttons = MSG_ReadDeltaKey( msg, key, from->buttons, 16);
+		to->buttons = MSG_ReadDeltaKey( msg, key, from->buttons, 32);
 		to->weapon = MSG_ReadDeltaKey( msg, key, from->weapon, 8);
 	} else {
 		to->angles[0] = from->angles[0];
@@ -752,7 +752,17 @@ netField_t	entityStateFields[] =
 { NETF(apos.trBase[1]), 0 },
 { NETF(pos.trDelta[2]), 0 },
 { NETF(apos.trBase[0]), 0 },
-{ NETF(event), 10 },
+// MW2's entity event ring, where Q3's single event was: it changes as often.
+// Event numbers and parms are 8 bits, as in the playerstate's ring.
+{ NETF(eventSequence), ES_EVENT_SEQUENCE_BITS },
+{ NETF(events[0]), 8 },
+{ NETF(eventParms[0]), 8 },
+{ NETF(events[1]), 8 },
+{ NETF(eventParms[1]), 8 },
+{ NETF(events[2]), 8 },
+{ NETF(eventParms[2]), 8 },
+{ NETF(events[3]), 8 },
+{ NETF(eventParms[3]), 8 },
 { NETF(angles2[1]), 0 },
 { NETF(eType), 8 },
 { NETF(torsoAnim), 8 },
@@ -760,7 +770,7 @@ netField_t	entityStateFields[] =
 { NETF(legsAnim), 8 },
 { NETF(groundEntityNum), GENTITYNUM_BITS },
 { NETF(pos.trType), 8 },
-{ NETF(eFlags), 19 },
+{ NETF(eFlags), 22 },	// MW2's stance on the entity: EF_CROUCHING (bit 20) and EF_PRONE (bit 21)
 { NETF(otherEntityNum), GENTITYNUM_BITS },
 { NETF(weapon), 8 },
 { NETF(clientNum), 8 },
@@ -793,7 +803,11 @@ netField_t	entityStateFields[] =
 { NETF(angles2[0]), 0 },
 { NETF(angles2[2]), 0 },
 { NETF(constantLight), 32 },
-{ NETF(frame), 16 }
+{ NETF(frame), 16 },
+// The cgame's working copy only: the server leaves it 0, so it never costs a bit.
+{ NETF(event), 10 },
+{ NETF(weaponAltAmmo), 16 },
+{ NETF(weaponAltReserve), 16 }
 };
 
 
@@ -1079,7 +1093,9 @@ netField_t	playerStateFields[] =
 { PSF(events[0]), 8 },
 { PSF(legsAnim), 8 },
 { PSF(events[1]), 8 },
-{ PSF(pm_flags), 16 },
+{ PSF(events[2]), 8 },	// MW2's ring holds four (0x742170-0x7421a0)
+{ PSF(events[3]), 8 },
+{ PSF(pm_flags), 19 },	// PMF_PRONE (bit 16), PMF_PRONEMOVE_OVERRIDDEN (bit 17) and PMF_FROZEN (bit 18); MW2's is 23 bits
 { PSF(groundEntityNum), GENTITYNUM_BITS },
 { PSF(weaponstate), 4 },
 { PSF(eFlags), 16 },
@@ -1088,7 +1104,18 @@ netField_t	playerStateFields[] =
 { PSF(speed), 16 },
 { PSF(delta_angles[1]), 16 },
 { PSF(externalEventParm), 8 },
-{ PSF(viewheight), -8 },
+{ PSF(viewheight), 0 },	// a float: MW2's eye curve (ps+0x11C, a full float)
+// MW2's eye leg and prone body (its netfields for ps+0x118..0x128 and
+// +0x160..0x168), beside the eye: the leg changes on every command it runs,
+// and the delta sends every field up to the last one that changed.
+{ PSF(viewHeightTarget), 8 },	// BG_EYE_*, 0..60 (MW2: signed 8)
+{ PSF(viewHeightLerpTime), PS_EYE_LEG_BITS },	// ms into the leg, below BG_PRONE_LERP_MS
+{ PSF(viewHeightLerpTarget), 8 },	// BG_EYE_* or 0 (MW2: signed 8)
+{ PSF(viewHeightLerpDown), 1 },
+{ PSF(proneDirection), 0 },	// MW2 sends full floats
+{ PSF(proneDirectionPitch), 0 },
+{ PSF(proneTorsoPitch), 0 },
+{ PSF(prevCmd), 17 },	// BG_PrevCmdPack: forwardmove, rightmove, BUTTON_ADS
 { PSF(damageEvent), 8 },
 { PSF(damageYaw), 8 },
 { PSF(damagePitch), 8 },
@@ -1100,8 +1127,43 @@ netField_t	playerStateFields[] =
 { PSF(torsoTimer), 12 },
 { PSF(eventParms[0]), 8 },
 { PSF(eventParms[1]), 8 },
+{ PSF(eventParms[2]), 8 },
+{ PSF(eventParms[3]), 8 },
 { PSF(clientNum), 8 },
 { PSF(weapon), 5 },
+{ PSF(weaponAnimTime), -16 },
+{ PSF(weaponAnimSeq), 3 },
+{ PSF(weaponAction), 11 },
+{ PSF(weaponDraw), 2 },
+{ PSF(weapFlags), 6 },	// PWF_*; the sixth, PWF_RELOAD_TOOK_DELAY, MW2 nets as weaponDelay (0x7422F0)
+{ PSF(weaponShotCount), 3 },	// MW2's netfield 0x742600 {0x200, 3}
+{ PSF(reloadSettleClock), 16 },	// the reload's re-armed delay; MW2 nets weaponDelay in 16 bits (0x7422F0)
+{ PSF(perks), PS_PERK_BITS },
+{ PSF(moveClass), PS_MOVECLASS_BITS },
+{ PSF(jumpLand), -12 },
+{ PSF(jumpWait), 10 },
+{ PSF(jumpOriginZ), 0 },
+{ PSF(sprintUsed), 14 },
+{ PSF(slotAmmo[0]), -16 },
+{ PSF(slotAmmo[1]), -16 },
+{ PSF(slotReserve[0]), 16 },
+{ PSF(slotReserve[1]), 16 },
+{ PSF(slotAttachments[0]), 8 },
+{ PSF(slotAttachments[1]), 8 },
+{ PSF(slotFlags[0]), 6 },
+{ PSF(slotFlags[1]), 6 },
+{ PSF(slotAltAmmo[0]), 16 },
+{ PSF(slotAltAmmo[1]), 16 },
+{ PSF(slotAltReserve[0]), 16 },
+{ PSF(slotAltReserve[1]), 16 },
+{ PSF(pickupTarget), GENTITYNUM_BITS },
+{ PSF(pickupSerial), 32 },
+{ PSF(pickupTime), 11 },
+{ PSF(pickupSlot), 1 },
+{ PSF(pickupHeld), 2 },
+{ PSF(cursorHintEntIndex), GENTITYNUM_BITS },
+{ PSF(cursorHint), PS_CURSOR_HINT_BITS },
+{ PSF(grenadeTimeLeft), -16 },
 { PSF(viewangles[2]), 0 },
 { PSF(grapplePoint[0]), 0 },
 { PSF(grapplePoint[1]), 0 },
@@ -1122,6 +1184,7 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 	int				statsbits;
 	int				persistantbits;
 	int				ammobits;
+	int				reservebits;
 	int				powerupbits;
 	int				numFields;
 	netField_t		*field;
@@ -1204,6 +1267,12 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 			ammobits |= 1<<i;
 		}
 	}
+	reservebits = 0;
+	for (i=0 ; i<MAX_WEAPONS ; i++) {
+		if (to->ammoReserve[i] != from->ammoReserve[i]) {
+			reservebits |= 1<<i;
+		}
+	}
 	powerupbits = 0;
 	for (i=0 ; i<MAX_POWERUPS ; i++) {
 		if (to->powerups[i] != from->powerups[i]) {
@@ -1211,7 +1280,7 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		}
 	}
 
-	if (!statsbits && !persistantbits && !ammobits && !powerupbits) {
+	if (!statsbits && !persistantbits && !ammobits && !reservebits && !powerupbits) {
 		MSG_WriteBits( msg, 0, 1 );	// no change
 		oldsize += 4;
 		return;
@@ -1222,8 +1291,10 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		MSG_WriteBits( msg, 1, 1 );	// changed
 		MSG_WriteBits( msg, statsbits, MAX_STATS );
 		for (i=0 ; i<MAX_STATS ; i++)
-			if (statsbits & (1<<i) )
-				MSG_WriteShort (msg, to->stats[i]);
+			if (statsbits & (1<<i) ) {
+				if (i == PS_STAT_WEAPONS || i == PS_STAT_UNCHAMBERED) MSG_WriteLong(msg, to->stats[i]);
+				else MSG_WriteShort (msg, to->stats[i]);
+			}
 	} else {
 		MSG_WriteBits( msg, 0, 1 );	// no change
 	}
@@ -1250,6 +1321,15 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		MSG_WriteBits( msg, 0, 1 );	// no change
 	}
 
+	if ( reservebits ) {
+		MSG_WriteBits( msg, 1, 1 );	// changed
+		MSG_WriteBits( msg, reservebits, MAX_WEAPONS );
+		for (i=0 ; i<MAX_WEAPONS ; i++)
+			if (reservebits & (1<<i) )
+				MSG_WriteShort (msg, to->ammoReserve[i]);
+	} else {
+		MSG_WriteBits( msg, 0, 1 );	// no change
+	}
 
 	if ( powerupbits ) {
 		MSG_WriteBits( msg, 1, 1 );	// changed
@@ -1358,7 +1438,7 @@ void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *t
 			bits = MSG_ReadBits (msg, MAX_STATS);
 			for (i=0 ; i<MAX_STATS ; i++) {
 				if (bits & (1<<i) ) {
-					to->stats[i] = MSG_ReadShort(msg);
+					to->stats[i] = (i == PS_STAT_WEAPONS || i == PS_STAT_UNCHAMBERED) ? MSG_ReadLong(msg) : MSG_ReadShort(msg);
 				}
 			}
 		}
@@ -1381,6 +1461,17 @@ void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *t
 			for (i=0 ; i<MAX_WEAPONS ; i++) {
 				if (bits & (1<<i) ) {
 					to->ammo[i] = MSG_ReadShort(msg);
+				}
+			}
+		}
+
+		// parse ammo reserve
+		if ( MSG_ReadBits( msg, 1 ) ) {
+			LOG("PS_AMMO_RESERVE");
+			bits = MSG_ReadBits (msg, MAX_WEAPONS);
+			for (i=0 ; i<MAX_WEAPONS ; i++) {
+				if (bits & (1<<i) ) {
+					to->ammoReserve[i] = MSG_ReadShort(msg);
 				}
 			}
 		}

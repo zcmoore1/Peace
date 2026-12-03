@@ -316,13 +316,9 @@ CG_OffsetFirstPersonView
 static void CG_OffsetFirstPersonView( void ) {
 	float			*origin;
 	float			*angles;
-	float			bob;
 	float			ratio;
 	float			delta;
-	float			speed;
 	float			f;
-	vec3_t			predictedVelocity;
-	int				timeDelta;
 	
 	if ( cg.snap->ps.pm_type == PM_INTERMISSION ) {
 		return;
@@ -364,50 +360,27 @@ static void CG_OffsetFirstPersonView( void ) {
 	angles[PITCH] += ratio * cg.fall_value;
 #endif
 
-	// add angles based on velocity
-	VectorCopy( cg.predictedPlayerState.velocity, predictedVelocity );
-
-	delta = DotProduct ( predictedVelocity, cg.refdef.viewaxis[0]);
-	angles[PITCH] += delta * cg_runpitch.value;
-	
-	delta = DotProduct ( predictedVelocity, cg.refdef.viewaxis[1]);
-	angles[ROLL] -= delta * cg_runroll.value;
-
-	// add angles based on bob
-
-	// make sure the bob is visible even at low speeds
-	speed = cg.xyspeed > 200 ? cg.xyspeed : 200;
-
-	delta = cg.bobfracsin * cg_bobpitch.value * speed;
-	if (cg.predictedPlayerState.pm_flags & PMF_DUCKED)
-		delta *= 3;		// crouching
-	angles[PITCH] += delta;
-	delta = cg.bobfracsin * cg_bobroll.value * speed;
-	if (cg.predictedPlayerState.pm_flags & PMF_DUCKED)
-		delta *= 3;		// crouching accentuates roll
-	if (cg.bobcycle & 1)
-		delta = -delta;
-	angles[ROLL] += delta;
+	// MW2 tilts the view with neither velocity nor bob at the hip: its camera
+	// bob is all in the eye's position (below).
 
 //===================================
 
-	// add view height
+	// add view height: the playerstate's eye, which pmove moves along MW2's
+	// curve (no cgame ease)
 	origin[2] += cg.predictedPlayerState.viewheight;
 
-	// smooth out duck height changes
-	timeDelta = cg.time - cg.duckTime;
-	if ( timeDelta < DUCK_TIME) {
-		cg.refdef.vieworg[2] -= cg.duckChange 
-			* (DUCK_TIME - timeDelta) / DUCK_TIME;
+	// MW2's camera bob (CG_OffsetFirstPersonView): up on z and across the view's
+	// right, sized by stance, sprint and aim. The cycle holds still in the air,
+	// so a sprint switching there moves the camera, as in MW2.
+	{
+		vec3_t right;
+		float cycle = BG_ViewBobCycle( &cg.predictedPlayerState );
+		float adsFrac = CG_Sights_Fraction();
+		origin[2] += BG_VerticalViewBob( &cg.predictedPlayerState, cycle, cg.xyspeed, adsFrac );
+		AngleVectors( angles, NULL, right, NULL );
+		VectorMA( origin, BG_HorizontalViewBob( &cg.predictedPlayerState, cycle, cg.xyspeed, adsFrac ),
+			right, origin );
 	}
-
-	// add bob height
-	bob = cg.bobfracsin * cg.xyspeed * cg_bobup.value;
-	if (bob > 6) {
-		bob = 6;
-	}
-
-	origin[2] += bob;
 
 
 	// add fall height
@@ -459,67 +432,123 @@ void CG_ZoomUp_f( void ) {
 
 /*
 ====================
+CG_ClampFov
+
+MW2's cg_fov is a ranged dvar (0x9FBE24: 65 to 80), so the value itself
+stays in that range. CG_UpdateCvars calls this each frame.
+====================
+*/
+void CG_ClampFov( void ) {
+	if ( !( cg_fov.value >= CG_FOV_MIN ) ) {	// a non-number reads 0
+		trap_Cvar_Set( "cg_fov", XSTRING( CG_FOV_MIN ) );
+	} else if ( cg_fov.value > CG_FOV_MAX ) {
+		trap_Cvar_Set( "cg_fov", XSTRING( CG_FOV_MAX ) );
+	}
+}
+
+/*
+====================
+CG_ViewFov
+
+MW2's CG_GetViewFov (0x40D3C0): cg_fov, or the fixed intermission 90, then
+toward the sight while aiming, never wider than the hip:
+lerp( cg_fov, min( cg_fov, zoom ), f ). The zoom is the sight file's
+(MW2's adsZoomFov), and f is the one aim fraction that also moves the gun and
+the hipfire HUD. The result is in cg_fov's own measure: degrees across a 4:3
+screen. CG_ProjectFov widens it for the real one.
+====================
+*/
+static float CG_ViewFov( void ) {
+	float	fov, zoomFov, f;
+
+	if ( cg.predictedPlayerState.pm_type == PM_INTERMISSION ) {
+		return CG_FOV_INTERMISSION;
+	}
+
+	if ( cgs.dmflags & DF_FIXED_FOV ) {
+		// dmflag to hold every client to the default
+		fov = CG_FOV_DEFAULT;
+	} else {
+		fov = cg_fov.value;
+		if ( !( fov >= CG_FOV_MIN ) ) {
+			fov = CG_FOV_MIN;
+		} else if ( fov > CG_FOV_MAX ) {
+			fov = CG_FOV_MAX;
+		}
+	}
+
+	// Quake 3's +zoom, which MW2 does not have
+	zoomFov = cg_zoomFov.value;
+	if ( zoomFov < 1 ) {
+		zoomFov = 1;
+	} else if ( zoomFov > 160 ) {
+		zoomFov = 160;
+	}
+	if ( cg.zoomed ) {
+		f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
+		if ( f > 1.0 ) {
+			fov = zoomFov;
+		} else {
+			fov = fov + f * ( zoomFov - fov );
+		}
+	} else {
+		f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
+		if ( f <= 1.0 ) {
+			fov = zoomFov + f * ( fov - zoomFov );
+		}
+	}
+
+	// aiming: the target comes from predicted gameplay permission, never a
+	// visual clip (CG_Sights_Update has already run this frame)
+	zoomFov = CG_Sights_ZoomFov( cg.predictedPlayerState.weapon );
+	if ( zoomFov > fov ) {
+		zoomFov = fov;
+	}
+	return fov + CG_Sights_Fraction() * ( zoomFov - fov );
+}
+
+/*
+====================
+CG_ProjectFov
+
+MW2's projection (0x47AC60, from CG_CalcFov 0x596D50): the FOV is horizontal
+at 4:3, so the vertical half-angle is fixed by it,
+tan( fovY / 2 ) = 0.75 * tan( fov / 2 ), and the horizontal one follows the
+view's own aspect (Hor+). A wider screen sees more at the sides, never less
+at the top. At 65: 65 across a 4:3 view, 74.8 at 16:10, 80.7 at 16:9, and
+51.1 high on all of them.
+====================
+*/
+static void CG_ProjectFov( float fov, float width, float height, float *fovX, float *fovY ) {
+	float	tanHalfY;
+
+	// atan2, not atan: the QVM's bg_lib has only atan2 and tan
+	tanHalfY = 0.75f * tan( fov * M_PI / 360.0f );
+	*fovY = atan2( tanHalfY, 1.0f ) * 360.0f / M_PI;
+	*fovX = atan2( tanHalfY * width, height ) * 360.0f / M_PI;
+}
+
+/*
+====================
 CG_CalcFov
 
-Fixed fov at intermissions, otherwise account for fov variable and zooms.
+Sets the view's FOV and the mouse sensitivity that goes with it.
 ====================
 */
 #define	WAVE_AMPLITUDE	1
 #define	WAVE_FREQUENCY	0.4
 
 static int CG_CalcFov( void ) {
-	float	x;
 	float	phase;
 	float	v;
 	int		contents;
-	float	fov_x, fov_y;
-	float	zoomFov;
-	float	f;
+	float	fov, fov_x, fov_y;
 	int		inwater;
 
-	if ( cg.predictedPlayerState.pm_type == PM_INTERMISSION ) {
-		// if in intermission, use a fixed value
-		fov_x = 90;
-	} else {
-		// user selectable
-		if ( cgs.dmflags & DF_FIXED_FOV ) {
-			// dmflag to prevent wide fov for all clients
-			fov_x = 90;
-		} else {
-			fov_x = cg_fov.value;
-			if ( fov_x < 1 ) {
-				fov_x = 1;
-			} else if ( fov_x > 160 ) {
-				fov_x = 160;
-			}
-		}
-
-		// account for zooms
-		zoomFov = cg_zoomFov.value;
-		if ( zoomFov < 1 ) {
-			zoomFov = 1;
-		} else if ( zoomFov > 160 ) {
-			zoomFov = 160;
-		}
-
-		if ( cg.zoomed ) {
-			f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
-			if ( f > 1.0 ) {
-				fov_x = zoomFov;
-			} else {
-				fov_x = fov_x + f * ( zoomFov - fov_x );
-			}
-		} else {
-			f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
-			if ( f <= 1.0 ) {
-				fov_x = zoomFov + f * ( fov_x - zoomFov );
-			}
-		}
-	}
-
-	x = cg.refdef.width / tan( fov_x / 360 * M_PI );
-	fov_y = atan2( cg.refdef.height, x );
-	fov_y = fov_y * 360 / M_PI;
+	// One fraction drives the FOV, weapon alignment and hipfire HUD.
+	CG_Sights_Update( &cg.predictedPlayerState );
+	fov = CG_ViewFov();
+	CG_ProjectFov( fov, cg.refdef.width, cg.refdef.height, &fov_x, &fov_y );
 
 	// warp if underwater
 	contents = CG_PointContents( cg.refdef.vieworg, -1 );
@@ -539,11 +568,11 @@ static int CG_CalcFov( void ) {
 	cg.refdef.fov_x = fov_x;
 	cg.refdef.fov_y = fov_y;
 
-	if ( !cg.zoomed ) {
-		cg.zoomSensitivity = 1;
-	} else {
-		cg.zoomSensitivity = cg.refdef.fov_y / 75.0;
-	}
+	// MW2's sensitivity follows the same FOV (0x596D50, read at 0x4EB320):
+	// tan( fov / 2 ) over tan( 65 / 2 ), so 1 at the default hip, less while
+	// aiming, and more at a hip above 65.
+	cg.zoomSensitivity = tan( fov * M_PI / 360.0f ) /
+		tan( CG_FOV_DEFAULT * M_PI / 360.0f );
 
 	return inwater;
 }
@@ -623,6 +652,7 @@ static int CG_CalcViewValues( void ) {
 	CG_CalcVrect();
 
 	ps = &cg.predictedPlayerState;
+
 /*
 	if (cg.cameraMode) {
 		vec3_t origin, angles;
@@ -792,20 +822,34 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 	}
 
 	// let the client system know what our weapon and zoom settings are
-	trap_SetUserCmdValue( cg.weaponSelect, cg.zoomSensitivity );
+	// Clamp before it becomes cmd.weapon - nothing may ask pmove for a weapon
+	// that is not in a slot.
+	if ( !CG_Killcam_Active() ) CG_ValidateWeaponSelect();
+	// The slot carries the generation the latest snapshot shows for it, so the
+	// server can tell a selection made before a pickup reached us. The aim
+	// clock (its linear base, as MW2's weapon position fraction) leans the
+	// game pad's turn rate toward the ADS rate; it is picture state, read
+	// only by the client's look input, never by gameplay.
+	trap_SetUserCmdValue( cg.snap ? BG_WeaponCommand( &cg.snap->ps, cg.weaponSelectSlot, cg.weaponSelectAlternate ) :
+		BG_SLOT_COMMAND + cg.weaponSelectSlot, cg.zoomSensitivity, cg.adsFrac );
 
 	// this counter will be bumped for every valid scene we generate
 	cg.clientFrame++;
 
-	// update cg.predictedPlayerState
 	CG_PredictPlayerState();
-
-	// decide on third person view
-	cg.renderingThirdPerson = cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR
-							&& (cg_thirdPerson.integer || (cg.snap->ps.stats[STAT_HEALTH] <= 0));
+	// All viewers get the recorded first-person camera, including ADS and
+	// weapon state. Local mouse input and third-person settings cannot steer it.
+	cg.renderingThirdPerson = !CG_Killcam_Active() &&
+		cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR &&
+		(cg_thirdPerson.integer || cg.snap->ps.stats[STAT_HEALTH] <= 0);
 
 	// build cg.refdef
 	inwater = CG_CalcViewValues();
+
+	// MW2's view kick, after this frame's fire events and aim clock: it goes
+	// into the next command's angles, so the view above already shows the
+	// last one through the predicted viewangles.
+	CG_KickAngles();
 
 	// first person blend blobs, done after AnglesToAxis
 	if ( !cg.renderingThirdPerson ) {
@@ -819,7 +863,11 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 		CG_AddParticles ();
 		CG_AddLocalEntities();
 	}
-	CG_AddViewWeapon( &cg.predictedPlayerState );
+	{
+		// The gun picture may run on past a correction; aim and camera never do.
+		playerState_t picture = *CG_WeapPicture_State( &cg.predictedPlayerState );
+		CG_AddViewWeapon( &picture );
+	}
 
 	// add buffered sounds
 	CG_PlayBufferedSounds();

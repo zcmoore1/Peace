@@ -1601,7 +1601,7 @@ void BotSetupForMovement(bot_state_t *bs) {
 		initmove.or_moveflags |= MFL_WATERJUMP;
 	}
 	//set presence type
-	if (bs->cur_ps.pm_flags & PMF_DUCKED) initmove.presencetype = PRESENCE_CROUCH;
+	if (bs->cur_ps.pm_flags & (PMF_DUCKED | PMF_PRONE)) initmove.presencetype = PRESENCE_CROUCH;
 	else initmove.presencetype = PRESENCE_NORMAL;
 	//
 	if (bs->walker > 0.5) initmove.or_moveflags |= MFL_WALK;
@@ -2091,7 +2091,8 @@ BotIntermission
 qboolean BotIntermission(bot_state_t *bs) {
 	//NOTE: we shouldn't be looking at the game code...
 	if (level.intermissiontime) return qtrue;
-	return (bs->cur_ps.pm_type == PM_FREEZE || bs->cur_ps.pm_type == PM_INTERMISSION);
+	return (bs->cur_ps.pm_type == PM_FREEZE || bs->cur_ps.pm_type == PM_INTERMISSION ||
+		(bs->cur_ps.pm_flags & PMF_FROZEN));
 }
 
 /*
@@ -3556,6 +3557,26 @@ void BotAimAtEnemy(bot_state_t *bs) {
 
 /*
 ==================
+BotPullTrigger
+
+The trigger, worked as a player must work it. MW2's fire is a level test of
+the trigger, and a trigger kept down after the pull's shots have all left (a
+Single Shot gun's one, a burst gun's burst) fires nothing more until it has
+been let go (PM_WeaponTimeAdjust's lock). So a bot that pressed on its last
+AI frame lets go on this one once the count says the pull is spent
+(BG_TriggerNeedsRelease, by the gun in hand's fire type, never its id), and
+presses again on the next. A full-auto gun is simply held.
+==================
+*/
+void BotPullTrigger(bot_state_t *bs) {
+	if (BG_TriggerNeedsRelease(&bs->cur_ps, (bs->lastucmd.buttons & BUTTON_ATTACK) != 0)) {
+		return;
+	}
+	trap_EA_Attack(bs->client);
+}
+
+/*
+==================
 BotCheckAttack
 ==================
 */
@@ -3665,11 +3686,11 @@ void BotCheckAttack(bot_state_t *bs) {
 	//if fire has to be release to activate weapon
 	if (wi.flags & WFL_FIRERELEASED) {
 		if (bs->flags & BFL_ATTACKED) {
-			trap_EA_Attack(bs->client);
+			BotPullTrigger(bs);
 		}
 	}
 	else {
-		trap_EA_Attack(bs->client);
+		BotPullTrigger(bs);
 	}
 	bs->flags ^= BFL_ATTACKED;
 }
@@ -3747,7 +3768,7 @@ void BotMapScripts(bot_state_t *bs) {
 			bs->ideal_viewangles[YAW] = AngleMod(bs->ideal_viewangles[YAW]);
 			//
 			if (InFieldOfVision(bs->viewangles, 20, bs->ideal_viewangles)) {
-				trap_EA_Attack(bs->client);
+				BotPullTrigger(bs);
 			}
 		}
 	}
@@ -4786,8 +4807,15 @@ void BotCheckEvents(bot_state_t *bs, entityState_t *state) {
 	if (state->eType > ET_EVENTS) {
 		event = (state->eType - ET_EVENTS) & ~EV_EVENT_BITS;
 	}
-	else {
+	else if (state->event) {
+		// the bot's own playerstate's external event (BotCheckSnapshot)
 		event = state->event & ~EV_EVENT_BITS;
+	}
+	else {
+		// the latest event on the entity's ring (eventTime keeps it once)
+		int slot = (state->eventSequence - 1) & (MAX_ENTITY_EVENTS-1);
+		event = state->eventSequence ? state->events[slot] : 0;
+		state->eventParm = state->eventParms[slot];
 	}
 	//
 	switch(event) {
@@ -5047,6 +5075,7 @@ void BotCheckSnapshot(bot_state_t *bs) {
 	//copy the player state events to the entity state
 	state.event = bs->cur_ps.externalEvent;
 	state.eventParm = bs->cur_ps.externalEventParm;
+	state.eventSequence = 0;	// only that one, not the entity's ring
 	//
 	BotCheckEvents(bs, &state);
 }

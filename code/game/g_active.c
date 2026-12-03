@@ -526,6 +526,17 @@ void ClientIntermissionThink( gclient_t *client ) {
 }
 
 
+// The item name of a weapon an event names, as MW2's notifies pass its name.
+static const char *G_EventWeaponName( int weapon ) {
+	gitem_t *it;
+	for ( it = bg_itemlist + 1; it->classname; it++ ) {
+		if ( it->giType == IT_WEAPON && it->giTag == weapon ) {
+			return it->classname;
+		}
+	}
+	return "none";
+}
+
 /*
 ================
 ClientEvents
@@ -558,7 +569,7 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 			if ( ent->s.eType != ET_PLAYER ) {
 				break;		// not in the player model
 			}
-			if ( g_dmflags.integer & DF_NO_FALLING ) {
+			if ( (g_dmflags.integer & DF_NO_FALLING) || BG_HasPerk(&client->ps, PERK_NO_FALL_DAMAGE) ) {
 				break;
 			}
 			if ( event == EV_FALL_FAR ) {
@@ -572,6 +583,19 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 
 		case EV_FIRE_WEAPON:
 			FireWeapon( ent );
+			break;
+
+		case EV_WEAPON_SWITCH_STARTED:
+			// MW2's HandleClientEvent (5d6d84) notifies the scripts with the
+			// weapon's name ("weapon_switch_started"). Peace's scripts are the
+			// ones reading the game log.
+			G_LogPrintf( "WeaponSwitchStarted: %i %s\n", ent->s.number,
+				G_EventWeaponName( client->ps.eventParms[ i & (MAX_PS_EVENTS-1) ] ) );
+			break;
+
+		case EV_GRENADE_SUICIDE:
+			// MW2's ClientEvents, 5d6df1: the parm is the grenade that cooked out
+			G_GrenadeSuicide( ent, client->ps.eventParms[ i & (MAX_PS_EVENTS-1) ] );
 			break;
 
 		case EV_USE_ITEM1:		// teleporter
@@ -707,37 +731,30 @@ void BotTestSolid(vec3_t origin);
 
 /*
 ==============
-SendPendingPredictableEvents
+ClientFrozen
+
+MW2's freezeControls: its scripts freeze the players for the prematch
+countdown and 1.05s after a round or a game ends (endGame's waitframe and
+freezePlayerForRoundEnd( 1.0 ), before its round/game branch), and the
+client's end frame copies that into PMF_FROZEN every frame (5d7e33-5d7e4e).
+The dead and spectators have nothing to freeze.
 ==============
 */
-void SendPendingPredictableEvents( playerState_t *ps ) {
-	gentity_t *t;
-	int event, seq;
-	int extEvent, number;
-
-	// if there are still events pending
-	if ( ps->entityEventSequence < ps->eventSequence ) {
-		// create a temporary entity for this event which is sent to everyone
-		// except the client who generated the event
-		seq = ps->entityEventSequence & (MAX_PS_EVENTS-1);
-		event = ps->events[ seq ] | ( ( ps->entityEventSequence & 3 ) << 8 );
-		// set external event to zero before calling BG_PlayerStateToEntityState
-		extEvent = ps->externalEvent;
-		ps->externalEvent = 0;
-		// create temporary entity for event
-		t = G_TempEntity( ps->origin, event );
-		number = t->s.number;
-		BG_PlayerStateToEntityState( ps, &t->s, qtrue );
-		t->s.number = number;
-		t->s.eType = ET_EVENTS + event;
-		t->s.eFlags |= EF_PLAYER_EVENT;
-		t->s.otherEntityNum = ps->clientNum;
-		// send to everyone except the client who generated the event
-		t->r.svFlags |= SVF_NOTSINGLECLIENT;
-		t->r.singleClient = ps->clientNum;
-		// set back external event
-		ps->externalEvent = extEvent;
+static qboolean ClientFrozen( gentity_t *ent ) {
+	gclient_t *client = ent->client;
+	if ( client->sess.sessionTeam == TEAM_SPECTATOR || ent->health <= 0 ) {
+		return qfalse;
 	}
+	if ( g_gametype.integer == GT_SND ) {
+		return G_SNDFrozen( ent );
+	}
+#ifdef MISSIONPACK
+	if ( g_singlePlayer.integer ) {
+		return qfalse;
+	}
+#endif
+	return level.intermissionQueued &&
+		level.time >= level.intermissionQueued + ROUNDEND_FREEZE_DELAY;
 }
 
 /*
@@ -757,6 +774,7 @@ void ClientThink_real( gentity_t *ent ) {
 	int			oldEventSequence;
 	int			msec;
 	usercmd_t	*ucmd;
+	qboolean	usedAtOnce;
 
 	client = ent->client;
 
@@ -766,6 +784,13 @@ void ClientThink_real( gentity_t *ent ) {
 	}
 	// mark the time, so the connection sprite can be removed
 	ucmd = &ent->client->pers.cmd;
+
+	// training dummy: erase all AI/input so pmove sees a frozen player
+	if ( ent->client->pers.isDummy ) {
+		int savedTime = level.time;
+		memset( ucmd, 0, sizeof( *ucmd ) );
+		ucmd->serverTime = savedTime;
+	}
 
 	// sanity check the command time to prevent speedup cheating
 	if ( ucmd->serverTime > level.time + 200 ) {
@@ -780,7 +805,8 @@ void ClientThink_real( gentity_t *ent ) {
 	msec = ucmd->serverTime - client->ps.commandTime;
 	// following others may result in bad times, but we still want
 	// to check for follow toggles
-	if ( msec < 1 && client->sess.spectatorState != SPECTATOR_FOLLOW ) {
+	if ( msec < 1 && client->sess.spectatorState != SPECTATOR_FOLLOW &&
+	     !(client->ps.pm_flags & PMF_FOLLOW) ) {
 		return;
 	}
 	if ( msec > 200 ) {
@@ -809,6 +835,8 @@ void ClientThink_real( gentity_t *ent ) {
 		ClientIntermissionThink( client );
 		return;
 	}
+
+	if ( G_SNDClientThink( ent, ucmd ) ) return;
 
 	// spectators don't do much
 	if ( client->sess.sessionTeam == TEAM_SPECTATOR ) {
@@ -904,6 +932,7 @@ void ClientThink_real( gentity_t *ent ) {
 
 	pm.ps = &client->ps;
 	pm.cmd = *ucmd;
+	pm.pickupItem = G_FindWeaponPickup(ent);
 	if ( pm.ps->pm_type == PM_DEAD ) {
 		pm.tracemask = MASK_PLAYERSOLID & ~CONTENTS_BODY;
 	}
@@ -945,13 +974,15 @@ void ClientThink_real( gentity_t *ent ) {
 	if ( ent->client->ps.eventSequence != oldEventSequence ) {
 		ent->eventTime = level.time;
 	}
+	// MW2's ClientThink_real (493873): the command's events go onto the
+	// entity's ring here, and nowhere else - there is no temp entity per
+	// event (Q3's SendPendingPredictableEvents), which the ring would double.
 	if (g_smoothClients.integer) {
 		BG_PlayerStateToEntityStateExtraPolate( &ent->client->ps, &ent->s, ent->client->ps.commandTime, qtrue );
 	}
 	else {
 		BG_PlayerStateToEntityState( &ent->client->ps, &ent->s, qtrue );
 	}
-	SendPendingPredictableEvents( &ent->client->ps );
 
 	if ( !( ent->client->ps.eFlags & EF_FIRING ) ) {
 		client->fireHeld = qfalse;		// for grapple
@@ -975,6 +1006,9 @@ void ClientThink_real( gentity_t *ent ) {
 		G_TouchTriggers( ent );
 	}
 
+	// Bomb use, the knife and reload-to-pickup have independent clocks and buttons.
+	usedAtOnce = G_UseThink(ent, ucmd);
+
 	// NOTE: now copy the exact origin over otherwise clients can be snapped into solid
 	VectorCopy( ent->client->ps.origin, ent->r.currentOrigin );
 
@@ -989,6 +1023,13 @@ void ClientThink_real( gentity_t *ent ) {
 		ent->eventTime = level.time;
 	}
 
+	// MW2's use and use/reload, after the command has moved the player: a press
+	// over a floor gun is held for it, a press at a bomb site, the bomb or a
+	// knife's hint is a use, and anything else asks the weapon for a reload on
+	// the next command.
+	BG_UpdateActivate( &client->ps, &client->activate, ucmd->buttons,
+		!usedAtOnce && G_HoldUsable( ent ), usedAtOnce );
+
 	// swap and latch button actions
 	client->oldbuttons = client->buttons;
 	client->buttons = ucmd->buttons;
@@ -996,6 +1037,9 @@ void ClientThink_real( gentity_t *ent ) {
 
 	// check for respawning
 	if ( client->ps.stats[STAT_HEALTH] <= 0 ) {
+		// nobody respawns into a round, nor once the game has ended (MW2's
+		// spawnClient returns when level.gameEnded)
+		if ( !G_SNDCanRespawn() || level.intermissionQueued ) return;
 		// wait for the attack button to be pressed
 		if ( level.time > client->respawnTime ) {
 			// forcerespawn is to prevent users from waiting out powerups
@@ -1109,6 +1153,7 @@ while a slow client may have multiple ClientEndFrame between ClientThink.
 */
 void ClientEndFrame( gentity_t *ent ) {
 	int			i;
+	if ( G_SNDClientEndFrame( ent ) ) return;
 
 	if ( ent->client->sess.sessionTeam == TEAM_SPECTATOR ) {
 		SpectatorClientEndFrame( ent );
@@ -1149,6 +1194,14 @@ void ClientEndFrame( gentity_t *ent ) {
 	}
 #endif
 
+	// MW2's ClientEndFrame (5d7e33-5d7e4e): the freeze goes onto the player
+	// state here, so the snapshot of the frame that freezes already says so.
+	if ( ClientFrozen( ent ) ) {
+		ent->client->ps.pm_flags |= PMF_FROZEN;
+	} else {
+		ent->client->ps.pm_flags &= ~PMF_FROZEN;
+	}
+
 	//
 	// If the end of unit layout is displayed, don't give
 	// the player any normal movement attributes
@@ -1172,6 +1225,9 @@ void ClientEndFrame( gentity_t *ent ) {
 
 	ent->client->ps.stats[STAT_HEALTH] = ent->health;	// FIXME: get rid of ent->health...
 
+	G_InsertionSample( ent );	// MW2's TISpawnPosition
+	G_UpdateCursorHint( ent );
+
 	G_SetClientSound (ent);
 
 	// set the latest infor
@@ -1181,7 +1237,6 @@ void ClientEndFrame( gentity_t *ent ) {
 	else {
 		BG_PlayerStateToEntityState( &ent->client->ps, &ent->s, qtrue );
 	}
-	SendPendingPredictableEvents( &ent->client->ps );
 
 	// set the bit for the reachability area the client is currently in
 //	i = trap_AAS_PointReachabilityAreaIndex( ent->client->ps.origin );

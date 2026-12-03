@@ -172,9 +172,24 @@ qboolean	CL_GetSnapshot( int snapshotNumber, snapshot_t *snapshot ) {
 CL_SetUserCmdValue
 =====================
 */
-void CL_SetUserCmdValue( int userCmdValue, float sensitivityScale ) {
+void CL_SetUserCmdValue( int userCmdValue, float sensitivityScale, float aimFraction ) {
 	cl.cgameUserCmdValue = userCmdValue;
 	cl.cgameSensitivity = sensitivityScale;
+	// The pad's turn rate leans toward the ADS one by this (CL_AimTurn).
+	cl.cgameAimFraction = aimFraction >= 0.0f ? MIN( aimFraction, 1.0f ) : 0.0f;
+}
+
+/*
+=====================
+CL_SetUserCmdKickAngles
+
+MW2's cl.cgameKickAngles (0x47bc30, 0xb2f890): cgame's view kick, which
+CL_FinishMove adds into each command's angles. It is never added into
+cl.viewangles, so the kick runs out without moving the player's own aim.
+=====================
+*/
+void CL_SetUserCmdKickAngles( float pitch, float yaw, float roll ) {
+	VectorSet( cl.cgameKickAngles, pitch, yaw, roll );
 }
 
 /*
@@ -386,6 +401,8 @@ CL_ShutdownCGame
 void CL_ShutdownCGame( void ) {
 	Key_SetCatcher( Key_GetCatcher( ) & ~KEYCATCH_CGAME );
 	cls.cgameStarted = qfalse;
+	// no cgame, no kick: commands made without one aim where the player does
+	VectorClear( cl.cgameKickAngles );
 	if ( !cgvm ) {
 		return;
 	}
@@ -546,7 +563,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		re.ClearScene();
 		return 0;
 	case CG_R_ADDREFENTITYTOSCENE:
-		re.AddRefEntityToScene( VMA(1) );
+		CL_AddRefEntityFromVM( cgvm, args[1] );
 		return 0;
 	case CG_R_ADDPOLYTOSCENE:
 		re.AddPolyToScene( args[1], args[2], VMA(3), 1 );
@@ -594,7 +611,7 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 	case CG_GETUSERCMD:
 		return CL_GetUserCmd( args[1], VMA(2) );
 	case CG_SETUSERCMDVALUE:
-		CL_SetUserCmdValue( args[1], VMF(2) );
+		CL_SetUserCmdValue( args[1], VMF(2), VMF(3) );
 		return 0;
 	case CG_MEMORY_REMAINING:
 		return Hunk_MemoryRemaining();
@@ -692,6 +709,30 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return re.GetEntityToken( VMA(1), args[2] );
 	case CG_R_INPVS:
 		return re.inPVS( VMA(1), VMA(2) );
+
+	// whole poses inside the VM's memory: the renderer may read or write any of
+	// a pose's MAX_MODEL_JOINTS (VM_ExplicitArgBlock drops the game otherwise)
+	case CG_R_BUILDMODELPOSE: {
+		modelPose_t *pose = VM_ExplicitArgBlock( cgvm, args[5], sizeof( *pose ), "R_BuildModelPose's pose" );
+		return pose ? re.BuildModelPose( args[1], args[2], args[3], VMF(4), pose ) : qfalse;
+	}
+
+	case CG_R_BLENDMODELPOSES: {
+		modelPose_t *out = VM_ExplicitArgBlock( cgvm, args[1], sizeof( *out ), "R_BlendModelPoses' result" );
+		const modelPose_t *a = VM_ExplicitArgBlock( cgvm, args[2], sizeof( *a ), "R_BlendModelPoses' first pose" );
+		const modelPose_t *b = VM_ExplicitArgBlock( cgvm, args[4], sizeof( *b ), "R_BlendModelPoses' second pose" );
+		if ( out && a && b ) {
+			re.BlendModelPoses( out, a, VMF(3), b, VMF(5) );
+		}
+		return 0;
+	}
+
+	case CG_KEY_GETBINDINGNAME:
+		return Key_GetBindingName( VMA(1), args[2], VMA(3), args[4] );
+
+	case CG_SETUSERCMDKICKANGLES:
+		CL_SetUserCmdKickAngles( VMF(1), VMF(2), VMF(3) );
+		return 0;
 
 	default:
 	        assert(0);
@@ -804,12 +845,11 @@ CL_AdjustTimeDelta
 
 Adjust the clients view of server time.
 
-We attempt to have cl.serverTime exactly equal the server's view
-of time plus the timeNudge, but with variable latencies over
-the internet it will often need to drift a bit to match conditions.
-
-Our ideal time would be to have the adjusted time approach, but not pass,
-the very latest snapshot.
+The clock is MW2's (CL_DriftTimeDelta, iw4x.exe 0x5a1ad0): it drifts toward
+one snapshot interval plus TIMEDELTA_BACKOFF behind the newest snapshot, not
+toward the newest snapshot itself as ioquake3's did. cgame interpolates and
+predicts from the snapshots either side of that time, so the client replays
+its own commands over a base as old as MW2's.
 
 Adjustments are only made when a new snapshot arrives with a rational
 latency, which keeps the adjustment process framerate independent and
@@ -817,12 +857,9 @@ prevents massive overadjustment during times of significant packet loss
 or bursted delayed packets.
 =================
 */
-
-#define	RESET_TIME	500
-
 void CL_AdjustTimeDelta( void ) {
-	int		newDelta;
-	int		deltaDelta;
+	int			gap;
+	qboolean	*extrapolated;
 
 	cl.newSnapshots = qfalse;
 
@@ -831,36 +868,26 @@ void CL_AdjustTimeDelta( void ) {
 		return;
 	}
 
-	newDelta = cl.snap.serverTime - cls.realtime;
-	deltaDelta = abs( newDelta - cl.serverTimeDelta );
+	gap = CL_TimeDeltaGap( cl.serverTimeDelta, cl.snap.serverTime, cl.prevSnapServerTime, cls.realtime );
 
-	if ( deltaDelta > RESET_TIME ) {
-		cl.serverTimeDelta = newDelta;
+	// the granularity of +1 / -2 is too high for timescale modified frametimes,
+	// so the slow drift only runs at normal speed
+	extrapolated = NULL;
+	if ( com_timescale->value == 0 || com_timescale->value == 1 ) {
+		extrapolated = &cl.extrapolatedSnapshot;
+	}
+	cl.serverTimeDelta = CL_DriftTimeDelta( cl.serverTimeDelta, cl.snap.serverTime,
+		cl.prevSnapServerTime, cls.realtime, extrapolated );
+
+	if ( gap > TIMEDELTA_RESET ) {
 		cl.oldServerTime = cl.snap.serverTime;	// FIXME: is this a problem for cgame?
 		cl.serverTime = cl.snap.serverTime;
 		if ( cl_showTimeDelta->integer ) {
 			Com_Printf( "<RESET> " );
 		}
-	} else if ( deltaDelta > 100 ) {
-		// fast adjust, cut the difference in half
+	} else if ( gap > TIMEDELTA_FAST ) {
 		if ( cl_showTimeDelta->integer ) {
 			Com_Printf( "<FAST> " );
-		}
-		cl.serverTimeDelta = ( cl.serverTimeDelta + newDelta ) >> 1;
-	} else {
-		// slow drift adjust, only move 1 or 2 msec
-
-		// if any of the frames between this and the previous snapshot
-		// had to be extrapolated, nudge our sense of time back a little
-		// the granularity of +1 / -2 is too high for timescale modified frametimes
-		if ( com_timescale->value == 0 || com_timescale->value == 1 ) {
-			if ( cl.extrapolatedSnapshot ) {
-				cl.extrapolatedSnapshot = qfalse;
-				cl.serverTimeDelta -= 2;
-			} else {
-				// otherwise, move our sense of time forward to minimize total latency
-				cl.serverTimeDelta++;
-			}
 		}
 	}
 
@@ -882,7 +909,9 @@ void CL_FirstSnapshot( void ) {
 	}
 	clc.state = CA_ACTIVE;
 
-	// set the timedelta so we are exactly on this first frame
+	// set the timedelta so we are exactly on this first frame, as MW2's
+	// CL_FirstSnapshot does (0x5a1cd0, no backoff): CL_AdjustTimeDelta then
+	// drifts it back to its target over the next snapshots
 	cl.serverTimeDelta = cl.snap.serverTime - cls.realtime;
 	cl.oldServerTime = cl.snap.serverTime;
 
@@ -1009,7 +1038,8 @@ void CL_SetCGameTime( void ) {
 
 		// note if we are almost past the latest frame (without timeNudge),
 		// so we will try and adjust back a bit when the next snapshot arrives
-		if ( cls.realtime + cl.serverTimeDelta >= cl.snap.serverTime - 5 ) {
+		// (MW2's guard, 0x5031ed)
+		if ( cls.realtime + cl.serverTimeDelta >= cl.snap.serverTime - TIMEDELTA_EXTRAPOLATE ) {
 			cl.extrapolatedSnapshot = qtrue;
 		}
 	}
@@ -1077,6 +1107,5 @@ void CL_SetCGameTime( void ) {
 	}
 
 }
-
 
 

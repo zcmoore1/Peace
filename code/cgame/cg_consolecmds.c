@@ -79,8 +79,20 @@ Debugging command to print the current position
 */
 static void CG_Viewpos_f (void) {
 	CG_Printf ("(%i %i %i) : %i\n", (int)cg.refdef.vieworg[0],
-		(int)cg.refdef.vieworg[1], (int)cg.refdef.vieworg[2], 
+		(int)cg.refdef.vieworg[1], (int)cg.refdef.vieworg[2],
 		(int)cg.refdefViewAngles[YAW]);
+}
+
+
+/*
+=============
+CG_HelloWorld_f
+
+Sanity check command to confirm the cgame module built and loaded
+=============
+*/
+static void CG_HelloWorld_f (void) {
+	CG_Printf ("Hello World!!\n");
 }
 
 
@@ -450,7 +462,238 @@ typedef struct {
 	void	(*function)(void);
 } consoleCommand_t;
 
+
+/*
+=================
+CG_PeaceDump_f
+
+One command that prints everything worth knowing about the local player's
+weapon state in a single pasteable block. Beats scrolling the console when
+something misbehaves - and pairs with "condump" to get it into a file.
+
+  peacedump                  print to console
+  peacedump; condump out.txt print, then write the whole console to a file
+=================
+*/
+static const char *CG_PD_StateName( int st ) {
+	switch ( st ) {
+	case WEAPON_READY:			return "READY";
+	case WEAPON_RAISING:		return "RAISING";
+	case WEAPON_DROPPING:		return "DROPPING";
+	case WEAPON_LADDER:		return "LADDER";
+	case WEAPON_FIRING:			return "FIRING";
+	case WEAPON_BOLTING:         return "BOLTING";
+	case WEAPON_RELOADING:		return "RELOADING";
+	case WEAPON_SPRINT_IN:		return "SPRINT_IN";
+	case WEAPON_SPRINTING:		return "SPRINTING";
+	case WEAPON_SPRINT_OUT:		return "SPRINT_OUT";
+	default:					return "?";
+	}
+}
+
+const char *CG_WeaponSequenceName( int seq ) {
+	switch ( seq ) {
+	case RSEQ_START:	return "START";
+	case RSEQ_LOOP:		return "LOOP";
+	case RSEQ_END:		return "END";
+	case ASEQ_FIRE:        return "FIRE";
+	case ASEQ_SELECT_AUTO: return "SELECT_AUTO";
+	case ASEQ_SELECT_SEMI: return "SELECT_SEMI";
+	default:			return "?";
+	}
+}
+
+static void CG_PeaceDump_f( void ) {
+	playerState_t			*ps = &cg.predictedPlayerState;
+	const bg_weaponReload_t	*rl;
+	const bg_weaponNote_t	*n;
+	int						w, i;
+
+	w  = ps->weapon;
+	rl = BG_WeaponReload( w );
+
+	CG_Printf( "---------------- peacedump ----------------\n" );
+	CG_Printf( "perks    mask %i", ps->perks );
+	for ( i = 1; i < BG_PERK_COUNT; i++ )
+		if ( BG_HasPerk(ps, i) ) CG_Printf( "   %s", BG_Perk(i)->name );
+	CG_Printf( "\n" );
+	CG_Printf( "replay   %i   viewer %i   camera %i   snapshot %i\n",
+		!!CG_Killcam_Active(), cg.clientNum, ps->clientNum, cg.snap ? cg.snap->serverTime : 0 );
+	CG_Printf( "position %.1f %.1f %.1f   ground %i   health %i\n",
+		ps->origin[0], ps->origin[1], ps->origin[2], ps->groundEntityNum,
+		ps->stats[STAT_HEALTH] );
+	CG_Printf( "movement base %i   moveClass %i   classScale %.4f   velocity %.1f %.1f %.1f\n",
+		ps->speed, ps->moveClass, BG_MoveClassScale(ps), ps->velocity[0], ps->velocity[1], ps->velocity[2] );
+	if ( cgs.gametype == GT_SND ) {
+		CG_Printf( "snd      %s\n", CG_ConfigString(CS_SND) );
+		CG_Printf( "sites    %s\n", CG_ConfigString(CS_SND_SITES) );
+		CG_Printf( "use      target %i   progress %i / 1000\n",
+			ps->stats[STAT_USE_TARGET], ps->stats[STAT_USE_PROGRESS] );
+	}
+	CG_Printf( "weapon   %i   state %s   wTime %i\n",
+		w, CG_PD_StateName( ps->weaponstate ), ps->weaponTime );
+	CG_Printf( "anim     elapsed %i   seq %s   pendingMag %s\n",
+		ps->weaponAnimTime, CG_WeaponSequenceName( ps->weaponAnimSeq ),
+		( ps->pm_flags & PMF_PENDING_MAG ) ? "YES" : "no" );
+	CG_Printf( "flags    sprint %s  ads %s  ducked %s  prone %s  crawlStopped %s\n",
+		( ps->pm_flags & PMF_SPRINTING ) ? "Y" : "n",
+		( ps->pm_flags & PMF_ADS )       ? "Y" : "n",
+		( ps->pm_flags & PMF_DUCKED )    ? "Y" : "n",
+		( ps->pm_flags & PMF_PRONE )     ? "Y" : "n",
+		( ps->pm_flags & PMF_PRONEMOVE_OVERRIDDEN ) ? "Y" : "n" );
+	// MW2's stance: the eye (Peace units) and its leg (MW2 units above the
+	// feet), the prone body, and what the last command asked (the client's
+	// stance itself is the client's: cl_debugButtons prints it)
+	{
+		usercmd_t	cmd;
+		int			bits;
+		trap_GetUserCmd( trap_GetCurrentCmdNumber(), &cmd );
+		bits = cmd.buttons & BUTTON_STANCE_MASK;
+		CG_Printf( "stance   eye %.3f   target %i   leg %i (%s) %i ms   cmd %s%s%s%s\n",
+			ps->viewheight, ps->viewHeightTarget, ps->viewHeightLerpTarget,
+			ps->viewHeightLerpDown ? "down" : "up", ps->viewHeightLerpTime,
+			bits ? "" : "stand", ( bits & BUTTON_PRONE ) ? "PRONE " : "",
+			( bits & BUTTON_CROUCH ) ? "CROUCH " : "", ( bits & BUTTON_TEMP_STANCE ) ? "TEMP" : "" );
+		CG_Printf( "prone    direction %.2f   pitch %.2f   torsoPitch %.2f\n",
+			ps->proneDirection, ps->proneDirectionPitch, ps->proneTorsoPitch );
+	}
+
+	if (BG_HasSelector(ps, ps->weapon)) CG_Printf("selector %s, action elapsed %i ms\n",
+		(ps->slotFlags[ps->stats[STAT_ACTIVE_SLOT]] & BG_GUN_AUTO) ? "AUTO" : "SEMI", ps->weaponAnimTime);
+	CG_Printf( "slots    primary %i   secondary %i   active %i\n",
+		ps->stats[STAT_SLOT_PRIMARY], ps->stats[STAT_SLOT_SECONDARY],
+		ps->stats[STAT_ACTIVE_SLOT] );
+	CG_Printf("pickup   target %i   progress %i   slot %i   held %i   selection %i   firstDraw %i\n",
+		ps->pickupTarget, ps->pickupTime, ps->pickupSlot, ps->pickupHeld, cg.weaponSelectSlot, ps->weaponDraw);
+	// The server's use hint, as the snapshot gave it (pmove never writes either).
+	// The index is sticky (MW2's cursorHintEntIndex); ENTITYNUM_NONE is the sea
+	// lion: what it named was used and freed, and nothing has replaced it. The
+	// type (MW2's cursorHint) says what is usable right now.
+	if ( ps->cursorHintEntIndex == ENTITYNUM_NONE ) {
+		CG_Printf( "usehint  none: SEA LION (equipment in a quick raise, or from empty hands, comes straight out)" );
+	} else if ( ps->cursorHintEntIndex == ENTITYNUM_WORLD ) {
+		CG_Printf( "usehint  %i: a bomb site or the bomb (no sea lion)", ps->cursorHintEntIndex );
+	} else if ( ps->cursorHintEntIndex == 0 ) {
+		CG_Printf( "usehint  0: nothing hinted this life yet (no sea lion)" );
+	} else {
+		const entityState_t *hint = &cg_entities[ps->cursorHintEntIndex].currentState;
+		bg_weaponInstance_t gun;
+		if ( hint->eType == ET_MISSILE && hint->weapon == WP_THROWING_KNIFE )
+			CG_Printf( "usehint  %i: a throwing knife (no sea lion until it is taken)", ps->cursorHintEntIndex );
+		else if ( hint->eType == ET_MISSILE && hint->weapon == WP_TACTICAL_INSERTION )
+			CG_Printf( "usehint  %i: %s Tactical Insertion (no sea lion until it is picked up or smashed)",
+				ps->cursorHintEntIndex, hint->clientNum == ps->clientNum ? "your" : "another player's" );
+		else if ( BG_WeaponItem( hint, &gun ) )
+			CG_Printf( "usehint  %i: a floor gun, weapon %i (no sea lion)", ps->cursorHintEntIndex, gun.weapon );
+		else
+			CG_Printf( "usehint  %i: last seen as entity type %i (no sea lion)", ps->cursorHintEntIndex, hint->eType );
+	}
+	CG_Printf( "   usable now: %s\n", CG_CursorHintName( ps->cursorHint ) );
+	for (i = 0; i < SLOT_COUNT; i++) {
+		bg_weaponInstance_t gun;
+		BG_GetSlot(ps, i, &gun);
+		CG_Printf("inventory %i   weapon %i   attachments %i   ammo %i / %i   flags %i\n",
+			i, gun.weapon, gun.attachments, gun.ammo, gun.reserve, gun.flags);
+		if (BG_AlternateWeapon(gun.weapon))
+			CG_Printf("   underbarrel %i / %i   selected %s   requested %s\n",
+				gun.altAmmo, gun.altReserve, gun.flags & BG_GUN_ALTERNATE ? "underbarrel" : "rifle",
+				cg.weaponSelectSlot == i && cg.weaponSelectAlternate ? "underbarrel" : "rifle");
+	}
+	if (cg.snap) for (i = 0; i < cg.snap->numEntities; i++) {
+		const entityState_t *item = &cg.snap->entities[i];
+		bg_weaponInstance_t gun;
+		vec3_t origin;
+		if (!BG_WeaponItem(item, &gun)) continue;
+		BG_EvaluateTrajectory(&item->pos, cg.snap->serverTime, origin);
+		CG_Printf("floor    entity %i   weapon %i   attachments %i   ammo %i / %i   at %.1f %.1f %.1f\n",
+			item->number, gun.weapon, gun.attachments, gun.ammo, gun.reserve, origin[0], origin[1], origin[2]);
+		if (BG_AlternateWeapon(gun.weapon))
+			CG_Printf("   underbarrel %i / %i   flags %i\n", gun.altAmmo, gun.altReserve, gun.flags);
+	}
+	if (cg.snap) for (i = 0; i < cg.snap->numEntities; i++) {
+		const entityState_t *ti = &cg.snap->entities[i];
+		if (ti->eType != ET_MISSILE || ti->weapon != WP_TACTICAL_INSERTION) continue;
+		CG_Printf("insertion entity %i   owner %i%s   team %i   yaw %.1f   at %.1f %.1f %.1f\n",
+			ti->number, ti->clientNum, ti->clientNum == ps->clientNum ? " (you)" : "", ti->generic1,
+			ti->angles[YAW], ti->pos.trBase[0], ti->pos.trBase[1], ti->pos.trBase[2]);
+	}
+	CG_Printf( "ammo     mag %i / reserve %i        owned mask 0x%04x\n",
+		ps->ammo[w], ps->ammoReserve[w], ps->stats[STAT_WEAPONS] );
+	CG_Printf( "equip    lethal %i (weapon %i)   tactical %i   semtex %i   knife %i   insertion %i\n",
+		ps->ammo[BG_LethalWeapon(ps)], BG_LethalWeapon(ps), ps->ammo[WP_FLASH], ps->ammo[WP_SEMTEX],
+		ps->ammo[WP_THROWING_KNIFE], ps->ammo[WP_TACTICAL_INSERTION] );
+	CG_Printf( "action   type %i   fired %i   held %i   fuse %i%s\n",
+		ps->weaponAction & WA_TYPE_MASK, !!(ps->weaponAction & WA_FIRED),
+		(ps->weaponAction & WA_HELD_MASK) >> WA_HELD_SHIFT, ps->grenadeTimeLeft,
+		ps->grenadeTimeLeft < 0 ? " (cooked out)" : "" );
+	CG_Printf("selection requested %i   cancelAck %i   recovering %i\n", cg.weaponSelect,
+		!!(ps->weaponAction & WA_RETURNING), !!(ps->weaponAction & WA_RECOVERING));
+
+	CG_Printf( "timings  drop %i  raise %i  sprintIn %i  sprintOut %i\n",
+		BG_WeaponDropTime( w ), BG_WeaponRaiseTime( w ),
+		BG_WeaponSprintInTime( w ), BG_WeaponSprintOutTime( w ) );
+	CG_Printf( "ladder   attached %i  holster %i  detached %i  facing %.1f  drop %i\n",
+		!!(ps->stats[STAT_LADDER] & LADDER_ATTACHED),
+		!!(ps->stats[STAT_LADDER] & LADDER_HOLSTER),
+		!!(ps->stats[STAT_LADDER] & LADDER_JUMP_OFF),
+		LADDER_FACING( ps->stats[STAT_LADDER] ), BG_LADDER_DROP_TIME );
+
+	for ( i = 0; i < RSEQ_COUNT; i++ ) {
+		CG_Printf( "reload   %-5s len %4i  notes:", CG_WeaponSequenceName( i ), BG_ReloadSegmentTime(ps, i) );
+		n = rl->seg[i].notes;
+		if ( !n || n->note == WNOTE_NONE ) {
+			CG_Printf( " (none)" );
+		} else {
+			for ( ; n->note != WNOTE_NONE; n++ ) {
+				CG_Printf( " [%i:%s%s]", BG_ReloadTime(ps, n->time),
+					( n->note == WNOTE_MAG_OUT )    ? "MAG_OUT"     :
+					( n->note == WNOTE_MAG_IN )     ? "MAG_IN"      :
+					( n->note == WNOTE_BOLT_CLOSED )? "BOLT_CLOSED" : "?",
+					( n->note == WNOTE_MAG_IN || n->note == WNOTE_BOLT_CLOSED )
+						? ( n->param > 0 ? " +n" : " fill" ) : "" );
+			}
+		}
+		CG_Printf( "\n" );
+	}
+	CG_Printf( "-------------------------------------------\n" );
+}
+
+static void CG_Class_f( void ) {
+	bg_class_t loadout;
+	char text[BG_CLASS_STRING_SIZE], arg[32];
+	int selected, i;
+	if ( trap_Argc() < 2 ) {
+		trap_SendConsoleCommand("ui_classes\n");
+		return;
+	}
+	Q_strncpyz(arg, CG_Argv(1), sizeof(arg));
+	if ( !arg[0] || strlen(arg) > 2 ) return;
+	for ( i = 0; arg[i]; i++ ) {
+		if ( arg[i] < '0' || arg[i] > '9' ) {
+			CG_Printf("Use class 0-%i, or class to open Loadouts.\n", BG_ClassCount() + BG_CUSTOM_CLASS_COUNT - 1);
+			return;
+		}
+	}
+	selected = atoi(arg);
+	if ( selected < 0 || selected >= BG_ClassCount() + BG_CUSTOM_CLASS_COUNT ) return;
+	if ( selected < BG_ClassCount() ) loadout = *BG_Class(selected);
+	else {
+		Com_sprintf(arg, sizeof(arg), "peace_class_%i", selected - BG_ClassCount());
+		trap_Cvar_VariableStringBuffer(arg, text, sizeof(text));
+		if ( !BG_ParseClass(text, &loadout) ) {
+			CG_Printf("Create this custom class in Loadouts first.\n");
+			return;
+		}
+	}
+	if ( !BG_SerializeClass(&loadout, text, sizeof(text)) ) return;
+	trap_Cvar_Set("peace_loadout", text);
+	Com_sprintf(arg, sizeof(arg), "%i", selected);
+	trap_Cvar_Set("peace_classSelected", arg);
+	CG_Printf("Selected %s. Applies on your next spawn.\n", loadout.name);
+}
+
 static consoleCommand_t	commands[] = {
+	{ "class", CG_Class_f },
 	{ "testgun", CG_TestGun_f },
 	{ "testmodel", CG_TestModel_f },
 	{ "nextframe", CG_TestModelNextFrame_f },
@@ -458,6 +701,8 @@ static consoleCommand_t	commands[] = {
 	{ "nextskin", CG_TestModelNextSkin_f },
 	{ "prevskin", CG_TestModelPrevSkin_f },
 	{ "viewpos", CG_Viewpos_f },
+	{ "peacedump", CG_PeaceDump_f },
+	{ "helloworld", CG_HelloWorld_f },
 	{ "+scores", CG_ScoresDown_f },
 	{ "-scores", CG_ScoresUp_f },
 	{ "+zoom", CG_ZoomDown_f },
@@ -465,6 +710,7 @@ static consoleCommand_t	commands[] = {
 	{ "sizeup", CG_SizeUp_f },
 	{ "sizedown", CG_SizeDown_f },
 	{ "weapnext", CG_NextWeapon_f },
+	{ "weapalt", CG_AltWeapon_f },
 	{ "weapprev", CG_PrevWeapon_f },
 	{ "weapon", CG_Weapon_f },
 	{ "tcmd", CG_TargetCommand_f },

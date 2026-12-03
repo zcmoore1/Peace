@@ -27,6 +27,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../ui/ui_public.h"
 #include "keys.h"
 #include "snd_public.h"
+#include "cl_timedelta.h"
+#include "cl_gamepadaim.h"
 #include "../cgame/cg_public.h"
 #include "../game/bg_public.h"
 
@@ -95,6 +97,8 @@ typedef struct {
 									// to disconnect, preventing debugging breaks from
 									// causing immediate disconnects on continue
 	clSnapshot_t	snap;			// latest received from server
+	int			prevSnapServerTime;	// serverTime of the snapshot before cl.snap
+									// (MW2 0x5ac0ce), for CL_DriftTimeDelta
 
 	int			serverTime;			// may be paused during play
 	int			oldServerTime;		// to prevent time from flowing bakcwards
@@ -117,6 +121,8 @@ typedef struct {
 	// cgame communicates a few values to the client system
 	int			cgameUserCmdValue;	// current weapon to add to usercmd_t
 	float		cgameSensitivity;
+	float		cgameAimFraction;	// how far into aim down sights, 0..1 (MW2's adsLerp)
+	vec3_t		cgameKickAngles;	// MW2's view kick, added into each usercmd_t's angles only
 
 	// cmds[cmdNumber] is the predicted command, [cmdNumber-1] is the last
 	// properly generated command
@@ -125,6 +131,24 @@ typedef struct {
 									// frames may need to be packed into a single packet
 
 	outPacket_t	outPackets[PACKET_BACKUP];	// information about each packet we have sent out
+
+	// MW2's cl.usingAds (clientActive_t's first field): a toggled aim, sent as
+	// BUTTON_ADS beside +ads until toggleads turns it off or leaveads (MW2's
+	// commands at 5a5ac0, 5a5ae0) leaves it. Every offhand's EV_RESET_ADS
+	// runs leaveads, so equipment always ends a toggled aim.
+	qboolean	usingAds;
+
+	// MW2's stance (clientActive_t 0xB2F86C-0xB2F878, in MW2's order): the
+	// client's own stance, BG_STANCE_*, carried as a level in every command
+	// (CL_KeyMove). +stance arms a hold: stancePosition is the stance at the
+	// press and stanceTime its com_frameTime; the first command at least
+	// cl_stanceHoldTime later goes prone (stand, if armed from prone). cgame
+	// resets stance through _peaceSetStance, MW2's CL_SetStance, which never
+	// touches the hold. CL_ClearState's memset clears all four, as MW2's.
+	qboolean	stanceHeld;
+	int			stance;
+	int			stancePosition;
+	int			stanceTime;
 
 	// the client maintains its own idea of view angles, which are
 	// sent to the server each frame.  It is cleared to 0 upon entering each level.
@@ -360,6 +384,8 @@ extern	qboolean	cl_oldGameSet;
 extern	vm_t			*cgvm;	// interface to cgame dll or vm
 extern	vm_t			*uivm;	// interface to ui dll or vm
 extern	refexport_t		re;		// interface to refresh .dll
+
+void CL_AddRefEntityFromVM( vm_t *vm, intptr_t entityAddress );
 
 
 //
@@ -603,6 +629,7 @@ void CIN_CloseAllVideos(void);
 //
 void CL_InitCGame( void );
 void CL_ShutdownCGame( void );
+void CL_SetUserCmdKickAngles( float pitch, float yaw, float roll );
 qboolean CL_GameCommand( void );
 void CL_CGameRendering( stereoFrame_t stereo );
 void CL_SetCGameTime( void );
@@ -640,4 +667,3 @@ qboolean CL_VideoRecording( void );
 // cl_main.c
 //
 void CL_WriteDemoMessage ( msg_t *msg, int headerBytes );
-

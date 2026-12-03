@@ -78,13 +78,60 @@ void CG_BuildSolidList( void ) {
 
 /*
 ====================
+CG_EntityBox
+
+The box an entity's s.solid encodes (SV_LinkEntity's packing), about its origin.
+====================
+*/
+static void CG_EntityBox( const entityState_t *ent, vec3_t bmins, vec3_t bmaxs ) {
+	int x, zd, zu;
+
+	x = (ent->solid & 255);
+	zd = ((ent->solid>>8) & 255);
+	zu = ((ent->solid>>16) & 255) - 32;
+
+	bmins[0] = bmins[1] = -x;
+	bmaxs[0] = bmaxs[1] = x;
+	bmins[2] = -zd;
+	bmaxs[2] = zu;
+}
+
+/*
+====================
+CG_ShotHitVolumes
+
+Every player in the snapshot a drawn bullet or pellet can hit, but the
+shooter: their volumes past the box, each at the origin and decoded box
+CG_ClipMoveToEntities traces it at. The viewed player, never in a snapshot,
+is CG_ShotTrace's.
+====================
+*/
+void CG_ShotHitVolumes( trace_t *tr, const vec3_t start, const vec3_t end, int skipNumber ) {
+	int				i;
+	centity_t		*cent;
+	entityState_t	*ent;
+	vec3_t			bmins, bmaxs;
+
+	for ( i = 0 ; i < cg_numSolidEntities ; i++ ) {
+		cent = cg_solidEntities[ i ];
+		ent = &cent->currentState;
+		if ( ent->number == skipNumber || ent->eType != ET_PLAYER || ent->solid == SOLID_BMODEL ) {
+			continue;
+		}
+		CG_EntityBox( ent, bmins, bmaxs );
+		CG_PlayerHitVolumesTrace( tr, start, end, ent->number, ent, cent->lerpOrigin, bmins, bmaxs );
+	}
+}
+
+/*
+====================
 CG_ClipMoveToEntities
 
 ====================
 */
 static void CG_ClipMoveToEntities ( const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end,
 							int skipNumber, int mask, trace_t *tr ) {
-	int			i, x, zd, zu;
+	int			i;
 	trace_t		trace;
 	entityState_t	*ent;
 	clipHandle_t 	cmodel;
@@ -107,14 +154,7 @@ static void CG_ClipMoveToEntities ( const vec3_t start, const vec3_t mins, const
 			BG_EvaluateTrajectory( &cent->currentState.pos, cg.physicsTime, origin );
 		} else {
 			// encoded bbox
-			x = (ent->solid & 255);
-			zd = ((ent->solid>>8) & 255);
-			zu = ((ent->solid>>16) & 255) - 32;
-
-			bmins[0] = bmins[1] = -x;
-			bmaxs[0] = bmaxs[1] = x;
-			bmins[2] = -zd;
-			bmaxs[2] = zu;
+			CG_EntityBox( ent, bmins, bmaxs );
 
 			cmodel = trap_CM_TempBoxModel( bmins, bmaxs );
 			VectorCopy( vec3_origin, angles );
@@ -241,6 +281,11 @@ static void CG_InterpolatePlayerState( qboolean grabAngles ) {
 	}
 	out->bobCycle = prev->ps.bobCycle + f * ( i - prev->ps.bobCycle );
 
+	// the eye between the two snapshots, as the origin: MW2's curve, which
+	// pmove runs every command, would otherwise step at the snapshot rate
+	// (picture only; a demo, a followed player, the killcam)
+	out->viewheight = prev->ps.viewheight + f * ( next->ps.viewheight - prev->ps.viewheight );
+
 	for ( i = 0 ; i < 3 ; i++ ) {
 		out->origin[i] = prev->ps.origin[i] + f * (next->ps.origin[i] - prev->ps.origin[i] );
 		if ( !grabAngles ) {
@@ -278,6 +323,9 @@ static void CG_TouchItem( centity_t *cent ) {
 	}
 
 	item = &bg_itemlist[ cent->currentState.modelindex ];
+	// Inventory transfers are server-authoritative. Predicting a generic Q3
+	// weapon pickup would hide unmatched guns and mint ammo before the hold.
+	if (item->giType == IT_WEAPON) return;
 
 	// Special case for flags.  
 	// We don't predict touching our own flag
@@ -383,6 +431,28 @@ static void CG_TouchTriggerPrediction( void ) {
 
 
 
+static const entityState_t *CG_FindWeaponPickup(void) {
+	const entityState_t *best = NULL;
+	float nearest = BG_PICKUP_RANGE * BG_PICKUP_RANGE + 1;
+	playerState_t *ps = &cg.predictedPlayerState;
+	vec3_t eye, end;
+	trace_t trace;
+	int i;
+	VectorCopy(ps->origin, eye);
+	eye[2] += ps->viewheight;
+	for (i = 0; i < cg_numTriggerEntities; i++) {
+		const entityState_t *item = &cg_triggerEntities[i]->currentState;
+		float distance = BG_WeaponPickupDistance(ps, item, cg_pmove.cmd.serverTime);
+		if (distance < 0 || distance >= nearest) continue;
+		BG_EvaluateTrajectory(&item->pos, cg_pmove.cmd.serverTime, end);
+		CG_Trace(&trace, eye, NULL, NULL, end, ps->clientNum, MASK_SOLID);
+		if (trace.startsolid || trace.fraction < 1.0f) continue;
+		best = item;
+		nearest = distance;
+	}
+	return best;
+}
+
 /*
 =================
 CG_PredictPlayerState
@@ -409,12 +479,19 @@ We detect prediction errors and allow them to be decayed off over several frames
 to ease the jerk.
 =================
 */
+// An ordinary function for the picture's command reads (a syscall is not
+// passed around as a pointer in the QVM).
+static qboolean CG_PictureCmd( int cmdNumber, usercmd_t *cmd ) {
+	return trap_GetUserCmd( cmdNumber, cmd );
+}
+
 void CG_PredictPlayerState( void ) {
 	int			cmdNum, current;
 	playerState_t	oldPlayerState;
 	qboolean	moved;
 	usercmd_t	oldestCmd;
 	usercmd_t	latestCmd;
+	playerState_t	replayBefore;
 
 	cg.hyperspace = qfalse;	// will be set if touching a trigger_teleport
 
@@ -428,13 +505,15 @@ void CG_PredictPlayerState( void ) {
 
 
 	// demo playback just copies the moves
-	if ( cg.demoPlayback || (cg.snap->ps.pm_flags & PMF_FOLLOW) ) {
+	if ( cg.demoPlayback || CG_Killcam_Active() || (cg.snap->ps.pm_flags & PMF_FOLLOW) ) {
+		CG_WeapPicture_Reset();
 		CG_InterpolatePlayerState( qfalse );
 		return;
 	}
 
 	// non-predicting local movement will grab the latest angles
 	if ( cg_nopredict.integer || cg_synchronousClients.integer ) {
+		CG_WeapPicture_Reset();
 		CG_InterpolatePlayerState( qtrue );
 		return;
 	}
@@ -486,6 +565,8 @@ void CG_PredictPlayerState( void ) {
 		cg.predictedPlayerState = cg.snap->ps;
 		cg.physicsTime = cg.snap->serverTime;
 	}
+
+	CG_WeapPicture_BeginReplay( &cg.predictedPlayerState );
 
 	if ( pmove_msec.integer < 8 ) {
 		trap_Cvar_Set("pmove_msec", "8");
@@ -581,7 +662,12 @@ void CG_PredictPlayerState( void ) {
 			cg_pmove.cmd.serverTime = ((cg_pmove.cmd.serverTime + pmove_msec.integer-1) / pmove_msec.integer) * pmove_msec.integer;
 		}
 
+		cg_pmove.pickupItem = CG_FindWeaponPickup();
+		replayBefore = cg.predictedPlayerState;
 		Pmove (&cg_pmove);
+		CG_WeapPicture_ReplayStep( &replayBefore, &cg.predictedPlayerState, cg_pmove.pickupItem );
+		// the state each shot's command left, which the server fires it from
+		CG_RecordShots( &replayBefore, &cg.predictedPlayerState );
 
 		moved = qtrue;
 
@@ -596,12 +682,24 @@ void CG_PredictPlayerState( void ) {
 		CG_Printf( "[%i : %i] ", cg_pmove.cmd.serverTime, cg.time );
 	}
 
+	// MW2's respawn reset (0x5901AF, after every prediction pass, moved or
+	// not): while the predicted state is PMF_RESPAWNED the client's stance is
+	// stand (CL_SetStance, which a held stance key refuses). pmove keeps the
+	// flag while a command carries BUTTON_PRONE, so a player who died prone
+	// spawns standing. Only the player's own prediction gets here.
+	if ( cg.predictedPlayerState.pm_flags & PMF_RESPAWNED ) {
+		trap_SendConsoleCommand( va( "_peaceSetStance %i\n", BG_STANCE_STAND ) );
+	}
+
 	if ( !moved ) {
 		if ( cg_showmiss.integer ) {
 			CG_Printf( "not moved\n" );
 		}
 		return;
 	}
+
+	// The viewmodel may keep playing a gun action prediction just took back.
+	CG_WeapPicture_Update( &cg.predictedPlayerState, &cg_pmove, current - CMD_BACKUP + 1, current, CG_PictureCmd );
 
 	// adjust for the movement of the groundentity
 	CG_AdjustPositionForMover( cg.predictedPlayerState.origin, 

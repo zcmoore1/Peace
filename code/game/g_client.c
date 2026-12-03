@@ -24,10 +24,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 // g_client.c -- client functions that don't happen every frame
 
-static vec3_t	playerMins = {-15, -15, -24};
-static vec3_t	playerMaxs = {15, 15, 32};
+// The server's player box: MW2's 70-unit body over Peace's origin (bg_public.h).
+static vec3_t	playerMins = {-PLAYER_WIDTH, -PLAYER_WIDTH, MINS_Z};
+static vec3_t	playerMaxs = {PLAYER_WIDTH, PLAYER_WIDTH, DEFAULT_HEIGHT};
 
-/*QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32) initial
+/*QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 46) initial
 potential spawning position for deathmatch games.
 The first time a player enters the game, they will be at an 'initial' spot.
 Targets will be fired when someone spawns in on them.
@@ -47,7 +48,7 @@ void SP_info_player_deathmatch( gentity_t *ent ) {
 	}
 }
 
-/*QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32)
+/*QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 46)
 equivalent to info_player_deathmatch
 */
 void SP_info_player_start(gentity_t *ent) {
@@ -377,10 +378,12 @@ void InitBodyQue (void) {
 =============
 BodySink
 
-After sitting around for five seconds, fall into the ground and disappear
+After sitting around for five seconds, fall into the ground and disappear.
+A sinking corpse lets go of the knives it carries.
 =============
 */
 void BodySink( gentity_t *ent ) {
+	G_MoveCarriedMissiles( ent, NULL );
 	if ( level.time - ent->timestamp > 6500 ) {
 		// the body ques are never actually freed, they are just unlinked
 		trap_UnlinkEntity( ent );
@@ -418,6 +421,7 @@ void CopyToBodyQue( gentity_t *ent ) {
 	// grab a body que and cycle to the next one
 	body = level.bodyQue[ level.bodyQueIndex ];
 	level.bodyQueIndex = (level.bodyQueIndex + 1) % BODY_QUEUE_SIZE;
+	G_MoveCarriedMissiles( body, NULL );	// a reused corpse lets go of what it carried
 
 	body->s = ent->s;
 	body->s.eFlags = EF_DEAD;		// clear EF_TALK, etc
@@ -452,7 +456,8 @@ void CopyToBodyQue( gentity_t *ent ) {
 	} else {
 		body->s.pos.trType = TR_STATIONARY;
 	}
-	body->s.event = 0;
+	// nor the player's ring: the body is a new entity with no events of its own
+	G_ClearEntityEvents( body );
 
 	// change the animation to the last-frame only, so the sequence
 	// doesn't repeat anew for the body
@@ -496,6 +501,7 @@ void CopyToBodyQue( gentity_t *ent ) {
 
 
 	VectorCopy ( body->s.pos.trBase, body->r.currentOrigin );
+	G_MoveCarriedMissiles( ent, body );	// knives stuck in the player stay in the corpse
 	trap_LinkEntity (body);
 }
 
@@ -509,17 +515,39 @@ SetClientViewAngle
 ==================
 */
 void SetClientViewAngle( gentity_t *ent, vec3_t angle ) {
-	int			i;
+	playerState_t	*ps = &ent->client->ps;
+	vec3_t			view;
+	float			d;
+	int				i;
+
+	// MW2's (0x428010-0x42823F): a prone player's new view keeps the prone
+	// view's limits, the yaw within BG_PRONE_YAW_CAP of the body and the
+	// pitch within BG_PRONE_PITCH_CAP of proneTorsoPitch (PM_ProneViewAngles)
+	VectorCopy( angle, view );
+	if ( ps->pm_flags & PMF_PRONE ) {
+		d = BG_AngleDelta( ps->proneDirection, view[YAW] );
+		if ( d > BG_PRONE_YAW_CAP ) {
+			view[YAW] = BG_AngleNormalize360( ps->proneDirection - BG_PRONE_YAW_CAP );
+		} else if ( d < -BG_PRONE_YAW_CAP ) {
+			view[YAW] = BG_AngleNormalize360( ps->proneDirection + BG_PRONE_YAW_CAP );
+		}
+		d = BG_AngleDelta( ps->proneTorsoPitch, view[PITCH] );
+		if ( d > BG_PRONE_PITCH_CAP ) {
+			view[PITCH] = BG_AngleNormalize180( ps->proneTorsoPitch - BG_PRONE_PITCH_CAP );
+		} else if ( d < -BG_PRONE_PITCH_CAP ) {
+			view[PITCH] = BG_AngleNormalize180( ps->proneTorsoPitch + BG_PRONE_PITCH_CAP );
+		}
+	}
 
 	// set the delta angle
 	for (i=0 ; i<3 ; i++) {
 		int		cmdAngle;
 
-		cmdAngle = ANGLE2SHORT(angle[i]);
-		ent->client->ps.delta_angles[i] = cmdAngle - ent->client->pers.cmd.angles[i];
+		cmdAngle = ANGLE2SHORT(view[i]);
+		ps->delta_angles[i] = cmdAngle - ent->client->pers.cmd.angles[i];
 	}
-	VectorCopy( angle, ent->s.angles );
-	VectorCopy (ent->s.angles, ent->client->ps.viewangles);
+	VectorCopy( view, ent->s.angles );
+	VectorCopy (ent->s.angles, ps->viewangles);
 }
 
 /*
@@ -724,6 +752,21 @@ void ClientUserinfoChanged( int clientNum ) {
 		strcpy (userinfo, "\\name\\badinfo");
 		// don't keep those clients and userinfo
 		trap_DropClient(clientNum, "Invalid userinfo");
+	}
+
+	// Class edits/selects are pending until respawn. Other userinfo updates must
+	// not refill ammo or overwrite a class selected through the legacy command.
+	s = Info_ValueForKey(userinfo, "peace_loadout");
+	if ( !BG_ValidateClass(&client->pers.selectedLoadout) ) {
+		client->pers.selectedLoadout = *BG_Class(0);
+	}
+	if ( strcmp(s, client->pers.loadoutUserinfo) ) {
+		bg_class_t loadout;
+		if ( BG_ParseClass(s, &loadout) ) {
+			client->pers.selectedLoadout = loadout;
+			client->pers.selectedClass = -1;
+		}
+		Q_strncpyz(client->pers.loadoutUserinfo, s, sizeof(client->pers.loadoutUserinfo));
 	}
 
 	// check the item prediction
@@ -940,10 +983,18 @@ char *ClientConnect( int clientNum, qboolean firstTime, qboolean isBot ) {
 		client->pers.localClient = qtrue;
 	}
 
+	// A training dummy takes a bot slot but has no brain - it zeroes its own
+	// input every command (ClientThink_real) - so it must not go through botlib,
+	// which refuses any map without an .aas navigation file. None of Peace's
+	// maps have one, so this is what lets a dummy exist at all. The mark lives
+	// in userinfo because map_restart reconnects every client and the client
+	// struct is wiped above.
+	client->pers.isDummy = isBot && atoi( Info_ValueForKey( userinfo, "peace_dummy" ) );
+
 	if( isBot ) {
 		ent->r.svFlags |= SVF_BOT;
 		ent->inuse = qtrue;
-		if( !G_BotConnect( clientNum, !firstTime ) ) {
+		if( !client->pers.isDummy && !G_BotConnect( clientNum, !firstTime ) ) {
 			return "BotConnectfailed";
 		}
 	}
@@ -1057,9 +1108,11 @@ void ClientSpawn(gentity_t *ent) {
 	int		accuracy_hits, accuracy_shots;
 	int		eventSequence;
 	char	userinfo[MAX_INFO_STRING];
+	qboolean	insertion = qfalse;
 
 	index = ent - g_entities;
 	client = ent->client;
+	if ( G_SNDWaitForRound( ent ) ) return;
 
 	VectorClear(spawn_origin);
 
@@ -1072,8 +1125,8 @@ void ClientSpawn(gentity_t *ent) {
 	} else if (g_gametype.integer >= GT_CTF ) {
 		// all base oriented team games use the CTF spawn points
 		spawnPoint = SelectCTFSpawnPoint ( 
-						client->sess.sessionTeam, 
-						client->pers.teamState.state, 
+						G_SNDSpawnTeam( client->sess.sessionTeam ),
+						g_gametype.integer == GT_SND ? TEAM_BEGIN : client->pers.teamState.state,
 						spawn_origin, spawn_angles,
 						!!(ent->r.svFlags & SVF_BOT));
 	}
@@ -1093,6 +1146,14 @@ void ClientSpawn(gentity_t *ent) {
 				client->ps.origin, 
 				spawn_origin, spawn_angles, !!(ent->r.svFlags & SVF_BOT));
 		}
+	}
+	// MW2's Tactical Insertion: a player who owns one spawns on it, and it is
+	// freed here, before the spawn and its first hint pass (G_InsertionSpawn).
+	// The spawn point is then none of the map's, so none of its targets fire.
+	if ( client->sess.sessionTeam != TEAM_SPECTATOR && !level.intermissiontime &&
+		G_InsertionSpawn( ent, spawn_origin, spawn_angles ) ) {
+		spawnPoint = NULL;
+		insertion = qtrue;
 	}
 	client->pers.teamState.state = TEAM_ACTIVE;
 
@@ -1164,25 +1225,54 @@ void ClientSpawn(gentity_t *ent) {
 
 	client->ps.clientNum = index;
 
-	client->ps.stats[STAT_WEAPONS] = ( 1 << WP_MACHINEGUN );
-	if ( g_gametype.integer == GT_TEAM ) {
-		client->ps.ammo[WP_MACHINEGUN] = 50;
-	} else {
-		client->ps.ammo[WP_MACHINEGUN] = 100;
+	// Whole loadout comes from the chosen class - two weapon slots, melee,
+	// underbarrel and equipment counts. One shared function so the server and
+	// any future loadout-change path can never disagree.
+	BG_ApplyClass( &client->ps, &client->pers.selectedLoadout );
+	// MW2's room for a knife taken back: the weapon is owned this life, and
+	// throwingknife_mp's maxAmmo (1) less what is carried.
+	client->knifeMax = client->ps.ammo[WP_THROWING_KNIFE] > 0 ? BG_ClassEquipmentCount( WP_THROWING_KNIFE ) : 0;
+	client->useHold = ENTITYNUM_NONE;
+	{
+		int attachments;
+		// The existing sight preference seeds the spawn loadout. Thereafter
+		// attachments belong to each gun, including when looted or spectated.
+		trap_GetUserinfo(index, userinfo, sizeof(userinfo));
+		attachments = atoi(Info_ValueForKey(userinfo, "cg_sight")) == 1 ? BG_ATTACHMENT_REDDOT : 0;
+		for (i = 0; i < SLOT_COUNT; i++) {
+			if ( client->pers.selectedLoadout.attachments[i] < 0 )
+				client->ps.slotAttachments[i] = attachments &
+					BG_WeaponAttachmentMask(client->ps.stats[STAT_SLOT_PRIMARY+i]);
+			client->ps.slotFlags[i] = BG_GUN_FIRST_DRAW;
+		}
 	}
-
-	client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_GAUNTLET );
-	client->ps.ammo[WP_GAUNTLET] = -1;
-	client->ps.ammo[WP_GRAPPLING_HOOK] = -1;
 
 	// health will count down towards max_health
 	ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH] + 25;
 
+	// MW2 spawns players on the floor (its spawn points are dropped to it);
+	// Quake 3 lifts every spawn 9 units clear and lets it fall. A spawn into a
+	// frozen countdown, where gravity waits, would hang there, so the lifted
+	// spawn is put down onto whatever is just below it.
+	if ( client->sess.sessionTeam != TEAM_SPECTATOR ) {
+		trace_t	tr;
+		vec3_t	down;
+		VectorCopy( spawn_origin, down );
+		down[2] -= 32;
+		trap_Trace( &tr, spawn_origin, ent->r.mins, ent->r.maxs, down, ent->s.number, MASK_PLAYERSOLID );
+		if ( !tr.startsolid && !tr.allsolid && tr.fraction < 1 ) {
+			VectorCopy( tr.endpos, spawn_origin );
+		}
+	}
 	G_SetOrigin( ent, spawn_origin );
 	VectorCopy( spawn_origin, client->ps.origin );
 
-	// the respawned flag will be cleared after the attack and jump keys come up
+	// the respawned flag will be cleared after the attack and prone come up
 	client->ps.pm_flags |= PMF_RESPAWNED;
+	// MW2's spawn eye (0x47DB25): standing, no leg running, before the spawn
+	// angles are set so they are never prone-clamped. A spawn that runs no
+	// Pmove (S&D's frozen start) has its eye from here.
+	BG_SpawnStance( &client->ps );
 
 	trap_GetUsercmd( client - level.clients, &ent->client->pers.cmd );
 	SetClientViewAngle( ent, spawn_angles );
@@ -1200,21 +1290,30 @@ void ClientSpawn(gentity_t *ent) {
 
 	if (!level.intermissiontime) {
 		if (ent->client->sess.sessionTeam != TEAM_SPECTATOR) {
-			G_KillBox(ent);
+			// A spawn on a Tactical Insertion kills nothing: MW2's spawn there
+			// has no telefrag, and G_InsertionSpawn has already sent anyone
+			// standing in the box to a normal spawn. What is left in it is a
+			// corpse not yet respawned, which must not be gibbed or credited.
+			if ( !insertion ) G_KillBox(ent);
 			// force the base weapon up
 			client->ps.weapon = WP_MACHINEGUN;
 			client->ps.weaponstate = WEAPON_READY;
+			// No weapon anim is playing. -1 is "idle"; a memset would leave 0,
+			// which reads as "anim live at elapsed 0" and would march the reload
+			// notes on a freshly spawned player.
+			client->ps.weaponAnimTime = -1;
+			client->ps.weaponAnimSeq  = RSEQ_START;
+			client->ps.pm_flags &= ~PMF_PENDING_MAG;
+			// You respawn with every action shut. Dying halfway through a bolt
+			// is not a debt the next life inherits.
+			client->ps.stats[STAT_UNCHAMBERED] = 0;
 			// fire the targets of the spawn point
 			G_UseTargets(spawnPoint, ent);
-			// select the highest weapon number available, after any spawn given items have fired
-			client->ps.weapon = 1;
-
-			for (i = WP_NUM_WEAPONS - 1 ; i > 0 ; i--) {
-				if (client->ps.stats[STAT_WEAPONS] & (1 << i)) {
-					client->ps.weapon = i;
-					break;
-				}
-			}
+			// Start on the primary slot. (Stock Q3 picked the highest owned weapon
+			// index here, which would now hand you the underbarrel.)
+			client->ps.weapon = client->ps.stats[STAT_SLOT_PRIMARY];
+			client->ps.stats[STAT_ACTIVE_SLOT] = SLOT_PRIMARY;
+			BG_BeginWeaponDraw(&client->ps);
 			// positively link the client, even if the command times are weird
 			VectorCopy(ent->client->ps.origin, ent->r.currentOrigin);
 
@@ -1227,6 +1326,7 @@ void ClientSpawn(gentity_t *ent) {
 		// move players to intermission
 		MoveClientToIntermission(ent);
 	}
+	G_SNDClientSpawned( ent );
 	// run a client frame to drop exactly to the floor,
 	// initialize animations and other things
 	client->ps.commandTime = level.time - 100;
@@ -1268,6 +1368,8 @@ void ClientDisconnect( int clientNum ) {
 	if (!ent->client || ent->client->pers.connected == CON_DISCONNECTED) {
 		return;
 	}
+	G_SNDClientDied( ent );
+	G_FreeInsertion( ent );	// MW2's clearPreviousTISpawnpoint on disconnect
 
 	// stop any following clients
 	for ( i = 0 ; i < level.maxclients ; i++ ) {
@@ -1328,9 +1430,7 @@ void ClientDisconnect( int clientNum ) {
 
 	CalculateRanks();
 
-	if ( ent->r.svFlags & SVF_BOT ) {
-		BotAIShutdownClient( clientNum, qfalse );
+	if ( ( ent->r.svFlags & SVF_BOT ) && !ent->client->pers.isDummy ) {
+		BotAIShutdownClient( clientNum, qfalse );		// a dummy never had bot AI
 	}
 }
-
-

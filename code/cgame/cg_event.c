@@ -286,6 +286,13 @@ static void CG_Obituary( entityState_t *ent ) {
 		case MOD_RAILGUN:
 			message = "was railed by";
 			break;
+		case MOD_G19:
+			message = "was shot by";
+			message2 = "'s G19";
+			break;
+		case MOD_M40A3:
+			message = "was sniped by";
+			break;
 		case MOD_LIGHTNING:
 			message = "was electrocuted by";
 			break;
@@ -407,14 +414,8 @@ static void CG_ItemPickup( int itemNum ) {
 	cg.itemPickup = itemNum;
 	cg.itemPickupTime = cg.time;
 	cg.itemPickupBlendTime = cg.time;
-	// see if it should be the grabbed weapon
-	if ( bg_itemlist[itemNum].giType == IT_WEAPON ) {
-		// select it immediately
-		if ( cg_autoswitch.integer && bg_itemlist[itemNum].giTag != WP_MACHINEGUN ) {
-			cg.weaponSelectTime = cg.time;
-			cg.weaponSelect = bg_itemlist[itemNum].giTag;
-		}
-	}
+	// Pickup changes inventory, not selection intent. A delayed item event
+	// must never undo Y, and scavenging ammunition must not select that gun.
 
 }
 
@@ -427,19 +428,11 @@ Returns waterlevel for entity origin
 */
 int CG_WaterLevel(centity_t *cent) {
 	vec3_t point;
-	int contents, sample1, sample2, anim, waterlevel;
-	int viewheight;
-
-	anim = cent->currentState.legsAnim & ~ANIM_TOGGLEBIT;
-
-	if (anim == LEGS_WALKCR || anim == LEGS_IDLECR) {
-		viewheight = CROUCH_VIEWHEIGHT;
-	} else {
-		viewheight = DEFAULT_VIEWHEIGHT;
-	}
+	int contents, sample1, sample2, waterlevel;
 
 	//
-	// get waterlevel, accounting for ducking
+	// get waterlevel from the standing eye in every stance, as pmove's
+	// PM_SetWaterLevel does (BG_WATER_SAMPLE_EYE: MW2's stance reads no water)
 	//
 	waterlevel = 0;
 
@@ -449,7 +442,7 @@ int CG_WaterLevel(centity_t *cent) {
 	contents = CG_PointContents(point, -1);
 
 	if (contents & MASK_WATER) {
-		sample2 = viewheight - MINS_Z;
+		sample2 = BG_WATER_SAMPLE_EYE;
 		sample1 = sample2 / 2;
 		waterlevel = 1;
 		point[2] = cent->lerpOrigin[2] + MINS_Z + sample1;
@@ -512,6 +505,57 @@ void CG_PainEvent( centity_t *cent, int health ) {
 
 /*
 ==============
+CG_EventPlayerView
+
+MW2's isPlayerView: the event is the viewed player's own, played from the
+playerstate (CG_CheckPlayerstateEvents), not someone else's from their entity.
+That player's entity is never in a snapshot (SV_BuildClientSnapshot).
+==============
+*/
+qboolean CG_EventPlayerView( const centity_t *cent ) {
+	return cent == &cg.predictedPlayerEntity || cent->currentState.number == cg.snap->ps.clientNum;
+}
+
+/*
+==============
+CG_EventOwnInput
+
+Whether a player-view event may reach this client's own input: the viewed
+player is this client, live (no demo, no killcam). MW2's EV_RESET_ADS and
+stance handlers write the local client's input (cl.usingAds, CL_SetStance).
+==============
+*/
+static qboolean CG_EventOwnInput( void ) {
+	return cg.snap->ps.clientNum == cg.clientNum && !CG_Killcam_Active() && !cg.demoPlayback;
+}
+
+/*
+==============
+CG_SetInvalidCmdHint
+
+MW2's (0x587230): the weapon is stored every time; a parm of 1..3 arms type
+parm + 2, stamped now, unless that type is already set. A same-type event
+never restamps it: the type is cleared only by the draw (CG_DrawInvalidCmdHint)
+once it has shown CG_INVALID_HINT_MS, so a block that raises an event every
+command blinks on for as long as it lasts.
+==============
+*/
+void CG_SetInvalidCmdHint( int weapon, int parm ) {
+	int type;
+	cg.invalidCmdHintWeapon = weapon;
+	if ( parm < BG_STANCE_PARM_STAND_BLOCKED || parm > BG_STANCE_PARM_PRONE_BLOCKED ) {
+		return;
+	}
+	type = parm - BG_STANCE_PARM_STAND_BLOCKED + CG_INVALID_HINT_STAND_BLOCKED;
+	if ( cg.invalidCmdHintType == type ) {
+		return;
+	}
+	cg.invalidCmdHintType = type;
+	cg.invalidCmdHintTime = cg.time;
+}
+
+/*
+==============
 CG_EntityEvent
 
 An entity has an event value
@@ -529,6 +573,9 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 
 	es = &cent->currentState;
 	event = es->event & ~EV_EVENT_BITS;
+	// Reproduce the shot and impact, not a second kill feed / score award.
+	if ( CG_Killcam_Active() && (event == EV_OBITUARY || event == EV_SCOREPLUM ||
+	                            event == EV_GLOBAL_TEAM_SOUND) ) return;
 
 	if ( cg_debugEvents.integer ) {
 		CG_Printf( "ent:%3i  event:%3i ", es->number, event );
@@ -620,6 +667,8 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 	case EV_STEP_8:
 	case EV_STEP_12:
 	case EV_STEP_16:		// smooth out step up transitions
+	case EV_STEP_DOWN_4:
+	case EV_STEP_DOWN_8:	// and MW2's step down, the other way
 		DEBUGNAME("EV_STEP");
 	{
 		float	oldStep;
@@ -643,10 +692,17 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		}
 
 		// add this amount
-		step = 4 * (event - EV_STEP_4 + 1 );
+		if ( event >= EV_STEP_DOWN_4 ) {
+			step = -4 * (event - EV_STEP_DOWN_4 + 1 );
+		} else {
+			step = 4 * (event - EV_STEP_4 + 1 );
+		}
 		cg.stepChange = oldStep + step;
 		if ( cg.stepChange > MAX_STEP_CHANGE ) {
 			cg.stepChange = MAX_STEP_CHANGE;
+		}
+		if ( cg.stepChange < -MAX_STEP_CHANGE ) {
+			cg.stepChange = -MAX_STEP_CHANGE;
 		}
 		cg.stepTime = cg.time;
 		break;
@@ -799,7 +855,15 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 	case EV_NOAMMO:
 		DEBUGNAME("EV_NOAMMO");
 //		trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.noAmmoSound );
-		if ( es->number == cg.snap->ps.clientNum ) {
+		// MW2 plays the gun's empty-fire sound here for every view
+		// (4dd742-4dd767: emptyFireSoundPlayer in the player's own, else
+		// emptyFireSound). Peace has none, and its no-ammo click is the
+		// notes' cancel cue, so nothing is played (MW2_DIFFERENCES: Weapon
+		// sounds).
+		// MW2's (4dd76f-4dd77e): only the player's own view changes guns, and
+		// MW2's change (5a07c0) refuses one in a killcam (5a07da). It is this
+		// client's own selection: CG_EventOwnInput, as for leaveads.
+		if ( CG_EventPlayerView( cent ) && CG_EventOwnInput() ) {
 			CG_OutOfAmmoChange();
 		}
 		break;
@@ -807,9 +871,89 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		DEBUGNAME("EV_CHANGE_WEAPON");
 		trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.selectSound );
 		break;
+	case EV_RELOAD:
+		DEBUGNAME("EV_RELOAD");
+		trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.selectSound );
+		break;
+	case EV_WEAPON_NOTETRACK:
+		DEBUGNAME("EV_WEAPON_NOTETRACK");
+		// Mag seated, or a round chambered by the pump - either way the cancel
+		// window is now open. Distinct sound so the player can hear exactly
+		// when to cancel. Replace with real weapon SFX once assets exist.
+		trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.noAmmoSound );
+		break;
 	case EV_FIRE_WEAPON:
 		DEBUGNAME("EV_FIRE_WEAPON");
-		CG_FireWeapon( cent );
+		// MW2's player-view shot also kicks the view (CG_FireWeapon, 4fb2d7)
+		if ( cent == &cg.predictedPlayerEntity ) {
+			CG_KickFire();
+		}
+		CG_FireWeapon( cent, es->eventParm );
+		break;
+
+	// MW2's offhand press (CG_EntityEvent 4ddd6d, 4dd965, 4ddd22)
+	case EV_SWITCH_OFFHAND:
+		DEBUGNAME("EV_SWITCH_OFFHAND");
+		// Only the player's own (singleClient): the HUD's equipped offhand,
+		// MW2's CG_SetEquippedOffHand (4ee3f0).
+		if ( CG_EventPlayerView( cent ) ) {
+			cg.equippedOffhand = es->eventParm;
+		} else {
+			CG_Printf( "Event %s just for client %i was sent to other clients\n", "EV_SWITCH_OFFHAND", es->number );
+		}
+		break;
+	case EV_WEAPON_SWITCH_STARTED:
+		// the server's alone (serverOnly); MW2's cgame does nothing with it
+		DEBUGNAME("EV_WEAPON_SWITCH_STARTED");
+		break;
+	case EV_RESET_ADS:
+		DEBUGNAME("EV_RESET_ADS");
+		// Only the player's own (singleClient): leave a toggled aim, as MW2's
+		// sets cl.usingAds false (4f1b80). Never a followed or replayed player's.
+		if ( !CG_EventPlayerView( cent ) ) {
+			CG_Printf( "Event %s just for client %i was sent to other clients\n", "EV_RESET_ADS", es->number );
+		} else if ( CG_EventOwnInput() ) {
+			trap_SendConsoleCommand( "leaveads\n" );
+		}
+		break;
+	case EV_PREP_OFFHAND:
+		DEBUGNAME("EV_PREP_OFFHAND");
+		CG_PrepOffhand( cent, es->eventParm );
+		break;
+
+	// MW2's stance corrections (CG_EntityEvent 0x4DD48F-0x4DD557), the
+	// player's own only (singleClient). The FORCE three put the client's stance
+	// where pmove put the body, MW2's CL_SetStance: the second approved
+	// exception to cgame being picture only, client input only and never in a
+	// demo, killcam or follow (owner's decision). MW2's FORCE_PRONE also arms
+	// the hint, but only for a weapon that blocks prone while prone
+	// (0x408410, 0x4CA460: BG_WeaponBlocksProne), which Peace does not have.
+	case EV_STANCE_FORCE_STAND:
+	case EV_STANCE_FORCE_CROUCH:
+	case EV_STANCE_FORCE_PRONE:
+		DEBUGNAME("EV_STANCE_FORCE_*");
+		if ( !CG_EventPlayerView( cent ) ) {
+			CG_Printf( "Event %s just for client %i was sent to other clients\n", event == EV_STANCE_FORCE_STAND ?
+				"EV_STANCE_FORCE_STAND" : event == EV_STANCE_FORCE_CROUCH ? "EV_STANCE_FORCE_CROUCH" : "EV_STANCE_FORCE_PRONE", es->number );
+		} else if ( CG_EventOwnInput() ) {
+			trap_SendConsoleCommand( va( "_peaceSetStance %i\n", event == EV_STANCE_FORCE_STAND ? BG_STANCE_STAND :
+				event == EV_STANCE_FORCE_CROUCH ? BG_STANCE_CROUCH : BG_STANCE_PRONE ) );
+		}
+		break;
+	case EV_STANCE_INVALID:
+		DEBUGNAME("EV_STANCE_INVALID");
+		// a prone turn blocked: MW2's "Prone Blocked" hint (0x4DD506)
+		if ( !CG_EventPlayerView( cent ) ) {
+			CG_Printf( "Event %s just for client %i was sent to other clients\n", "EV_STANCE_INVALID", es->number );
+		} else if ( CG_EventOwnInput() ) {
+			CG_SetInvalidCmdHint( es->weapon, es->eventParm );
+		}
+		break;
+
+	case EV_GRENADE_SUICIDE:
+		// MW2's predictable grenade suicide: the server kills the holder, and
+		// the grenade's own explosion is its missile's event. Nothing to draw.
+		DEBUGNAME("EV_GRENADE_SUICIDE");
 		break;
 
 	case EV_USE_ITEM0:
@@ -1249,34 +1393,66 @@ CG_CheckEvents
 ==============
 */
 void CG_CheckEvents( centity_t *cent ) {
+	entityState_t	*es = &cent->currentState;
+	int				i, sequence, savedParm;
+
 	// check for event-only entities
-	if ( cent->currentState.eType > ET_EVENTS ) {
+	if ( es->eType > ET_EVENTS ) {
 		if ( cent->previousEvent ) {
 			return;	// already fired
 		}
 		// if this is a player event set the entity number of the client entity number
-		if ( cent->currentState.eFlags & EF_PLAYER_EVENT ) {
-			cent->currentState.number = cent->currentState.otherEntityNum;
+		if ( es->eFlags & EF_PLAYER_EVENT ) {
+			es->number = es->otherEntityNum;
 		}
 
 		cent->previousEvent = 1;
 
-		cent->currentState.event = cent->currentState.eType - ET_EVENTS;
-	} else {
-		// check for events riding with another entity
-		if ( cent->currentState.event == cent->previousEvent ) {
-			return;
-		}
-		cent->previousEvent = cent->currentState.event;
-		if ( ( cent->currentState.event & ~EV_EVENT_BITS ) == 0 ) {
-			return;
-		}
+		es->event = es->eType - ET_EVENTS;
+
+		// calculate the position at exactly the frame time
+		BG_EvaluateTrajectory( &es->pos, cg.snap->serverTime, cent->lerpOrigin );
+		CG_SetEntitySoundPosition( cent );
+
+		CG_EntityEvent( cent, cent->lerpOrigin );
+		return;
+	}
+
+	// Events riding with an entity: MW2's ring (CG_CheckEvents 4c33f0). Every
+	// one raised since the last snapshot this client saw, oldest first, up to
+	// the four the ring holds, each with its own parm.
+	sequence = es->eventSequence;
+	if ( cent->previousEventSequence == sequence ) {
+		return;
+	}
+	if ( !sequence ) {
+		cent->previousEventSequence = 0;
+		return;
+	}
+	i = cent->previousEventSequence;
+	if ( i > sequence + ( ES_EVENT_SEQUENCE_MASK + 1 ) / 4 ) {
+		i -= ES_EVENT_SEQUENCE_MASK + 1;	// the sequence wrapped
+	}
+	if ( sequence - i > MAX_ENTITY_EVENTS ) {
+		i = sequence - MAX_ENTITY_EVENTS;
+	}
+	cent->previousEventSequence = sequence;
+	if ( i >= sequence ) {
+		return;
 	}
 
 	// calculate the position at exactly the frame time
-	BG_EvaluateTrajectory( &cent->currentState.pos, cg.snap->serverTime, cent->lerpOrigin );
+	BG_EvaluateTrajectory( &es->pos, cg.snap->serverTime, cent->lerpOrigin );
 	CG_SetEntitySoundPosition( cent );
 
-	CG_EntityEvent( cent, cent->lerpOrigin );
+	savedParm = es->eventParm;
+	for ( ; i < sequence; i++ ) {
+		es->event = es->events[i & (MAX_ENTITY_EVENTS-1)];
+		es->eventParm = es->eventParms[i & (MAX_ENTITY_EVENTS-1)];
+		if ( es->event ) {
+			CG_EntityEvent( cent, cent->lerpOrigin );
+		}
+	}
+	es->event = 0;
+	es->eventParm = savedParm;
 }
-

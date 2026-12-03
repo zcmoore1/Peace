@@ -478,6 +478,12 @@ void Cmd_Kill_f( gentity_t *ent ) {
 	if (ent->health <= 0) {
 		return;
 	}
+	// A player nothing can hurt (a round or a game that has ended, a round
+	// not live yet) cannot die by this either: player_die would refuse the
+	// death and leave a living player with no health.
+	if ( !G_SNDCanDamage( ent ) || level.intermissionQueued ) {
+		return;
+	}
 	ent->flags &= ~FL_GODMODE;
 	ent->client->ps.stats[STAT_HEALTH] = ent->health = -999;
 	player_die (ent, ent, ent, 100000, MOD_SUICIDE);
@@ -620,6 +626,9 @@ void SetTeam( gentity_t *ent, const char *s ) {
 	if(team == TEAM_SPECTATOR && oldTeam != team)
 		AddTournamentQueue(client);
 
+	// MW2's clearPreviousTISpawnpoint on joined_team and joined_spectators
+	G_FreeInsertion( ent );
+
 	client->sess.sessionTeam = team;
 	client->sess.spectatorState = specState;
 	client->sess.spectatorClient = specClient;
@@ -647,6 +656,16 @@ void SetTeam( gentity_t *ent, const char *s ) {
 
 	BroadcastTeamChange( client, oldTeam );
 
+	// Once the game has ended nobody spawns (MW2's spawnClient returns when
+	// level.gameEnded): a player who changes team stays where he fell, dead,
+	// and joins his new team at the next game. S&D parks him through
+	// ClientSpawn (G_SNDWaitForRound).
+	if ( level.intermissionQueued && g_gametype.integer != GT_SND &&
+	     oldTeam != TEAM_SPECTATOR && team != TEAM_SPECTATOR ) {
+		client->ps.persistant[PERS_TEAM] = team;
+		return;
+	}
+
 	ClientBegin( clientNum );
 }
 
@@ -662,7 +681,9 @@ void StopFollowing( gentity_t *ent ) {
 	ent->client->ps.persistant[ PERS_TEAM ] = TEAM_SPECTATOR;	
 	ent->client->sess.sessionTeam = TEAM_SPECTATOR;	
 	ent->client->sess.spectatorState = SPECTATOR_FREE;
-	ent->client->ps.pm_flags &= ~PMF_FOLLOW;
+	// the state was a copy of the followed player's, that player's freeze
+	// included; a free camera has nothing to freeze
+	ent->client->ps.pm_flags &= ~( PMF_FOLLOW | PMF_FROZEN );
 	ent->r.svFlags &= ~SVF_BOT;
 	ent->client->ps.clientNum = ent - g_entities;
 
@@ -1279,7 +1300,8 @@ static const char *gameNames[] = {
 	"Capture the Flag",
 	"One Flag CTF",
 	"Overload",
-	"Harvester"
+	"Harvester",
+	"Search and Destroy"
 };
 
 /*
@@ -1703,6 +1725,44 @@ void Cmd_Stats_f( gentity_t *ent ) {
 
 /*
 =================
+Cmd_Class_f
+
+"class"        - list the classes and show the current one
+"class <n>"    - pick a class. Takes effect on the next spawn, like CoD.
+=================
+*/
+void Cmd_Class_f( gentity_t *ent ) {
+	char	arg[MAX_TOKEN_CHARS];
+	int		i, n;
+
+	if ( trap_Argc() < 2 ) {
+		trap_SendServerCommand( ent - g_entities, "print \"Classes:\n\"" );
+		for ( i = 0; i < BG_ClassCount(); i++ ) {
+			trap_SendServerCommand( ent - g_entities,
+				va( "print \"  %i %s%s\n\"", i, BG_Class( i )->name,
+					( i == ent->client->pers.selectedClass ) ? "  <-- current" : "" ) );
+		}
+		trap_SendServerCommand( ent - g_entities,
+			"print \"Use: class <number>\n\"" );
+		return;
+	}
+
+	trap_Argv( 1, arg, sizeof( arg ) );
+	n = atoi( arg );
+	if ( n < 0 || n >= BG_ClassCount() ) {
+		trap_SendServerCommand( ent - g_entities,
+			va( "print \"No such class %i\n\"", n ) );
+		return;
+	}
+
+	ent->client->pers.selectedClass = n;
+	ent->client->pers.selectedLoadout = *BG_Class(n);
+	trap_SendServerCommand( ent - g_entities,
+		va( "print \"Class set to %s - respawn to apply.\n\"", BG_Class( n )->name ) );
+}
+
+/*
+=================
 ClientCommand
 =================
 */
@@ -1801,6 +1861,8 @@ void ClientCommand( int clientNum ) {
 		Cmd_FollowCycle_f (ent, -1);
 	else if (Q_stricmp (cmd, "team") == 0)
 		Cmd_Team_f (ent);
+	else if (Q_stricmp (cmd, "class") == 0)
+		Cmd_Class_f (ent);
 	else if (Q_stricmp (cmd, "where") == 0)
 		Cmd_Where_f (ent);
 	else if (Q_stricmp (cmd, "callvote") == 0)

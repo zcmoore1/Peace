@@ -1,0 +1,5 @@
+// Eye behind the modeled ocular; scope is integral, not a red-dot attachment.
+iron 7 -5 -2.5 0 0 0
+timing 400 600
+zoomfov 15
+scope peace/m40_scope

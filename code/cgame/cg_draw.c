@@ -1023,6 +1023,7 @@ static float CG_DrawScores( float y ) {
 	vec4_t		color;
 	float		y1;
 	gitem_t		*item;
+	if ( cgs.gametype == GT_SND ) return y; // round scoreboard is in the S&D HUD
 
 	s1 = cgs.scores1;
 	s2 = cgs.scores2;
@@ -1869,7 +1870,7 @@ static void CG_DrawCrosshair(void)
 	float		x, y;
 	int			ca;
 
-	if ( !cg_drawCrosshair.integer ) {
+	if ( !cg_drawCrosshair.integer || CG_Sights_HideCrosshair() ) {
 		return;
 	}
 
@@ -1911,11 +1912,46 @@ static void CG_DrawCrosshair(void)
 	}
 	hShader = cgs.media.crosshairShader[ ca % NUM_CROSSHAIRS ];
 
-	trap_R_DrawStretchPic( x + cg.refdef.x + 0.5 * (cg.refdef.width - w), 
-		y + cg.refdef.y + 0.5 * (cg.refdef.height - h), 
+	trap_R_DrawStretchPic( x + cg.refdef.x + 0.5 * (cg.refdef.width - w),
+		y + cg.refdef.y + 0.5 * (cg.refdef.height - h),
 		w, h, 0, 0, 1, 1, hShader );
 
 	trap_R_SetColor( NULL );
+
+	// Dynamic hipfire reticle: for bullet weapons, four bars that spread apart
+	// as the bullet cone widens (moving/airborne) and close in on ADS/standing
+	// still. Uses the SAME BG_WeaponSpread the game module aims the trace with,
+	// so the gap between the bars is an honest picture of where rounds will go.
+	if ( BG_WeaponBaseSpread( cg.predictedPlayerState.weapon ) > 0 ) {
+		float	spread = BG_WeaponSpread( &cg.predictedPlayerState );
+		float	gap    = 3.0f + spread * 0.04f;   // virtual-640 units from center
+		float	len    = 5.0f;                    // bar length
+		float	th     = 2.0f;                    // bar thickness
+		float	cx     = 320.0f + cg_crosshairX.integer;
+		float	cy     = 240.0f + cg_crosshairY.integer;
+		float	bx, by, bw, bh;
+
+		trap_R_SetColor( NULL );
+
+		// left bar
+		bx = cx - gap - len; by = cy - th * 0.5f; bw = len; bh = th;
+		CG_AdjustFrom640( &bx, &by, &bw, &bh );
+		trap_R_DrawStretchPic( bx, by, bw, bh, 0, 0, 1, 1, cgs.media.whiteShader );
+		// right bar
+		bx = cx + gap; by = cy - th * 0.5f; bw = len; bh = th;
+		CG_AdjustFrom640( &bx, &by, &bw, &bh );
+		trap_R_DrawStretchPic( bx, by, bw, bh, 0, 0, 1, 1, cgs.media.whiteShader );
+		// top bar
+		bx = cx - th * 0.5f; by = cy - gap - len; bw = th; bh = len;
+		CG_AdjustFrom640( &bx, &by, &bw, &bh );
+		trap_R_DrawStretchPic( bx, by, bw, bh, 0, 0, 1, 1, cgs.media.whiteShader );
+		// bottom bar
+		bx = cx - th * 0.5f; by = cy + gap; bw = th; bh = len;
+		CG_AdjustFrom640( &bx, &by, &bw, &bh );
+		trap_R_DrawStretchPic( bx, by, bw, bh, 0, 0, 1, 1, cgs.media.whiteShader );
+
+		trap_R_SetColor( NULL );
+	}
 }
 
 /*
@@ -1936,7 +1972,7 @@ static void CG_DrawCrosshair3D(void)
 	char rendererinfos[128];
 	refEntity_t ent;
 
-	if ( !cg_drawCrosshair.integer ) {
+	if ( !cg_drawCrosshair.integer || CG_Sights_HideCrosshair() ) {
 		return;
 	}
 
@@ -2304,6 +2340,272 @@ static void CG_DrawAmmoWarning( void ) {
 	CG_DrawBigString(320 - w / 2, 64, s, 1.0F);
 }
 
+/*
+=================
+CG_DrawAmmoCount
+
+Bottom-right "mag / reserve" readout for the current weapon. Uses the
+predicted player state so the count updates the instant a round is fired
+or a reload lands, without waiting for the next server snapshot.
+=================
+*/
+static void CG_DrawAmmoCount( void ) {
+	playerState_t	*ps;
+	int				weapon;
+	int				mag, reserve;
+	char			s[32];
+	int				w;
+	vec4_t			color;
+
+	ps = &cg.predictedPlayerState;
+	weapon = ps->weapon;
+
+	// Only magazine weapons have a meaningful mag/reserve readout.
+	if ( BG_WeaponMagSize( weapon ) <= 0 ) {
+		return;
+	}
+
+	mag     = ps->ammo[weapon];
+	reserve = ps->ammoReserve[weapon];
+	if ( mag < 0 ) {
+		mag = 0;
+	}
+	if ( reserve < 0 ) {
+		reserve = 0;
+	}
+
+	// Red when the mag is empty (dry), otherwise white.
+	if ( mag <= 0 ) {
+		MAKERGBA( color, 1.0f, 0.2f, 0.2f, 1.0f );
+	} else {
+		MAKERGBA( color, 1.0f, 1.0f, 1.0f, 1.0f );
+	}
+
+	Com_sprintf( s, sizeof( s ), "%i / %i", mag, reserve );
+	w = CG_DrawStrlen( s ) * BIGCHAR_WIDTH;
+
+	// right-aligned, just above the bottom edge
+	CG_DrawBigStringColor( 632 - w, 440, s, color );
+}
+
+/*
+===============
+CG_DrawLoadoutHud
+
+Modern-FPS bottom-right block: the two weapon slots (active one highlighted,
+showing mag / reserve) and the equipment counts. Reads ps only - it never
+decides anything, it just shows what the loadout already is.
+===============
+*/
+static qboolean CG_SNDUseInRange( void );
+
+/*
+CG_DrawUsePrompt
+
+"Hold [X] to pick up knife", "Hold [X] to pick up Tactical Insertion" or
+"Hold [X] to smash Tactical Insertion" while the server's use hint is a
+throwing knife or TI this player can use now (ps.cursorHint,
+CG_UsePromptShown), in the gun prompt's place and style. The button is the
+bound one (CG_UseButtonPrompt). That hold is the server's and is not
+networked, so no bar is drawn for it. Returns whether it drew.
+*/
+static qboolean CG_DrawUsePrompt(void) {
+	const playerState_t *ps = &cg.predictedPlayerState;
+	const char *action;
+	char prompt[96];
+	if (!cg.snap || !(action = CG_UsePromptShown(ps, &cg.snap->ps))) return qfalse;
+	CG_UseButtonPrompt(cg.time, action, prompt, sizeof(prompt));
+	CG_DrawSmallString(320 - CG_DrawStrlen(prompt) * SMALLCHAR_WIDTH / 2, 300, prompt, 1);
+	return qtrue;
+}
+
+static void CG_DrawWeaponPickup(void) {
+	playerState_t *ps = &cg.predictedPlayerState;
+	bg_weaponInstance_t gun;
+	char prompt[128];
+	vec4_t back = {0, 0, 0, .65f}, fill = {.9f, .8f, .45f, 1};
+	// MW2 shows one use hint (G_UpdateCursorHint ranks a knife over any gun, and
+	// a TI or a gun by its score): a use or use/reload press there is the knife's
+	// or the TI's, so its prompt takes this place.
+	if (CG_DrawUsePrompt()) return;
+	// Where the bomb is the use target, a use/reload press is the bomb's
+	// (G_UseThink): the bomb's prompt is the one shown.
+	if (ps->pickupTarget < MAX_CLIENTS || ps->pickupTarget >= ENTITYNUM_MAX_NORMAL ||
+		ps->pickupHeld == 2 || CG_SNDUseInRange() ||
+		!BG_WeaponItem(&cg_entities[ps->pickupTarget].currentState, &gun)) return;
+	Com_sprintf(prompt, sizeof(prompt), "Hold RELOAD: %s%s",
+		BG_FindItemForWeapon(gun.weapon)->pickup_name, gun.attachments & BG_ATTACHMENT_SWITCH ? " + Select Fire" : (gun.attachments & BG_ATTACHMENT_REDDOT ? " + Red Dot" : ""));
+	CG_DrawSmallString(320 - CG_DrawStrlen(prompt) * SMALLCHAR_WIDTH / 2, 300, prompt, 1);
+	if (ps->pickupTime > 0) {
+		CG_FillRect(220, 320, 200, 5, back);
+		// the reload hold (BG_UseHoldTime); an +activate hold is done on the press
+		CG_FillRect(220, 320, 200 * (BG_UseHoldTime(BUTTON_RELOAD) > 0 ?
+			Com_Clamp(0, 1, (float)ps->pickupTime / BG_UseHoldTime(BUTTON_RELOAD)) : 1), 5, fill);
+	}
+}
+
+// The lethal this life showed with ammo, for its 0 count (CG_DrawLoadoutHud).
+static int cg_hudLethal, cg_hudLethalClient = -1, cg_hudLethalSpawn;
+
+static void CG_DrawLoadoutHud( void ) {
+	playerState_t	*ps;
+	char			line[64];
+	int				x, y;
+	int				i, slotWpn, lethal;
+	vec4_t			dim    = { 1.0f, 1.0f, 1.0f, 0.45f };
+	vec4_t			bright = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+	if ( cg.snap->ps.pm_type == PM_INTERMISSION ) {
+		return;
+	}
+	if ( cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
+		return;
+	}
+
+	ps = &cg.predictedPlayerState;
+	x  = 420;
+	y  = 380;
+	if (BG_BaseWeapon(cg.weaponSelect) == ps->stats[STAT_SLOT_PRIMARY] ||
+		BG_BaseWeapon(cg.weaponSelect) == ps->stats[STAT_SLOT_SECONDARY]) {
+		gitem_t *selected = BG_FindItemForWeapon(cg.weaponSelect);
+		CG_DrawSmallString(x, y - SMALLCHAR_HEIGHT - 4, selected->pickup_name, 1.0f);
+	}
+
+	for ( i = 0; i < SLOT_COUNT; i++ ) {
+		slotWpn = ( i == SLOT_PRIMARY )
+		        ? ps->stats[STAT_SLOT_PRIMARY]
+		        : ps->stats[STAT_SLOT_SECONDARY];
+
+		if ( slotWpn <= WP_NONE || slotWpn >= WP_NUM_WEAPONS ) {
+			continue;
+		}
+
+		// Selection is visible immediately, including a swap queued behind a throw.
+		trap_R_SetColor( (cg.weaponSelectSlot == i) ? bright : dim );
+
+		if ( BG_WeaponMagSize( slotWpn ) > 0 ) {
+			bg_weaponInstance_t gun;
+			qboolean alternate;
+			BG_GetSlot(ps, i, &gun);
+			// A stowed gun is shown as the cycle will bring it: in its own
+			// mode, whichever it was put away in.
+			alternate = BG_AlternateWeapon(slotWpn) && cg.weaponSelectSlot == i &&
+				cg.weaponSelectAlternate;
+			Com_sprintf( line, sizeof( line ), "%s%s  %i / %i",
+				( i == SLOT_PRIMARY ) ? "1" : "2",
+				(gun.attachments & BG_ATTACHMENT_SWITCH) ? ((gun.flags & BG_GUN_AUTO) ? " AUTO" : " SEMI") : (alternate ? " MK" : ""),
+				alternate ? gun.altAmmo : gun.ammo, alternate ? gun.altReserve : gun.reserve );
+		} else {
+			Com_sprintf( line, sizeof( line ), "%s  --",
+				( i == SLOT_PRIMARY ) ? "1" : "2" );
+		}
+		CG_DrawSmallString( x, y, line, 1.0f );
+		y += SMALLCHAR_HEIGHT + 2;
+	}
+
+	// Equipment counts are just the ammo on those weapon entries. The offhand
+	// last switched to (EV_SWITCH_OFFHAND, MW2's equipped offhand) is the
+	// bright one once there is one. MW2 keeps showing the class's lethal at 0;
+	// BG_LethalWeapon falls back to the frag once the last one is spent and the
+	// mask rebuilt, so the picture remembers this life's lethal (picture only).
+	lethal = BG_LethalWeapon( ps );
+	if ( ps->clientNum != cg_hudLethalClient || ps->persistant[PERS_SPAWN_COUNT] != cg_hudLethalSpawn ) {
+		cg_hudLethalClient = ps->clientNum;
+		cg_hudLethalSpawn = ps->persistant[PERS_SPAWN_COUNT];
+		cg_hudLethal = WP_NONE;
+	}
+	if ( ps->ammo[lethal] > 0 ) cg_hudLethal = lethal;
+	else if ( cg_hudLethal != WP_NONE ) lethal = cg_hudLethal;
+	Com_sprintf( line, sizeof( line ), "%s %i   ",
+		lethal == WP_SEMTEX ? "SEMTEX" :
+		lethal == WP_THROWING_KNIFE ? "KNIFE" :
+		lethal == WP_TACTICAL_INSERTION ? "TI" :
+		lethal == WP_FRAG && cg_hudLethal == WP_FRAG ? "FRAG" : "LETHAL",
+		ps->ammo[lethal] );
+	trap_R_SetColor( bright );
+	CG_DrawSmallString( x, y, line, cg.equippedOffhand == WP_FLASH ? dim[3] : bright[3] );
+	x += CG_DrawStrlen( line ) * SMALLCHAR_WIDTH;
+	Com_sprintf( line, sizeof( line ), "TAC %i", ps->ammo[WP_FLASH] );
+	CG_DrawSmallString( x, y, line,
+		cg.equippedOffhand && cg.equippedOffhand != WP_FLASH ? dim[3] : bright[3] );
+
+	trap_R_SetColor( NULL );
+}
+
+/*
+=================
+CG_DrawWeaponDebug
+
+Live weapon-state readout for tuning the NAC. Toggle with cg_weaponDebug 1.
+Shows the predicted weapon state machine each frame so you can see exactly
+when the reload tail (NAC window) is open and whether a cancel kept the mag.
+=================
+*/
+static void CG_DrawWeaponDebug( void ) {
+	playerState_t	*ps;
+	const char		*stateName;
+	int				weapon;
+	char			line[64];
+	int				y;
+
+	if ( cg_weaponDebug.integer == 0 ) {
+		return;
+	}
+
+	ps = &cg.predictedPlayerState;
+	weapon = ps->weapon;
+
+	switch ( ps->weaponstate ) {
+		case WEAPON_READY:		stateName = "READY";	break;
+		case WEAPON_RAISING:	stateName = "RAISING";	break;
+		case WEAPON_DROPPING:	stateName = "DROPPING";	break;
+		case WEAPON_LADDER:		stateName = "LADDER";	break;
+		case WEAPON_FIRING:		stateName = "FIRING";	break;
+		case WEAPON_RELOADING:	stateName = "RELOADING";break;
+		case WEAPON_SPRINT_IN:	stateName = "SPRINT_IN";break;
+		case WEAPON_SPRINTING:	stateName = "SPRINTING";break;
+		case WEAPON_SPRINT_OUT:	stateName = "SPRINT_OUT";break;
+		default:				stateName = "?";		break;
+	}
+
+	y = 200;
+
+	Com_sprintf( line, sizeof( line ), "state: %s", stateName );
+	CG_DrawSmallString( 8, y, line, 1.0f ); y += SMALLCHAR_HEIGHT;
+
+	Com_sprintf( line, sizeof( line ), "wTime: %i", ps->weaponTime );
+	CG_DrawSmallString( 8, y, line, 1.0f ); y += SMALLCHAR_HEIGHT;
+
+	Com_sprintf( line, sizeof( line ), "mag/res: %i / %i",
+		ps->ammo[weapon], ps->ammoReserve[weapon] );
+	CG_DrawSmallString( 8, y, line, 1.0f ); y += SMALLCHAR_HEIGHT;
+
+	Com_sprintf( line, sizeof( line ), "seq: %s  elapsed: %i  pend: %s",
+		CG_WeaponSequenceName( ps->weaponAnimSeq ),
+		ps->weaponAnimTime,
+		( ps->pm_flags & PMF_PENDING_MAG ) ? "YES" : "no" );
+	CG_DrawSmallString( 8, y, line, 1.0f ); y += SMALLCHAR_HEIGHT;
+
+	// ps->weapon is what is actually drawn; cg.weaponSelect is HUD only.
+	Com_sprintf( line, sizeof( line ), "wpn: %i  sel(hud): %i",
+		weapon, cg.weaponSelect );
+	CG_DrawSmallString( 8, y, line, 1.0f ); y += SMALLCHAR_HEIGHT;
+	Com_sprintf( line, sizeof( line ), "ladder: %s  lower:%i  detach:%i",
+		(ps->stats[STAT_LADDER] & LADDER_ATTACHED) ? "ON" : "off",
+		!!(ps->stats[STAT_LADDER] & LADDER_HOLSTER),
+		!!(ps->stats[STAT_LADDER] & LADDER_JUMP_OFF) );
+	CG_DrawSmallString( 8, y, line, 1.0f ); y += SMALLCHAR_HEIGHT;
+	// The server's sticky use hint: ENTITYNUM_NONE is the sea lion (peacedump
+	// says what a live number names).
+	if ( ps->cursorHintEntIndex == ENTITYNUM_NONE ) {
+		Q_strncpyz( line, "usehint: SEA LION", sizeof( line ) );
+	} else {
+		Com_sprintf( line, sizeof( line ), "usehint: %i (%s)", ps->cursorHintEntIndex,
+			CG_CursorHintName( ps->cursorHint ) );
+	}
+	CG_DrawSmallString( 8, y, line, 1.0f );
+}
+
 
 #ifdef MISSIONPACK
 /*
@@ -2407,6 +2709,8 @@ static void CG_DrawWarmup( void ) {
 			s = "Team Deathmatch";
 		} else if ( cgs.gametype == GT_CTF ) {
 			s = "Capture the Flag";
+		} else if ( cgs.gametype == GT_SND ) {
+			s = "Search and Destroy";
 #ifdef MISSIONPACK
 		} else if ( cgs.gametype == GT_1FCTF ) {
 			s = "One Flag CTF";
@@ -2519,6 +2823,198 @@ void CG_DrawTimedMenus( void ) {
 CG_Draw2D
 =================
 */
+// S&D reads authoritative configstrings and use progress. This is only HUD;
+// range hints grant no planting/defusing permission and never change ps.
+static void CG_SNDText( float y, const char *text, const vec4_t color ) {
+	CG_DrawStringExt(320-CG_DrawStrlen(text)*4, y, text, color,
+		qfalse, qtrue, 8, 12, 0);
+}
+
+static void CG_SNDMarker( vec3_t origin, const char *label, const vec4_t color ) {
+	vec3_t delta;
+	float depth, x, y;
+	VectorSubtract(origin, cg.refdef.vieworg, delta);
+	delta[2] += 28;
+	depth = DotProduct(delta, cg.refdef.viewaxis[0]);
+	if ( depth <= 1 ) return;
+	x = 320-320*DotProduct(delta,cg.refdef.viewaxis[1]) /
+		(depth*tan(cg.refdef.fov_x*M_PI/360));
+	y = 240-240*DotProduct(delta,cg.refdef.viewaxis[2]) /
+		(depth*tan(cg.refdef.fov_y*M_PI/360));
+	x = Com_Clamp(24,616,x); y = Com_Clamp(108,350,y);
+	CG_DrawStringExt(x-CG_DrawStrlen(label)*4,y,label,color,qfalse,qtrue,8,12,0);
+}
+
+static qboolean CG_SNDReadSite( const char *text, vec3_t origin, float *radius ) {
+	char buffer[128], *cursor, *token;
+	float values[4];
+	int n;
+	// QVM's small sscanf implementation always returns zero. Use the shared
+	// token parser so native and VM HUDs agree on whether a site exists.
+	Q_strncpyz(buffer,text,sizeof(buffer)); cursor = buffer;
+	for ( n = 0; n < 4; n++ ) {
+		token = COM_Parse(&cursor);
+		if ( !token[0] ) return qfalse;
+		values[n] = atof(token);
+	}
+	if ( values[3] < 1 || values[3] > 160 ) return qfalse;
+	VectorCopy(values,origin); *radius = values[3];
+	return qtrue;
+}
+
+// The site the carrier may plant at, or the case a defender may defuse, is in
+// range: the same test the plant and defuse prompts below make.
+static qboolean CG_SNDUseInRange( void ) {
+	const char *state, *sites;
+	playerState_t *ps;
+	vec3_t origin, delta;
+	float radius;
+	int n, phase, attack;
+	if ( cgs.gametype != GT_SND || !cg.snap ) return qfalse;
+	ps = &cg.snap->ps;
+	state = CG_ConfigString(CS_SND);
+	if ( !state[0] ) return qfalse;
+	sites = CG_ConfigString(CS_SND_SITES);
+	phase = atoi(Info_ValueForKey(state,"phase"));
+	attack = atoi(Info_ValueForKey(state,"attack"));
+	if ( phase == SND_LIVE && atoi(Info_ValueForKey(state,"carrier")) == cg.clientNum ) {
+		for ( n = 0; n < SND_MAX_SITES; n++ ) {
+			if ( !CG_SNDReadSite(Info_ValueForKey(sites,va("s%i",n)),origin,&radius) ) continue;
+			VectorSubtract(ps->origin,origin,delta);
+			if ( VectorLengthSquared(delta) <= radius*radius ) return qtrue;
+		}
+	} else if ( phase == SND_PLANTED && !atoi(Info_ValueForKey(state,"result")) &&
+		cgs.clientinfo[cg.clientNum].team != TEAM_SPECTATOR && cgs.clientinfo[cg.clientNum].team != attack ) {
+		VectorSet(origin,atoi(Info_ValueForKey(state,"x")),atoi(Info_ValueForKey(state,"y")),atoi(Info_ValueForKey(state,"z")));
+		VectorSubtract(ps->origin,origin,delta);
+		if ( VectorLengthSquared(delta) <= 72*72 ) return qtrue;
+	}
+	return qfalse;
+}
+
+static void CG_DrawSND( void ) {
+	const char *state, *sites, *value, *status, *prompt = NULL;
+	int phase, attack, carrier, deadline, seconds, n, ownTeam, winner, result;
+	float radius;
+	vec3_t origin, delta;
+	vec4_t back = { .02f,.025f,.035f,.82f }, gold = { 1,.76f,.24f,1 };
+	playerState_t *ps = &cg.snap->ps;
+	char text[128];
+	if ( cgs.gametype != GT_SND ) return;
+	state = CG_ConfigString(CS_SND);
+	if ( !state[0] ) return;
+	sites = CG_ConfigString(CS_SND_SITES);
+	phase = atoi(Info_ValueForKey(state,"phase"));
+	attack = atoi(Info_ValueForKey(state,"attack"));
+	carrier = atoi(Info_ValueForKey(state,"carrier"));
+	deadline = atoi(Info_ValueForKey(state,"deadline"));
+	seconds = (deadline-cg.time+999)/1000;
+	if ( seconds < 0 ) seconds = 0;
+	ownTeam = cgs.clientinfo[cg.clientNum].team;
+	winner = atoi(Info_ValueForKey(state,"winner"));
+	result = atoi(Info_ValueForKey(state,"result"));
+	CG_FillRect(100,16,440,76,back);
+	Com_sprintf(text,sizeof(text),"SEARCH & DESTROY   ROUND %i   FIRST TO %i",
+		atoi(Info_ValueForKey(state,"round")), atoi(Info_ValueForKey(state,"goal")));
+	CG_SNDText(22,text,gold);
+	Com_sprintf(text,sizeof(text),"^1RED %i ^7(%i alive)     ^4BLUE %i ^7(%i alive)",
+		cgs.scores1, atoi(Info_ValueForKey(state,"red")),
+		cgs.scores2, atoi(Info_ValueForKey(state,"blue")));
+	CG_SNDText(38,text,colorWhite);
+	status = ownTeam == TEAM_SPECTATOR ? "SPECTATING" : (ownTeam == attack ? "ATTACK" : "DEFEND");
+	if ( phase == SND_WAITING ) {
+		Com_sprintf(text,sizeof(text),"%s", sites[0] ? "Waiting for players on both teams" : "This map has no bomb site");
+	} else if ( phase == SND_COUNTDOWN ) {
+		Com_sprintf(text,sizeof(text),"%s - deploy in %i",status,seconds);
+	} else if ( phase == SND_ROUND_OVER ) {
+		status = result == SND_DEFUSED ? "BOMB DEFUSED" : result == SND_EXPLODED ? "BOMB DETONATED" :
+			result == SND_TIME ? "TIME EXPIRED" : result == SND_DRAW ? "DRAW" : "TEAM ELIMINATED";
+		Com_sprintf(text,sizeof(text),"%s - %s",status,winner == TEAM_RED ? "RED WINS" : winner == TEAM_BLUE ? "BLUE WINS" : "NO WINNER");
+	} else if ( result == SND_DEFUSED || result == SND_EXPLODED ) {
+		// the bomb is done; play goes on until the round ends (sd.gsc's delay)
+		Com_sprintf(text,sizeof(text),"%s",result == SND_DEFUSED ? "BOMB DEFUSED" : "BOMB DETONATED");
+	} else {
+		Com_sprintf(text,sizeof(text),"%s  %i:%02i  %s",status,seconds/60,seconds%60,
+			phase == SND_PLANTED ? "BOMB PLANTED" : carrier == cg.clientNum ? "YOU HAVE THE BOMB" :
+			ownTeam == attack ? (carrier < 0 ? "RECOVER THE BOMB" : "ESCORT THE CARRIER") : "DEFEND THE SITES");
+	}
+	CG_SNDText(54,text,colorWhite);
+	if ( atoi(Info_ValueForKey(state,"practice")) ) CG_SNDText(74,"SOLO PRACTICE",gold);
+	else if ( (ps->pm_flags & PMF_FOLLOW) || ps->stats[STAT_HEALTH] <= 0 )
+		CG_SNDText(74,"Next round to respawn - Attack cycles teammates",gold);
+	for ( n = 0; n < SND_MAX_SITES; n++ ) {
+		value = Info_ValueForKey(sites,va("s%i",n));
+		if ( !CG_SNDReadSite(value,origin,&radius) ) continue;
+		// The planted case owns this marker; don't overprint A and BOMB.
+		if ( phase != SND_PLANTED || n != atoi(Info_ValueForKey(state,"site")) )
+			CG_SNDMarker(origin,va("[ %c ]",'A'+n),gold);
+		VectorSubtract(ps->origin,origin,delta);
+		if ( phase == SND_LIVE && carrier == cg.clientNum && VectorLengthSquared(delta) <= radius*radius )
+			prompt = "Hold USE to plant - stay still";
+	}
+	if ( (phase == SND_PLANTED && result == SND_NONE) || (phase == SND_LIVE && carrier < 0 && ownTeam == attack) ) {
+		VectorSet(origin,atoi(Info_ValueForKey(state,"x")),atoi(Info_ValueForKey(state,"y")),atoi(Info_ValueForKey(state,"z")));
+		CG_SNDMarker(origin,"BOMB",gold);
+		VectorSubtract(ps->origin,origin,delta);
+		if ( phase == SND_PLANTED && ownTeam != TEAM_SPECTATOR && ownTeam != attack && VectorLengthSquared(delta) <= 72*72 )
+			prompt = "Hold USE to defuse - stay still";
+	}
+	if ( ownTeam == TEAM_SPECTATOR || (ps->pm_flags & PMF_FOLLOW) || ps->stats[STAT_HEALTH] <= 0 ) return;
+	if ( ps->stats[STAT_USE_TARGET] == SND_USE_PLANT || ps->stats[STAT_USE_TARGET] == SND_USE_DEFUSE ) {
+		prompt = ps->stats[STAT_USE_TARGET] == SND_USE_PLANT ? "PLANTING" : "DEFUSING";
+		CG_FillRect(218,332,204,10,back);
+		CG_FillRect(220,334,200*Com_Clamp(0,1,ps->stats[STAT_USE_PROGRESS]/1000.0f),6,gold);
+	}
+	if ( prompt ) CG_SNDText(314,prompt,gold);
+}
+
+/*
+=================
+CG_DrawInvalidCmdHint
+
+MW2's invalid-command hint (CG_DrawInvalidCmdHint 0x58DB10, ownerdraw 113 of
+hud_720.menu): "Prone Blocked" while a prone turn is blocked, and MW2's two
+blocked-stance texts, which no Peace event arms. Shown CG_INVALID_HINT_MS
+from when it was armed, then cleared here, by the draw, and nowhere else; its
+alpha ramps from 0 to 1 every CG_INVALID_HINT_BLINK_MS of that. So an event
+every command shows three ramps, and the first event after the clear arms it
+again: it blinks for as long as the block lasts. MW2 shows it unless a menu
+is up or a client is spectated (the item's visible when: !ui_active() &&
+!spectatingclient()); the scoreboard does not hide it. While it is hidden this
+does not run, so the type is not cleared and a same-type event does not
+restamp it.
+=================
+*/
+void CG_DrawInvalidCmdHint( void ) {
+	const char	*text;
+	vec4_t		color;
+
+	if ( ( trap_Key_GetCatcher() & KEYCATCH_UI ) || ( cg.snap->ps.pm_flags & PMF_FOLLOW ) ||
+	     cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
+		return;
+	}
+	if ( cg.invalidCmdHintTime + CG_INVALID_HINT_MS < cg.time ) {
+		cg.invalidCmdHintType = CG_INVALID_HINT_NONE;
+	}
+	switch ( cg.invalidCmdHintType ) {
+	case CG_INVALID_HINT_STAND_BLOCKED:
+		text = "Can't Stand Here";
+		break;
+	case CG_INVALID_HINT_CROUCH_BLOCKED:
+		text = "Can't Crouch Here";
+		break;
+	case CG_INVALID_HINT_PRONE_BLOCKED:
+		text = "Prone Blocked";
+		break;
+	default:
+		return;
+	}
+	color[0] = color[1] = color[2] = 1.0f;
+	color[3] = (float)( ( cg.time - cg.invalidCmdHintTime ) % CG_INVALID_HINT_BLINK_MS ) / (float)CG_INVALID_HINT_BLINK_MS;
+	CG_DrawStringExt( SCREEN_WIDTH / 2 - CG_DrawStrlen( text ) * SMALLCHAR_WIDTH / 2, CG_INVALID_HINT_Y, text, color,
+		qfalse, qtrue, SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT, 0 );
+}
+
 static void CG_Draw2D(stereoFrame_t stereoFrame)
 {
 #ifdef MISSIONPACK
@@ -2531,7 +3027,14 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 		return;
 	}
 
+	CG_Sights_DrawScope();
 	if ( cg_draw2D.integer == 0 ) {
+		return;
+	}
+
+	// Lobby replay owns the HUD until the server returns to round/intermission.
+	if ( CG_Killcam_Active() ) {
+		CG_Killcam_Draw();
 		return;
 	}
 
@@ -2564,8 +3067,12 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 #else
 			CG_DrawStatusBar();
 #endif
-      
+
 			CG_DrawAmmoWarning();
+			CG_DrawAmmoCount();
+			CG_DrawLoadoutHud();
+			CG_DrawWeaponPickup();
+			CG_DrawWeaponDebug();
 
 #ifdef MISSIONPACK
 			CG_DrawProxWarning();
@@ -2614,9 +3121,11 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 
 	// don't draw center string if scoreboard is up
 	cg.scoreBoardShowing = CG_DrawScoreboard();
+	CG_DrawSND();
 	if ( !cg.scoreBoardShowing) {
 		CG_DrawCenterString();
 	}
+	CG_DrawInvalidCmdHint();
 }
 
 
@@ -2653,6 +3162,4 @@ void CG_DrawActive( stereoFrame_t stereoView ) {
 	// draw status bar and other floating elements
  	CG_Draw2D(stereoView);
 }
-
-
 

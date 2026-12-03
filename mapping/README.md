@@ -1,81 +1,43 @@
 # Maps
 
-Custom maps for this Quake 3 mod. Maps here are authored as `.map` **source**
-(brush geometry + entities in idTech3 text format) and compiled to playable
-`.bsp` with `q3map2`.
+`box2guns` — a minimal test arena: a sealed, lit square room with two facing
+spawns, a rocket launcher and a railgun, and nothing else. Handy for trying
+weapon behaviour in isolation.
 
 ```
 mapping/
-  src/                generated/authored .map source (compile these)
-  levelshots/         menu thumbnails (<map>.tga)
-  scripts/            .arena files (make a map show in the menu list)
-  tools/
-    mapgen.py         programmatic .map generator (geometry lives here)
-    make_levelshot.py procedural levelshot (thumbnail) generator
-    compile.sh        q3map2 BSP -> VIS -> LIGHT pipeline + install
-  README.md
+  src/box2guns.map        map source (idTech3 brush format)
+  levelshots/box2guns.tga menu thumbnail
+  scripts/box2guns.arena  menu entry (so the map + thumbnail show in the list)
+  tools/compile.sh        q3map2 compile + install
 ```
 
-A map needs a `scripts/<map>.arena` file to appear in the in-game map list
-(and thus to show its levelshot). `compile.sh` installs it alongside the
-`.bsp` and levelshot. Without one, launch from the console with `\devmap <map>`.
+## Build and play
 
-## Maps
-
-| Name         | Gametype | Notes                                                        |
-|--------------|----------|-------------------------------------------------------------|
-| `dm_outpost` | FFA / DM | Small modern-military arena. Central rocket-launcher platform reached by stairs, crate cover, perimeter weapons/health. 6 spawns. |
-
-## Why a generator instead of an editor?
-
-Brush geometry is just text, but every face is a plane defined by three points
-whose winding order must make the normal point *out* of the solid — get one
-backwards and the tools reject the brush. `mapgen.py` builds boxes with the
-winding verified by a cross-product check at generation time, so the output is
-always valid. It keeps map layout reviewable as code and diffable in git.
-
-You can still open the generated `.map` in GtkRadiant / NetRadiant-custom to
-art-pass it by hand; just don't re-run the generator over hand edits (it
-overwrites). For ongoing edits, pick one workflow.
-
-## Regenerate the source
+A `.map` is source; Quake 3 loads a compiled `.bsp`. Compiling needs `q3map2`
+(ships with NetRadiant-custom / GtkRadiant) on your `PATH` and a Quake 3
+install whose `baseq3/` provides the textures. Point `Q3_BASEPATH` at the
+directory that *contains* `baseq3/`:
 
 ```sh
-python3 mapping/tools/mapgen.py          # writes mapping/src/*.map
+Q3_BASEPATH=/path/to/quake3 mapping/tools/compile.sh box2guns
+ioquake3 +set sv_pure 0 +devmap box2guns
 ```
 
-No dependencies beyond Python 3.
+`compile.sh` runs the q3map2 BSP/VIS/LIGHT stages and installs the
+`.bsp`, the `levelshots/box2guns.tga` thumbnail, and `scripts/box2guns.arena`
+into your `baseq3`. The arena file makes the map appear in the in-game map
+list with its watermelon thumbnail; you can also launch it directly with
+`+devmap box2guns`.
 
-## Compile to .bsp
+## dm_outpost
 
-Compilation needs tools and assets that are **not** in this repo (and can't be
-— the textures are copyrighted Quake 3 content):
+`dm_outpost` is a small FFA arena source: a central platform reached by
+stairs, crate cover and six spawns. `tools/mapgen.py` writes its `.map` and
+`tools/make_levelshot.py` its thumbnail; regenerating overwrites hand edits,
+so pick one workflow. Its shaders target stock `baseq3` textures, so compile it
+with `compile.sh dm_outpost` as above; missing textures show the checkerboard.
 
-1. Install **q3map2** — it ships with
-   [NetRadiant-custom](https://github.com/Garux/netradiant-custom) or
-   GtkRadiant. Make sure `q3map2` is on your `PATH`.
-2. Have a Quake 3 install whose `baseq3/pak0.pk3` provides the textures.
-   Point `Q3_BASEPATH` at the directory that *contains* `baseq3/`.
-
-```sh
-Q3_BASEPATH=/path/to/quake3 mapping/tools/compile.sh dm_outpost
-```
-
-This runs the three q3map2 stages (BSP, VIS, LIGHT) and copies the result to
-`$Q3_BASEPATH/baseq3/maps/dm_outpost.bsp`.
-
-## Play
-
-```sh
-ioquake3 +set sv_pure 0 +devmap dm_outpost
-```
-
-(`sv_pure 0` lets the engine load a loose `.bsp` that isn't packed in a `.pk3`.)
-
-## Textures
-
-The shader names in `mapgen.py` (`base_wall/metaltech07`, `base_floor/...`,
-etc.) target stock `baseq3`. To use the mod's own texture set, edit the shader
-constants near the top of the map-build section in `mapgen.py` and regenerate.
-Missing textures are non-fatal: q3map2 still compiles and the engine shows a
-checkerboard placeholder, so the map remains playable while art is in progress.
+The S&D maps (`peace_ladder`, `peace_sd`) do not use this pipeline: they are
+written straight to BSP by `dev/tools/build_*_map.py`, with no q3map2 and no
+retail textures (see `dev/SEARCH_AND_DESTROY.md`).

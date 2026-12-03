@@ -63,14 +63,16 @@ deps/
 *.backup
 *~
 
-# Quake3 map build artifacts (q3map2 output; compiled maps are added
-# separately once complete, not committed to this workshop branch).
-# .map source is kept; everything generated from it is ignored.
+# Quake3 map build artifacts (compiled locally with q3map2, not committed)
 mapping/src/*.bsp
 mapping/src/*.prt
 mapping/src/*.srf
 mapping/src/*.lin
 mapping/src/*/
+
 # Python caches
 __pycache__/
 *.pyc
+
+# Visual Studio IDE cache - Browse.VC.db alone is over GitHub's 100MB limit
+.vs/

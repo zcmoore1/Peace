@@ -49,7 +49,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
   #define GAMENAME_FOR_MASTER		"Quake3Arena"
   #define CINEMATICS_LOGO		"idlogo.RoQ"
   #define CINEMATICS_INTRO		"intro.RoQ"
-  #define LEGACY_PROTOCOL
+  // Peace's playerstate layout is incompatible with stock / older protocols.
   #define PROTOCOL_HANDLER		"quake3"
   #define CONFIG_PREFIX			"q3config"
 #endif
@@ -1075,6 +1075,7 @@ typedef enum {
 #define	SNAPFLAG_RATE_DELAYED	1
 #define	SNAPFLAG_NOT_ACTIVE		2	// snapshot used during connection and for zombies
 #define SNAPFLAG_SERVERCOUNT	4	// toggled every map_restart so transitions can be detected
+#define SNAPFLAG_REPLAY		8	// authoritative historical scene; never predict local input
 
 //
 // per-level limits
@@ -1119,9 +1120,21 @@ typedef struct {
 #define	MAX_STATS				16
 #define	MAX_PERSISTANT			16
 #define	MAX_POWERUPS			16
-#define	MAX_WEAPONS				16		
+#define	MAX_WEAPONS				24
+// Shared with bg_public.h: this inventory mask has a full-width wire value.
+#define PS_STAT_WEAPONS 2
+#define PS_STAT_UNCHAMBERED 12
 
-#define	MAX_PS_EVENTS			2
+// MW2's predictable event ring (playerState_s events[4] at +0xb8, 0x4bd150).
+// Every index into it is "& (MAX_PS_EVENTS-1)", so it stays a power of two.
+#define	MAX_PS_EVENTS			4
+
+// MW2's entity event ring (entityState_s eventSequence +0xa8, events[4] +0xac,
+// eventParms[4] +0xbc). Its sequence is 11 bits, as MW2 masks it (0x4405d0,
+// 0x56eb72); the client walks it with MW2's wrap test (CG_CheckEvents 4c33f0).
+#define	MAX_ENTITY_EVENTS		4
+#define	ES_EVENT_SEQUENCE_BITS	11
+#define	ES_EVENT_SEQUENCE_MASK	( ( 1 << ES_EVENT_SEQUENCE_BITS ) - 1 )
 
 #define PS_PMOVEFRAMECOUNTBITS	6
 
@@ -1135,6 +1148,11 @@ typedef struct {
 // playerState_t is a full superset of entityState_t as it is used by players,
 // so if a playerState_t is transmitted, the entityState_t can be fully derived
 // from it.
+#define PS_PERK_BITS 5
+#define PS_MOVECLASS_BITS 4	// moveClass_t (bg_public.h): MW2's nine weapon classes
+#define PS_CURSOR_HINT_BITS 3	// cursorHint_t (bg_public.h): six types
+#define PS_EYE_LEG_BITS 10	// viewHeightLerpTime: ms into a running eye leg, always below BG_PRONE_LERP_MS (400)
+
 typedef struct playerState_s {
 	int			commandTime;	// cmd->serverTime of last executed command
 	int			pm_type;
@@ -1178,9 +1196,41 @@ typedef struct playerState_s {
 	int			clientNum;		// ranges from 0 to MAX_CLIENTS-1
 	int			weapon;			// copied to entityState_t->weapon
 	int			weaponstate;
+	int			weaponAnimTime;	// ms ELAPSED into the current anim SEGMENT (counts UP). -1 = no anim playing. Notes fire on crossings of this; never derived from weaponTime.
+	int			weaponAction;	// action, button history, cancel acknowledgement, recovery, the trigger's last step (11 bits)
+	int			weaponAnimSeq;	// which reload segment is playing (reloadSeq_t)
+	int             weaponDraw;     // WDRAW_*: the kind of raise, and of the drop before a mode change
+	int             weapFlags;      // PWF_* (MW2's name, six bits): PWF_USE_RELOAD is the server's use/reload request
+	int             weaponShotCount;	// MW2's weapState[hand].weaponShotCount (ps+0x200): shots of this pull of the trigger, 0..BG_SHOT_COUNT_MAX
+	int             reloadSettleClock;	// the reload clock on the command its delayed action paid an owed action, 0 none: MW2 re-arms weaponDelay from there; on the reload's clock, never rebased
+	int             perks;          // spawn-owned perk mask, predicted and replayed
+	int             moveClass;      // spawn-owned: MW2's class speed, from the class's primary (moveClass_t); never rebased
+	int             jumpLand;       // MW2's jump state: 0 none, -1 jumped and not landed, >0 ms of landing slowdown left
+	int             jumpWait;       // ms before the next jump (MW2: 500 after a jump)
+	float           jumpOriginZ;    // take-off height, for the landing slowdown's step test
+	int             sprintUsed;     // ms of MW2's sprint time used up; 0 is a full meter
+	// Slot-owned inventory. ammo[] remains the working cache used by weapon
+	// notes; stowed variants of the same base gun keep independent magazines.
+	int             slotAmmo[2], slotReserve[2], slotAttachments[2], slotFlags[2];
+	int             slotAltAmmo[2], slotAltReserve[2]; // integral underbarrel's independent ammunition
+	int             pickupTarget, pickupSerial, pickupTime, pickupSlot, pickupHeld;
+	int             cursorHintEntIndex;	// MW2's sticky use hint, written only by the server
+	int             cursorHint;	// MW2's cursorHint: what that hint is usable as now (cursorHint_t), rewritten every end-frame
+	int             grenadeTimeLeft;	// MW2's: ms of fuse left on the offhand in hand (from HOLD entry), -1 cooked out; a duration, never rebased
 
 	vec3_t		viewangles;		// for fixed views
-	int			viewheight;
+	float		viewheight;		// the eye above the origin (Peace units); a float for MW2's eye curve
+	// MW2's stance and eye (playerState_t +0x118..+0x128, +0x160..+0x168). Eye
+	// heights here are MW2 units, above the feet (BG_EYE_*); viewheight is the
+	// same eye in Peace units. None is a clock: the replay rebases none of them.
+	int			viewHeightTarget;		// BG_EYE_* the stance asks for; 0 = never set (MW2's sentinel)
+	int			viewHeightLerpTime;		// ms into the running eye leg (MW2 keeps an absolute time)
+	int			viewHeightLerpTarget;	// BG_EYE_* the running leg ends at; 0 = no leg running
+	int			viewHeightLerpDown;		// 1 = the running leg goes down
+	float		proneDirection;			// MW2 ps+0x160: the prone body's yaw
+	float		proneDirectionPitch;	// MW2 ps+0x164: the ground's pitch along that yaw
+	float		proneTorsoPitch;		// MW2 ps+0x168: the centre of the prone pitch clamp
+	int			prevCmd;				// MW2's pmove oldcmd: the previous command's moves and aim (BG_PrevCmdPack)
 
 	// damage feedback
 	int			damageEvent;	// when it changes, latch the other parms
@@ -1192,6 +1242,7 @@ typedef struct playerState_s {
 	int			persistant[MAX_PERSISTANT];	// stats that aren't cleared on death
 	int			powerups[MAX_POWERUPS];	// level.time that the powerup runs out
 	int			ammo[MAX_WEAPONS];
+	int			ammoReserve[MAX_WEAPONS];	// off-magazine reserve ammo per weapon
 
 	int			generic1;
 	int			loopSound;
@@ -1230,6 +1281,26 @@ typedef struct playerState_s {
 #define BUTTON_FOLLOWME		1024
 
 #define	BUTTON_ANY			2048			// any key whatsoever
+
+#define BUTTON_RELOAD		4096			// manual reload (R key / bit 12)
+#define BUTTON_SPRINT		8192			// sprint (shift / bit 13)
+#define BUTTON_ADS			16384			// aim down sights (right-mouse / bit 14)
+#define BUTTON_MELEE		32768			// melee, always available (bit 15)
+#define BUTTON_LETHAL		65536			// throw lethal equipment (bit 16)
+#define BUTTON_TACTICAL		131072			// throw tactical equipment (bit 17)
+#define BUTTON_USE			262144			// hold to pick up / interact (bit 18)
+#define BUTTON_SELECTFIRE BUTTON_ALTFIRE
+#define BUTTON_ALTFIRE		524288			// underbarrel / alt weapon toggle (bit 19)
+#define BUTTON_WEAPON_SWAP   1048576         // selection intent, even when cancelling equipment
+#define BUTTON_USE_RELOAD    2097152         // MW2's +usereload (bit 21): use, else reload; the server asks for the reload
+// MW2's stance, a level carried in every command (CL_KeyMove 0x5A5F4B,
+// CL_AddCurrentStanceToCmd 0x5A5EF0): prone, crouch, or neither for stand.
+// TEMP marks a stance from a held key (+prone, +movedown): no refusal event.
+#define BUTTON_PRONE         (1<<22)         // MW2's 0x100
+#define BUTTON_CROUCH        (1<<23)         // MW2's 0x200
+#define BUTTON_TEMP_STANCE   (1<<24)         // MW2's 0x1000 (IW4x's CMD_BUTTON_DOWN)
+#define BUTTON_STANCE_MASK   (BUTTON_PRONE|BUTTON_CROUCH|BUTTON_TEMP_STANCE)
+// usercmd_t.buttons is delta-encoded with 32 bits (msg.c) - bits 25..31 spare.
 
 #define	MOVE_RUN			120			// if forwardmove or rightmove are >= MOVE_RUN,
 										// then BUTTON_WALKING should be set
@@ -1304,8 +1375,17 @@ typedef struct entityState_s {
 
 	int		solid;			// for client side prediction, trap_linkentity sets this properly
 
-	int		event;			// impulse events -- muzzle flashes, footsteps, etc
-	int		eventParm;
+	int		event;			// only the cgame's working copy of the event it is playing now;
+							// the server never sends one (temp entities use eType)
+	int		eventParm;		// a temp entity's parm, and the cgame's working copy
+
+	// MW2's entity event ring: everything raised on this entity, and every
+	// predictable event of the player it is (BG_PlayerStateToEntityState),
+	// except MW2's serverOnly and singleClient events. Players see every one
+	// since their last snapshot, up to four (CG_CheckEvents).
+	int		eventSequence;	// & ES_EVENT_SEQUENCE_MASK: the next slot is eventSequence & (MAX_ENTITY_EVENTS-1)
+	int		events[MAX_ENTITY_EVENTS];
+	int		eventParms[MAX_ENTITY_EVENTS];
 
 	// for players
 	int		powerups;		// bit flags
@@ -1314,6 +1394,7 @@ typedef struct entityState_s {
 	int		torsoAnim;		// mask off ANIM_TOGGLEBIT
 
 	int		generic1;
+	int weaponAltAmmo, weaponAltReserve; // dropped inventory instance's underbarrel payload
 } entityState_t;
 
 typedef enum {

@@ -50,13 +50,16 @@ at the same time.
 kbutton_t	in_left, in_right, in_forward, in_back;
 kbutton_t	in_lookup, in_lookdown, in_moveleft, in_moveright;
 kbutton_t	in_strafe, in_speed;
-kbutton_t	in_up, in_down;
+// MW2's three vertical kbuttons (playersKb 10, 11, 12): in_up is its UP, which
+// only flies (noclip, spectators); in_jump its MOVEUP, the jump; in_down its
+// DOWN, +movedown's held crouch (and Quake's fly and swim down).
+kbutton_t	in_up, in_down, in_jump;
 
 #ifdef USE_VOIP
 kbutton_t	in_voiprecord;
 #endif
 
-kbutton_t	in_buttons[16];
+kbutton_t	in_buttons[32];
 
 
 qboolean	in_mlooking;
@@ -194,8 +197,169 @@ float CL_KeyState( kbutton_t *key ) {
 
 
 
-void IN_UpDown(void) {IN_KeyDown(&in_up);}
-void IN_UpUp(void) {IN_KeyUp(&in_up);}
+/*
+===============================================================================
+
+MW2'S STANCE
+
+MW2's stance is the client's (clientActive_t's stanceHeld, stance,
+stancePosition, stanceTime): every command carries it as a level, prone,
+crouch or neither (CL_KeyMove below), and pmove decides what the body does.
+Each command here is MW2's handler, named beside it. "Temp" is a held stance
+key, +prone or +movedown (MW2's kb[PRONE] || kb[DOWN]): while one is down the
+command carries that key's stance with BUTTON_TEMP_STANCE, and every stance
+command, toggle and reset is ignored. "Connected" is MW2's connectionState
+test (CA_CONNECTED, 5 in both).
+
+===============================================================================
+*/
+
+static cvar_t	*cl_stanceHoldTime;
+
+#define CL_TEMP_STANCE()	( in_buttons[22].active || in_down.active )
+#define CL_STANCE_CONNECTED()	( clc.state >= CA_CONNECTED )
+
+// +stance (0x5A5A30): crouch at once and arm the hold. No kbutton and no
+// argument is read, so every press re-arms.
+static void IN_StanceDown( void ) {
+	if ( CL_TEMP_STANCE() || !CL_STANCE_CONNECTED() ) {
+		return;
+	}
+	cl.stanceHeld = qtrue;
+	cl.stancePosition = cl.stance;
+	cl.stanceTime = com_frameTime;
+	if ( cl.stancePosition != BG_STANCE_CROUCH ) {
+		cl.stance = BG_STANCE_CROUCH;
+	}
+}
+
+// -stance (0x5A5A80): a hold that has not fired is a tap; a tap from a crouch
+// stands.
+static void IN_StanceUp( void ) {
+	if ( CL_TEMP_STANCE() || !CL_STANCE_CONNECTED() ) {
+		return;
+	}
+	if ( cl.stanceHeld && cl.stancePosition == BG_STANCE_CROUCH ) {
+		cl.stance = BG_STANCE_STAND;
+	}
+	cl.stanceHeld = qfalse;
+}
+
+// togglecrouch, toggleprone, goprone, gocrouch (0x5A5C30, 0x5A5C60, 0x5A5C90,
+// 0x5A5CB0): no connection test
+static void IN_ToggleCrouch( void ) {
+	if ( !CL_TEMP_STANCE() ) {
+		cl.stance = cl.stance != BG_STANCE_CROUCH ? BG_STANCE_CROUCH : BG_STANCE_STAND;
+	}
+}
+static void IN_ToggleProne( void ) {
+	if ( !CL_TEMP_STANCE() ) {
+		cl.stance = cl.stance != BG_STANCE_PRONE ? BG_STANCE_PRONE : BG_STANCE_STAND;
+	}
+}
+static void IN_GoProne( void ) {
+	if ( !CL_TEMP_STANCE() ) {
+		cl.stance = BG_STANCE_PRONE;
+	}
+}
+static void IN_GoCrouch( void ) {
+	if ( !CL_TEMP_STANCE() ) {
+		cl.stance = BG_STANCE_CROUCH;
+	}
+}
+
+// lowerstance, raisestance (0x5A5BB0, 0x5A5BF0): one step, none past the ends
+static void IN_LowerStance( void ) {
+	if ( !CL_STANCE_CONNECTED() || CL_TEMP_STANCE() ) {
+		return;
+	}
+	if ( cl.stance == BG_STANCE_STAND ) {
+		cl.stance = BG_STANCE_CROUCH;
+	} else if ( cl.stance == BG_STANCE_CROUCH ) {
+		cl.stance = BG_STANCE_PRONE;
+	}
+}
+static void IN_RaiseStance( void ) {
+	if ( !CL_STANCE_CONNECTED() || CL_TEMP_STANCE() ) {
+		return;
+	}
+	if ( cl.stance == BG_STANCE_CROUCH ) {
+		cl.stance = BG_STANCE_STAND;
+	} else if ( cl.stance == BG_STANCE_PRONE ) {
+		cl.stance = BG_STANCE_CROUCH;
+	}
+}
+
+// +gostand (0x5A5CD0): stand straight up; only from standing is it a jump.
+// UP is pressed in every stance (it flies a spectator).
+static void IN_GoStandDown( void ) {
+	if ( !CL_STANCE_CONNECTED() ) {
+		return;
+	}
+	IN_KeyDown( &in_up );
+	if ( cl.stance != BG_STANCE_STAND ) {
+		if ( !CL_TEMP_STANCE() ) {
+			cl.stance = BG_STANCE_STAND;
+		}
+	} else {
+		IN_KeyDown( &in_jump );
+	}
+}
+// -gostand (0x5A5D20)
+static void IN_GoStandUp( void ) {
+	if ( !CL_STANCE_CONNECTED() ) {
+		return;
+	}
+	IN_KeyUp( &in_up );
+	IN_KeyUp( &in_jump );
+}
+
+// +moveup (0x5A5690): one stance up (prone to crouch, crouch to stand); only
+// from standing is it a jump.
+void IN_UpDown( void ) {
+	IN_KeyDown( &in_up );
+	if ( CL_TEMP_STANCE() || !CL_STANCE_CONNECTED() ) {
+		return;
+	}
+	if ( cl.stance == BG_STANCE_CROUCH ) {
+		cl.stance = BG_STANCE_STAND;
+	} else if ( cl.stance == BG_STANCE_PRONE ) {
+		cl.stance = BG_STANCE_CROUCH;
+	} else {
+		IN_KeyDown( &in_jump );
+	}
+}
+// -moveup (0x5A56F0): no connection test
+void IN_UpUp( void ) {
+	IN_KeyUp( &in_up );
+	IN_KeyUp( &in_jump );
+}
+
+/*
+=================
+IN_SetStance
+
+_peaceSetStance <0-2>: MW2's CL_SetStance (0x4630A0), which its cgame calls on
+the player's own EV_STANCE_FORCE_* events and while the predicted playerstate
+has PMF_RESPAWNED. Peace's cgame reaches it as it reaches leaveads, through
+the console (owner's decision). A held stance key ignores it, and the hold is
+never touched: a pending hold still fires on time.
+=================
+*/
+static void IN_SetStance( void ) {
+	int stance;
+	if ( Cmd_Argc() < 2 ) {
+		return;
+	}
+	stance = atoi( Cmd_Argv( 1 ) );
+	if ( stance < BG_STANCE_STAND || stance > BG_STANCE_PRONE ) {
+		return;
+	}
+	if ( !CL_TEMP_STANCE() ) {
+		cl.stance = stance;
+	}
+}
+
 void IN_DownDown(void) {IN_KeyDown(&in_down);}
 void IN_DownUp(void) {IN_KeyUp(&in_down);}
 void IN_LeftDown(void) {IN_KeyDown(&in_left);}
@@ -264,8 +428,28 @@ void IN_Button13Down(void) {IN_KeyDown(&in_buttons[13]);}
 void IN_Button13Up(void) {IN_KeyUp(&in_buttons[13]);}
 void IN_Button14Down(void) {IN_KeyDown(&in_buttons[14]);}
 void IN_Button14Up(void) {IN_KeyUp(&in_buttons[14]);}
+// MW2's toggleads and leaveads (5a5ac0, 5a5ae0), on cl.usingAds
+static void IN_ToggleADS(void) {cl.usingAds = !cl.usingAds;}
+static void IN_LeaveADS(void) {cl.usingAds = qfalse;}
 void IN_Button15Down(void) {IN_KeyDown(&in_buttons[15]);}
 void IN_Button15Up(void) {IN_KeyUp(&in_buttons[15]);}
+void IN_Button16Down(void) {IN_KeyDown(&in_buttons[16]);}
+void IN_Button16Up(void) {IN_KeyUp(&in_buttons[16]);}
+void IN_Button17Down(void) {IN_KeyDown(&in_buttons[17]);}
+void IN_Button17Up(void) {IN_KeyUp(&in_buttons[17]);}
+void IN_Button18Down(void) {IN_KeyDown(&in_buttons[18]);}
+void IN_Button18Up(void) {IN_KeyUp(&in_buttons[18]);}
+void IN_Button19Down(void) {IN_KeyDown(&in_buttons[19]);}
+void IN_Button19Up(void) {IN_KeyUp(&in_buttons[19]);}
+void IN_Button21Down(void) {IN_KeyDown(&in_buttons[21]);}
+void IN_Button21Up(void) {IN_KeyUp(&in_buttons[21]);}
+// +prone / -prone (0x5A5A10, 0x5A5A20): MW2's PRONE kbutton, bit 22 =
+// BUTTON_PRONE as in its CL_CmdButtons (0x5A65FB). A held prone, not a toggle.
+static void IN_Button22Down(void) {IN_KeyDown(&in_buttons[22]);}
+static void IN_Button22Up(void) {IN_KeyUp(&in_buttons[22]);}
+// cgame reports the swap press as well as the desired slot. Equipment can
+// consume that intent without having to manufacture a different selection.
+static void IN_WeaponSwap(void) { in_buttons[20].wasPressed = qtrue; }
 
 void IN_CenterView (void) {
 	cl.viewangles[PITCH] = -SHORT2ANGLE(cl.snap.ps.delta_angles[PITCH]);
@@ -280,6 +464,21 @@ cvar_t	*cl_pitchspeed;
 cvar_t	*cl_run;
 
 cvar_t	*cl_anglespeedkey;
+
+// MW2's game pad look (CL_JoystickAim) and move (CL_JoystickWalk)
+static cvar_t	*j_mw2Aim;
+static cvar_t	*j_mw2Move;
+static cvar_t	*input_viewSensitivity;
+static cvar_t	*aim_turnrate_yaw;
+static cvar_t	*aim_turnrate_pitch;
+static cvar_t	*aim_turnrate_yaw_ads;
+static cvar_t	*aim_turnrate_pitch_ads;
+static cvar_t	*aim_accel_turnrate_enabled;
+static cvar_t	*aim_accel_turnrate_lerp;
+static cvar_t	*aim_scale_view_axis;
+static cvar_t	*aim_input_graph_enabled;
+static cvar_t	*aim_input_graph;
+static cvar_t	*aim_input_graph_scale;
 
 
 /*
@@ -309,6 +508,60 @@ void CL_AdjustAngles( void ) {
 
 /*
 ================
+CL_AddCurrentStanceToCmd
+
+MW2's (0x5A5EF0): the client's stance as the command's level. Crouch and
+prone exclude each other; stand is neither. TEMP is never set from here.
+================
+*/
+static void CL_AddCurrentStanceToCmd( usercmd_t *cmd ) {
+	switch ( cl.stance ) {
+	case BG_STANCE_CROUCH:
+		cmd->buttons = ( cmd->buttons & ~( BUTTON_PRONE | BUTTON_TEMP_STANCE ) ) | BUTTON_CROUCH;
+		break;
+	case BG_STANCE_PRONE:
+		cmd->buttons = ( cmd->buttons & ~( BUTTON_CROUCH | BUTTON_TEMP_STANCE ) ) | BUTTON_PRONE;
+		break;
+	default:
+		cmd->buttons &= ~BUTTON_STANCE_MASK;
+		break;
+	}
+}
+
+/*
+================
+CL_StanceMove
+
+MW2's CL_KeyMove stance part (0x5A5F4B-0x5A5FD3), run after CL_CmdButtons on
+every command. A held +prone or +movedown sends its own stance with TEMP. Else
+a +stance hold fires on the first command whose frame time is at least
+cl_stanceHoldTime after the press (300 exactly fires): prone, or stand if it
+was armed from prone. Then the client's stance goes out. So a +prone tap
+shorter than one command is lost (CL_CmdButtons' bit 22 is overwritten here).
+================
+*/
+static qboolean cl_stanceHoldFired;	// for cl_debugButtons
+
+static void CL_StanceMove( usercmd_t *cmd ) {
+	if ( CL_TEMP_STANCE() ) {
+		if ( in_buttons[22].active ) {
+			cmd->buttons = ( cmd->buttons & ~BUTTON_CROUCH ) | BUTTON_PRONE;
+		} else {
+			cmd->buttons = ( cmd->buttons & ~BUTTON_PRONE ) | BUTTON_CROUCH;
+		}
+		cmd->buttons |= BUTTON_TEMP_STANCE;
+		return;
+	}
+	if ( cl.stanceHeld && com_frameTime - cl.stanceTime >= cl_stanceHoldTime->integer ) {
+		cl.stance = cl.stancePosition != BG_STANCE_PRONE ? BG_STANCE_PRONE : BG_STANCE_STAND;
+		cl.stanceHeld = qfalse;
+		cl_stanceHoldFired = qtrue;
+	}
+	CL_AddCurrentStanceToCmd( cmd );
+}
+
+/*
+================
 CL_KeyMove
 
 Sets the usercmd_t based on key states
@@ -316,7 +569,9 @@ Sets the usercmd_t based on key states
 */
 void CL_KeyMove( usercmd_t *cmd ) {
 	int		movespeed;
-	int		forward, side, up;
+	int		forward, side, up, fly, down;
+
+	CL_StanceMove( cmd );
 
 	//
 	// adjust for speed key / running
@@ -343,8 +598,24 @@ void CL_KeyMove( usercmd_t *cmd ) {
 	side -= movespeed * CL_KeyState (&in_moveleft);
 
 
-	up += movespeed * CL_KeyState (&in_up);
-	up -= movespeed * CL_KeyState (&in_down);
+	// MW2's jump is its own bit (0x400), never a sum: MOVEUP (+gostand and
+	// +moveup press it only from a standing stance), and UP for noclip and
+	// spectators (MW2's CL_CmdButtons 0x5A6635-0x5A66C4). DOWN never touches
+	// it: a held +movedown is a stance key (CL_StanceMove's CROUCH|TEMP) and
+	// only Quake's fly and swim down, so it goes into upmove only while
+	// nothing goes up. So a walker's upmove > 0 is the jump, held crouch or
+	// not: the crouch never cancels it (a release under a held jump is no
+	// fresh press, and a held crouch jumps off a ladder, as MW2's Jump_Check
+	// reads the bit). Every key is read every frame so its time never piles up.
+	up += movespeed * CL_KeyState (&in_jump);
+	fly = movespeed * CL_KeyState (&in_up);
+	down = movespeed * CL_KeyState (&in_down);
+	if ( cl.snap.ps.pm_type == PM_NOCLIP || cl.snap.ps.pm_type == PM_SPECTATOR ) {
+		up += fly;
+	}
+	if ( up <= 0 ) {
+		up -= down;
+	}
 
 	forward += movespeed * CL_KeyState (&in_forward);
 	forward -= movespeed * CL_KeyState (&in_back);
@@ -360,6 +631,9 @@ CL_MouseEvent
 =================
 */
 void CL_MouseEvent( int dx, int dy, int time ) {
+	if ( dx || dy ) {
+		CL_NoteInputDevice( qfalse );
+	}
 	if ( Key_GetCatcher( ) & KEYCATCH_UI ) {
 		VM_Call( uivm, UI_MOUSE_EVENT, dx, dy );
 	} else if (Key_GetCatcher( ) & KEYCATCH_CGAME) {
@@ -381,7 +655,93 @@ void CL_JoystickEvent( int axis, int value, int time ) {
 	if ( axis < 0 || axis >= MAX_JOYSTICK_AXIS ) {
 		Com_Error( ERR_DROP, "CL_JoystickEvent: bad axis %i", axis );
 	}
+	if ( value ) {
+		CL_NoteInputDevice( qtrue );	// a stick past its dead zone
+	}
 	cl.joystickAxis[axis] = value;
+}
+
+/*
+=================
+CL_JoystickAim
+
+MW2's game pad look (CL_GamepadMove into AimAssist_ApplyTurnRates, see
+cl_gamepadaim.c): the look stick turns the view at the aim_turnrate_* rates,
+leaned toward the ADS rates by cgame's aim clock, times
+input_viewSensitivity. The signs of j_yaw and j_pitch still give each axis
+its direction, so a negative j_pitch inverts the look; their size is unused.
+=================
+*/
+static void CL_JoystickAim( void ) {
+	static aimState_t	state;
+	static aimGraph_t	graph;
+	static int			graphCount = -1, scaleCount = -1;
+	aimTuning_t	tuning;
+	float	yawAxis, pitchAxis, yawDelta, pitchDelta;
+
+	if ( aim_input_graph->modificationCount != graphCount ||
+		aim_input_graph_scale->modificationCount != scaleCount ) {
+		graphCount = aim_input_graph->modificationCount;
+		scaleCount = aim_input_graph_scale->modificationCount;
+		if ( !CL_ParseAimGraph( aim_input_graph->string, aim_input_graph_scale->value, &graph ) &&
+			aim_input_graph->string[0] ) {
+			Com_Printf( S_COLOR_YELLOW "aim_input_graph needs 2 to 32 \"fraction value\" knots, "
+				"fractions rising within 0..1 and ending at 1; turning without a graph\n" );
+		}
+	}
+
+	// MW2 turns the view from the pad only while nothing catches keys
+	// (CG_ShouldUpdateViewAngles), and a turn held through starts over.
+	if ( Key_GetCatcher() ) {
+		state.yawSpeed = state.pitchSpeed = 0.0f;
+		return;
+	}
+
+	yawAxis = cl.joystickAxis[j_yaw_axis->integer] / 32767.0f;
+	pitchAxis = cl.joystickAxis[j_pitch_axis->integer] / 32767.0f;
+	yawAxis = j_yaw->value > 0.0f ? yawAxis : j_yaw->value < 0.0f ? -yawAxis : 0.0f;
+	pitchAxis = j_pitch->value > 0.0f ? pitchAxis : j_pitch->value < 0.0f ? -pitchAxis : 0.0f;
+
+	tuning.yaw = aim_turnrate_yaw->value;
+	tuning.pitch = aim_turnrate_pitch->value;
+	tuning.yawAds = aim_turnrate_yaw_ads->value;
+	tuning.pitchAds = aim_turnrate_pitch_ads->value;
+	tuning.sensitivity = input_viewSensitivity->value;
+	tuning.accelEnabled = aim_accel_turnrate_enabled->integer != 0;
+	tuning.accel = aim_accel_turnrate_lerp->value;
+	tuning.scaleViewAxis = aim_scale_view_axis->integer != 0;
+	tuning.graph = aim_input_graph_enabled->integer && graph.knotCount ? &graph : NULL;
+
+	CL_AimTurn( &tuning, &state, yawAxis, pitchAxis, cl.cgameAimFraction,
+		0.001f * cls.frametime, &yawDelta, &pitchDelta );
+
+	cl.viewangles[YAW] += yawDelta;
+	cl.viewangles[PITCH] += pitchDelta;
+}
+
+/*
+=================
+CL_JoystickWalk
+
+MW2's game pad move (CL_GamepadMove, see CL_StickMove): the speed follows
+the square of the push, and a full diagonal reaches the corner of the move
+square. Like MW2 it moves while a menu is up; only the look waits. The signs
+of j_forward and j_side still give each axis its direction; their size is
+unused.
+=================
+*/
+static void CL_JoystickWalk( usercmd_t *cmd ) {
+	float	forward = cl.joystickAxis[j_forward_axis->integer] / 32767.0f;
+	float	side = cl.joystickAxis[j_side_axis->integer] / 32767.0f;
+	int		forwardMove, rightMove;
+
+	forward = j_forward->value > 0.0f ? forward : j_forward->value < 0.0f ? -forward : 0.0f;
+	side = j_side->value > 0.0f ? side : j_side->value < 0.0f ? -side : 0.0f;
+
+	CL_StickMove( forward, side, &forwardMove, &rightMove );
+
+	cmd->forwardmove = ClampChar( cmd->forwardmove + forwardMove );
+	cmd->rightmove = ClampChar( cmd->rightmove + rightMove );
 }
 
 /*
@@ -406,6 +766,26 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 		anglespeed = 0.001 * cls.frametime * cl_anglespeedkey->value;
 	} else {
 		anglespeed = 0.001 * cls.frametime;
+	}
+
+	// MW2 has no strafe or mlook modifier on the pad: each stick keeps its
+	// own job. It turns (CL_JoystickAim) and walks (CL_JoystickWalk) as MW2's
+	// CL_GamepadMove does; either one alone leaves the other Quake's.
+	if ( j_mw2Aim->integer || j_mw2Move->integer ) {
+		if ( j_mw2Aim->integer ) {
+			CL_JoystickAim();
+		} else {
+			cl.viewangles[YAW] += anglespeed * yaw;
+			cl.viewangles[PITCH] += anglespeed * pitch;
+		}
+		if ( j_mw2Move->integer ) {
+			CL_JoystickWalk( cmd );
+		} else {
+			cmd->rightmove = ClampChar( cmd->rightmove + (int)right );
+			cmd->forwardmove = ClampChar( cmd->forwardmove + (int)forward );
+		}
+		cmd->upmove = ClampChar( cmd->upmove + (int)up );
+		return;
 	}
 
 	if ( !in_strafe.active ) {
@@ -530,11 +910,20 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 	// send a button bit even if the key was pressed and released in
 	// less than a frame
 	//	
-	for (i = 0 ; i < 15 ; i++) {
+	for (i = 0 ; i < 32 ; i++) {
+		// MW2's CL_KeyMove sends no sprint bit while +back is held, and keeps
+		// a sprint tap made then for when it is let go. So backpedalling with
+		// sprint held aims (PM_CheckADS refuses aim only to a held sprint bit).
+		if ( ( 1 << i ) == BUTTON_SPRINT && in_back.active ) {
+			continue;
+		}
 		if ( in_buttons[i].active || in_buttons[i].wasPressed ) {
 			cmd->buttons |= 1 << i;
 		}
 		in_buttons[i].wasPressed = qfalse;
+	}
+	if ( cl.usingAds ) {
+		cmd->buttons |= BUTTON_ADS;
 	}
 
 	if ( Key_GetCatcher( ) ) {
@@ -564,11 +953,90 @@ void CL_FinishMove( usercmd_t *cmd ) {
 	// can be determined without allowing cheating
 	cmd->serverTime = cl.serverTime;
 
+	// MW2's CL_FinishMove (5a6740-5a677b): the aim is the player's view
+	// angles plus cgame's view kick, all three axes. The kick is never added
+	// into cl.viewangles, so it runs out without moving the player's own aim.
 	for (i=0 ; i<3 ; i++) {
-		cmd->angles[i] = ANGLE2SHORT(cl.viewangles[i]);
+		cmd->angles[i] = ANGLE2SHORT(cl.viewangles[i] + cl.cgameKickAngles[i]);
 	}
 }
 
+
+/*
+=================
+CL_DebugButtons
+
+cl_debugButtons 1 prints, for each X (+usereload) and RT (+attack) press, the
+command it went out in and how far apart the two were, and the command a
++stance hold fired in and every change of a command's stance bits. It only
+reports; it changes nothing.
+
+Why it matters: the server asks for X's reload after it has run the command
+X went out in, and the gun takes it on the next command (MW2's
+Player_UpdateActivate). So X reloads before a shot only when X went out at
+least one command before RT. In the same command the server fires first. One
+command is one client frame: 16ms at com_maxfps 60, 11ms at MW2's 85.
+=================
+*/
+static cvar_t *cl_debugButtons;
+
+static void CL_DebugButtons( const usercmd_t *cmd ) {
+	static int lastButtons;
+	static int xCmd = -1, rtCmd = -1;
+	static unsigned xTime, rtTime;
+	int risen = cmd->buttons & ~lastButtons;
+	int stanceChanged = ( cmd->buttons ^ lastButtons ) & BUTTON_STANCE_MASK;
+	qboolean holdFired = cl_stanceHoldFired;
+
+	lastButtons = cmd->buttons;
+	cl_stanceHoldFired = qfalse;
+	if ( !cl_debugButtons || !cl_debugButtons->integer ) {
+		return;
+	}
+	// MW2's stance: where a +stance hold fired, and every change of the
+	// command's stance level (prone, crouch, temp from a held key)
+	if ( holdFired ) {
+		Com_Printf( "^3buttons:^7 cmd %i (frame %ims): +stance hold fired at %ims (pressed at %i, now %i)\n",
+			cl.cmdNumber, (int)frame_msec, com_frameTime - cl.stanceTime, cl.stanceTime, com_frameTime );
+	}
+	if ( stanceChanged ) {
+		Com_Printf( "^3buttons:^7 cmd %i (frame %ims, time %i): stance bits%s%s%s%s\n", cl.cmdNumber,
+			(int)frame_msec, com_frameTime, ( cmd->buttons & BUTTON_STANCE_MASK ) ? "" : " none (stand)",
+			( cmd->buttons & BUTTON_PRONE ) ? " PRONE" : "", ( cmd->buttons & BUTTON_CROUCH ) ? " CROUCH" : "",
+			( cmd->buttons & BUTTON_TEMP_STANCE ) ? " TEMP" : "" );
+	}
+	// cl.cmdNumber starts again at each connection
+	if ( xCmd > cl.cmdNumber ) xCmd = -1;
+	if ( rtCmd > cl.cmdNumber ) rtCmd = -1;
+
+	if ( risen & BUTTON_USE_RELOAD ) {
+		xCmd = cl.cmdNumber;
+		xTime = in_buttons[21].downtime;
+		if ( !( risen & BUTTON_ATTACK ) && rtCmd >= 0 && xTime - rtTime <= 100 ) {
+			Com_Printf( "^3buttons:^7 cmd %i (frame %ims): X down, %i command(s) / %ims AFTER RT\n",
+				cl.cmdNumber, (int)frame_msec, cl.cmdNumber - rtCmd, (int)( xTime - rtTime ) );
+		} else if ( !( risen & BUTTON_ATTACK ) ) {
+			Com_Printf( "^3buttons:^7 cmd %i (frame %ims): X down\n", cl.cmdNumber, (int)frame_msec );
+		}
+	}
+
+	if ( risen & BUTTON_ATTACK ) {
+		rtCmd = cl.cmdNumber;
+		rtTime = in_buttons[0].downtime;
+		if ( risen & BUTTON_USE_RELOAD ) {
+			Com_Printf( "^3buttons:^7 cmd %i (frame %ims): X and RT in the SAME command "
+				"(input %ims apart): the server fires before it sees X\n",
+				cl.cmdNumber, (int)frame_msec, (int)( rtTime - xTime ) );
+		} else if ( xCmd >= 0 && ( ( cmd->buttons & BUTTON_USE_RELOAD ) || rtTime - xTime <= 250 ) ) {
+			Com_Printf( "^3buttons:^7 cmd %i (frame %ims): RT down, X went %i command(s) / %ims "
+				"earlier%s: the server sees X first\n",
+				cl.cmdNumber, (int)frame_msec, cl.cmdNumber - xCmd, (int)( rtTime - xTime ),
+				( cmd->buttons & BUTTON_USE_RELOAD ) ? " and is held" : " (released)" );
+		} else {
+			Com_Printf( "^3buttons:^7 cmd %i (frame %ims): RT down, no X\n", cl.cmdNumber, (int)frame_msec );
+		}
+	}
+}
 
 /*
 =================
@@ -597,6 +1065,17 @@ usercmd_t CL_CreateCmd( void ) {
 	// get basic movement from joystick
 	CL_JoystickMove( &cmd );
 
+	// MW2 takes no look input for a frozen player: its mouse, keyboard and
+	// pad turns all return when the last snapshot says PMF_FROZEN (CL_MouseMove
+	// 5a626b, the keyboard turn 5a5d92, IW4x's pad view). The view stays where
+	// it was, so nothing winds up to be let go when the freeze lifts. A killcam
+	// keeps it: its snapshots carry the killer's recorded state, not the
+	// viewer's, and every living player is frozen while one plays (S&D's round
+	// ends and every final killcam come after the freeze).
+	if ( ( cl.snap.ps.pm_flags & PMF_FROZEN ) || ( cl.snap.snapFlags & SNAPFLAG_REPLAY ) ) {
+		VectorCopy( oldAngles, cl.viewangles );
+	}
+
 	// check to make sure the angles haven't wrapped
 	if ( cl.viewangles[PITCH] - oldAngles[PITCH] > 90 ) {
 		cl.viewangles[PITCH] = oldAngles[PITCH] + 90;
@@ -606,6 +1085,8 @@ usercmd_t CL_CreateCmd( void ) {
 
 	// store out the final values
 	CL_FinishMove( &cmd );
+
+	CL_DebugButtons( &cmd );
 
 	// draw debug graphs of turning for mouse testing
 	if ( cl_debugMove->integer ) {
@@ -938,6 +1419,20 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-moveup",IN_UpUp);
 	Cmd_AddCommand ("+movedown",IN_DownDown);
 	Cmd_AddCommand ("-movedown",IN_DownUp);
+	// MW2's stance commands (CL_InitInput 0x45E7B7-0x45E7D0 and beside)
+	Cmd_AddCommand ("+stance",IN_StanceDown);
+	Cmd_AddCommand ("-stance",IN_StanceUp);
+	Cmd_AddCommand ("togglecrouch",IN_ToggleCrouch);
+	Cmd_AddCommand ("toggleprone",IN_ToggleProne);
+	Cmd_AddCommand ("goprone",IN_GoProne);
+	Cmd_AddCommand ("gocrouch",IN_GoCrouch);
+	Cmd_AddCommand ("lowerstance",IN_LowerStance);
+	Cmd_AddCommand ("raisestance",IN_RaiseStance);
+	Cmd_AddCommand ("+gostand",IN_GoStandDown);
+	Cmd_AddCommand ("-gostand",IN_GoStandUp);
+	Cmd_AddCommand ("+prone",IN_Button22Down);	// BUTTON_PRONE = bit 22
+	Cmd_AddCommand ("-prone",IN_Button22Up);
+	Cmd_AddCommand ("_peaceSetStance",IN_SetStance);	// cgame's CL_SetStance
 	Cmd_AddCommand ("+left",IN_LeftDown);
 	Cmd_AddCommand ("-left",IN_LeftUp);
 	Cmd_AddCommand ("+right",IN_RightDown);
@@ -960,6 +1455,29 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-speed", IN_SpeedUp);
 	Cmd_AddCommand ("+attack", IN_Button0Down);
 	Cmd_AddCommand ("-attack", IN_Button0Up);
+	Cmd_AddCommand ("+reload", IN_Button12Down);	// BUTTON_RELOAD = bit 12
+	Cmd_AddCommand ("-reload", IN_Button12Up);
+	Cmd_AddCommand ("+sprint", IN_Button13Down);	// BUTTON_SPRINT = bit 13
+	Cmd_AddCommand ("-sprint", IN_Button13Up);
+	Cmd_AddCommand ("+ads", IN_Button14Down);		// BUTTON_ADS = bit 14
+	Cmd_AddCommand ("-ads", IN_Button14Up);
+	Cmd_AddCommand ("toggleads", IN_ToggleADS);
+	Cmd_AddCommand ("leaveads", IN_LeaveADS);
+	Cmd_AddCommand ("+melee", IN_Button15Down);		// BUTTON_MELEE = bit 15
+	Cmd_AddCommand ("-melee", IN_Button15Up);
+	Cmd_AddCommand ("+lethal", IN_Button16Down);	// BUTTON_LETHAL = bit 16
+	Cmd_AddCommand ("-lethal", IN_Button16Up);
+	Cmd_AddCommand ("+tactical", IN_Button17Down);	// BUTTON_TACTICAL = bit 17
+	Cmd_AddCommand ("-tactical", IN_Button17Up);
+	Cmd_AddCommand ("+use", IN_Button18Down);		// BUTTON_USE = bit 18
+	Cmd_AddCommand ("-use", IN_Button18Up);
+	Cmd_AddCommand ("+usereload", IN_Button21Down);	// BUTTON_USE_RELOAD = bit 21 (MW2's use/reload)
+	Cmd_AddCommand ("-usereload", IN_Button21Up);
+	Cmd_AddCommand ("+selectfire", IN_Button19Down);
+	Cmd_AddCommand ("+altfire", IN_Button19Down);	// BUTTON_ALTFIRE = bit 19
+	Cmd_AddCommand ("-selectfire", IN_Button19Up);
+	Cmd_AddCommand ("-altfire", IN_Button19Up);
+	Cmd_AddCommand ("_peaceWeaponSwap", IN_WeaponSwap);
 	Cmd_AddCommand ("+button0", IN_Button0Down);
 	Cmd_AddCommand ("-button0", IN_Button0Up);
 	Cmd_AddCommand ("+button1", IN_Button1Down);
@@ -1000,6 +1518,37 @@ void CL_InitInput( void ) {
 
 	cl_nodelta = Cvar_Get ("cl_nodelta", "0", 0);
 	cl_debugMove = Cvar_Get ("cl_debugMove", "0", 0);
+	cl_debugButtons = Cvar_Get ("cl_debugButtons", "0", 0);
+
+	// MW2's game pad look and move (j_mw2Aim, j_mw2Move; 0 is Quake's
+	// joystick for that stick). The aim_* defaults and ranges are MW2's own dvars
+	// as IW4x registers them; input_viewSensitivity is the console menu's
+	// multiplier: 1 at "Medium" (2), 4 at "Insane" (10). aim_input_graph holds
+	// MW2's graph knots once read from the game ("fraction value" pairs, with
+	// GraphFloat's scale in aim_input_graph_scale); empty turns without one.
+	j_mw2Aim = Cvar_Get( "j_mw2Aim", "1", CVAR_ARCHIVE );
+	j_mw2Move = Cvar_Get( "j_mw2Move", "1", CVAR_ARCHIVE );
+	input_viewSensitivity = Cvar_Get( "input_viewSensitivity", "1", CVAR_ARCHIVE );
+	aim_turnrate_yaw = Cvar_Get( "aim_turnrate_yaw", "260", CVAR_ARCHIVE );
+	aim_turnrate_pitch = Cvar_Get( "aim_turnrate_pitch", "90", CVAR_ARCHIVE );
+	aim_turnrate_yaw_ads = Cvar_Get( "aim_turnrate_yaw_ads", "90", CVAR_ARCHIVE );
+	aim_turnrate_pitch_ads = Cvar_Get( "aim_turnrate_pitch_ads", "55", CVAR_ARCHIVE );
+	aim_accel_turnrate_enabled = Cvar_Get( "aim_accel_turnrate_enabled", "1", CVAR_ARCHIVE );
+	aim_accel_turnrate_lerp = Cvar_Get( "aim_accel_turnrate_lerp", "1200", CVAR_ARCHIVE );
+	aim_scale_view_axis = Cvar_Get( "aim_scale_view_axis", "1", CVAR_ARCHIVE );
+	aim_input_graph_enabled = Cvar_Get( "aim_input_graph_enabled", "1", CVAR_ARCHIVE );
+	aim_input_graph = Cvar_Get( "aim_input_graph", "", CVAR_ARCHIVE );
+	aim_input_graph_scale = Cvar_Get( "aim_input_graph_scale", "1", CVAR_ARCHIVE );
+	Cvar_CheckRange( input_viewSensitivity, 0.0001f, 5.0f, qfalse );
+	Cvar_CheckRange( aim_turnrate_yaw, 0.0f, 1080.0f, qfalse );
+	Cvar_CheckRange( aim_turnrate_pitch, 0.0f, 1080.0f, qfalse );
+	Cvar_CheckRange( aim_turnrate_yaw_ads, 0.0f, 1080.0f, qfalse );
+	Cvar_CheckRange( aim_turnrate_pitch_ads, 0.0f, 1080.0f, qfalse );
+	Cvar_CheckRange( aim_accel_turnrate_lerp, 0.0f, 4000.0f, qfalse );
+
+	// MW2's cl_stanceHoldTime (0x45E9FD-0x45EA2D): int 300, 0..1000, not archived
+	cl_stanceHoldTime = Cvar_Get ("cl_stanceHoldTime", "300", 0);
+	Cvar_CheckRange (cl_stanceHoldTime, 0, 1000, qtrue);
 }
 
 /*
@@ -1015,6 +1564,19 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-moveup");
 	Cmd_RemoveCommand("+movedown");
 	Cmd_RemoveCommand("-movedown");
+	Cmd_RemoveCommand("+stance");
+	Cmd_RemoveCommand("-stance");
+	Cmd_RemoveCommand("togglecrouch");
+	Cmd_RemoveCommand("toggleprone");
+	Cmd_RemoveCommand("goprone");
+	Cmd_RemoveCommand("gocrouch");
+	Cmd_RemoveCommand("lowerstance");
+	Cmd_RemoveCommand("raisestance");
+	Cmd_RemoveCommand("+gostand");
+	Cmd_RemoveCommand("-gostand");
+	Cmd_RemoveCommand("+prone");
+	Cmd_RemoveCommand("-prone");
+	Cmd_RemoveCommand("_peaceSetStance");
 	Cmd_RemoveCommand("+left");
 	Cmd_RemoveCommand("-left");
 	Cmd_RemoveCommand("+right");
@@ -1037,6 +1599,29 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-speed");
 	Cmd_RemoveCommand("+attack");
 	Cmd_RemoveCommand("-attack");
+	Cmd_RemoveCommand("+reload");
+	Cmd_RemoveCommand("-reload");
+	Cmd_RemoveCommand("+sprint");
+	Cmd_RemoveCommand("-sprint");
+	Cmd_RemoveCommand("+ads");
+	Cmd_RemoveCommand("-ads");
+	Cmd_RemoveCommand("toggleads");
+	Cmd_RemoveCommand("leaveads");
+	Cmd_RemoveCommand("+melee");
+	Cmd_RemoveCommand("-melee");
+	Cmd_RemoveCommand("+lethal");
+	Cmd_RemoveCommand("-lethal");
+	Cmd_RemoveCommand("+tactical");
+	Cmd_RemoveCommand("-tactical");
+	Cmd_RemoveCommand("+use");
+	Cmd_RemoveCommand("-use");
+	Cmd_RemoveCommand("+usereload");
+	Cmd_RemoveCommand("-usereload");
+	Cmd_RemoveCommand("+selectfire");
+	Cmd_RemoveCommand("+altfire");
+	Cmd_RemoveCommand("-selectfire");
+	Cmd_RemoveCommand("-altfire");
+	Cmd_RemoveCommand("_peaceWeaponSwap");
 	Cmd_RemoveCommand("+button0");
 	Cmd_RemoveCommand("-button0");
 	Cmd_RemoveCommand("+button1");

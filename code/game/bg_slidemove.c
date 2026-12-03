@@ -62,6 +62,12 @@ qboolean	PM_SlideMove( qboolean gravity ) {
 
 	VectorCopy (pm->ps->velocity, primal_velocity);
 
+	// MW2 skips gravity for a frozen player (PmoveSingle 574efd): one frozen
+	// in the air hangs there.
+	if ( pm->ps->pm_flags & PMF_FROZEN ) {
+		gravity = qfalse;
+	}
+
 	if ( gravity ) {
 		VectorCopy( pm->ps->velocity, endVelocity );
 		endVelocity[2] -= pm->ps->gravity * pml.frametime;
@@ -237,100 +243,189 @@ qboolean	PM_SlideMove( qboolean gravity ) {
 
 /*
 ==================
-PM_StepSlideMove
+PM_ProjectVelocity
 
+MW2's (0x417a80): lay the velocity along a plane, keeping its length, so a
+step taken while rising carries the rise on as speed along the ground.
 ==================
 */
+static void PM_ProjectVelocity( const vec3_t in, const vec3_t normal, vec3_t out ) {
+	float	lengthSq2D = in[0] * in[0] + in[1] * in[1];
+	float	newZ, scale;
+
+	if ( fabs( normal[2] ) < 0.001f || lengthSq2D == 0.0f ) {
+		VectorCopy( in, out );
+		return;
+	}
+	newZ = -( in[0] * normal[0] + in[1] * normal[1] ) / normal[2];
+	scale = sqrt( ( in[2] * in[2] + lengthSq2D ) / ( newZ * newZ + lengthSq2D ) );
+	if ( scale < 1.0f || newZ < 0.0f || in[2] > 0.0f ) {
+		out[0] = in[0] * scale;
+		out[1] = in[1] * scale;
+		out[2] = newZ * scale;
+	} else {
+		VectorCopy( in, out );
+	}
+}
+
+/*
+==================
+PM_StepSlideMove
+
+MW2's (PM_StepSlideMove 0x4b1810). From the ground a blocked move, or any move
+on a slope, steps up STEPSIZE (STEPSIZE_PRONE prone) and slides again; every
+ground move is then pushed down as far as STEPSIZE_DOWN past the lift, so
+stairs and curbs are walked both ways, never flown off: no landing, no landing
+cut, the jump state kept. In the air nothing steps but a jump, and only up to its own height above
+where it left the ground (Jump_GetStepHeight). The step lands on ground no
+steeper than STEP_LAND_NORMAL (only walkable ground for a jump's step), never
+on a player, and is kept only if it got farther along the move than the
+unstepped slide, and for a jump only below its own height
+(Jump_IsPlayerAboveMax); otherwise the unstepped slide is pushed down instead.
+A jump's step takes what it gained off the rise left (Jump_ClampVelocity). A
+prone body with no room where a ground move ended takes the move back
+(PM_VerifyPronePosition). A walked step costs speed by its height.
+==================
+*/
+#define	STEP_FLAT_NORMAL	0.9f
+#define	STEP_LAND_NORMAL	0.3f
+
 void PM_StepSlideMove( qboolean gravity ) {
 	vec3_t		start_o, start_v;
-//	vec3_t		down_o, down_v;
+	vec3_t		down_o, down_v;
 	trace_t		trace;
-//	float		down_dist, up_dist;
-//	vec3_t		delta, delta2;
 	vec3_t		up, down;
-	float		stepSize;
+	float		stepSize, stepAmount, delta;
+	qboolean	bumped, jumpStep = qfalse;
+	// A ladder or flight has no ground to step down to; a jump has cleared
+	// the plane.
+	qboolean	hadGround = pml.groundPlane && !( pm->ps->stats[STAT_LADDER] & LADDER_ATTACHED ) &&
+	                        !pm->ps->powerups[PW_FLIGHT];
 
 	VectorCopy (pm->ps->origin, start_o);
 	VectorCopy (pm->ps->velocity, start_v);
 
-	if ( PM_SlideMove( gravity ) == 0 ) {
-		return;		// we got exactly where we wanted to go first try	
+	bumped = PM_SlideMove( gravity );
+	// MW2's step is lower prone (0x4B18B3); the push down past it is not
+	stepSize = ( pm->ps->pm_flags & PMF_PRONE ) ? STEPSIZE_PRONE : STEPSIZE;
+
+	if ( pm->ps->groundEntityNum == ENTITYNUM_NONE ) {
+		if ( !bumped || pm->ps->jumpLand >= 0 ) {
+			return;
+		}
+		if ( pm->ps->jumpOriginZ + BG_JUMP_HEIGHT - start_o[2] < stepSize ) {
+			stepSize = pm->ps->jumpOriginZ + BG_JUMP_HEIGHT - start_o[2];
+		}
+		if ( stepSize < 1 ) {
+			return;
+		}
+		jumpStep = qtrue;
 	}
 
-	VectorCopy(start_o, down);
-	down[2] -= STEPSIZE;
-	pm->trace (&trace, start_o, pm->mins, pm->maxs, down, pm->ps->clientNum, pm->tracemask);
-	VectorSet(up, 0, 0, 1);
-	// never step up when you still have up velocity
-	if ( pm->ps->velocity[2] > 0 && (trace.fraction == 1.0 ||
-										DotProduct(trace.plane.normal, up) < 0.7)) {
+	VectorCopy (pm->ps->origin, down_o);
+	VectorCopy (pm->ps->velocity, down_v);
+
+	stepAmount = 0;
+	if ( bumped || ( pml.groundPlane && pml.groundTrace.plane.normal[2] < STEP_FLAT_NORMAL ) ) {
+		// test the player position if they were a stepheight higher, a unit
+		// short of anything overhead
+		VectorCopy (start_o, up);
+		up[2] += stepSize + 1;
+		pm->trace (&trace, start_o, pm->mins, pm->maxs, up, pm->ps->clientNum, pm->tracemask);
+		stepAmount = trace.fraction * ( stepSize + 1 ) - 1;
+		if ( stepAmount >= 1 ) {
+			// try slidemove from this position
+			VectorCopy (start_o, pm->ps->origin);
+			pm->ps->origin[2] += stepAmount;
+			VectorCopy (start_v, pm->ps->velocity);
+			PM_SlideMove( gravity );
+		} else {
+			if ( pm->debugLevel ) {
+				Com_Printf("%i:bend can't step\n", c_pmove);
+			}
+			stepAmount = 0;
+		}
+	}
+	if ( !hadGround && stepAmount == 0 ) {
 		return;
 	}
 
-	//VectorCopy (pm->ps->origin, down_o);
-	//VectorCopy (pm->ps->velocity, down_v);
-
-	VectorCopy (start_o, up);
-	up[2] += STEPSIZE;
-
-	// test the player position if they were a stepheight higher
-	pm->trace (&trace, start_o, pm->mins, pm->maxs, up, pm->ps->clientNum, pm->tracemask);
-	if ( trace.allsolid ) {
-		if ( pm->debugLevel ) {
-			Com_Printf("%i:bend can't step\n", c_pmove);
-		}
-		return;		// can't step up
-	}
-
-	stepSize = trace.endpos[2] - start_o[2];
-	// try slidemove from this position
-	VectorCopy (trace.endpos, pm->ps->origin);
-	VectorCopy (start_v, pm->ps->velocity);
-
-	PM_SlideMove( gravity );
-
-	// push down the final amount
+	// push down the final amount, and STEPSIZE_DOWN past it from the ground
 	VectorCopy (pm->ps->origin, down);
-	down[2] -= stepSize;
+	down[2] -= stepAmount + ( hadGround ? STEPSIZE_DOWN : 0 );
 	pm->trace (&trace, pm->ps->origin, pm->mins, pm->maxs, down, pm->ps->clientNum, pm->tracemask);
-	if ( !trace.allsolid ) {
-		VectorCopy (trace.endpos, pm->ps->origin);
-	}
-	if ( trace.fraction < 1.0 ) {
-		PM_ClipVelocity( pm->ps->velocity, trace.plane.normal, pm->ps->velocity, OVERCLIP );
-	}
-
-#if 0
-	// if the down trace can trace back to the original position directly, don't step
-	pm->trace( &trace, pm->ps->origin, pm->mins, pm->maxs, start_o, pm->ps->clientNum, pm->tracemask);
-	if ( trace.fraction == 1.0 ) {
+	if ( trace.fraction >= 1.0f ) {
+		pm->ps->origin[2] -= stepAmount;
+	} else if ( trace.allsolid || trace.entityNum < MAX_CLIENTS ||
+	            trace.plane.normal[2] < ( jumpStep ? MIN_WALK_NORMAL : STEP_LAND_NORMAL ) ) {
 		// use the original move
 		VectorCopy (down_o, pm->ps->origin);
 		VectorCopy (down_v, pm->ps->velocity);
 		if ( pm->debugLevel ) {
 			Com_Printf("%i:bend\n", c_pmove);
 		}
-	} else 
-#endif
-	{
-		// use the step move
-		float	delta;
+		return;
+	} else {
+		VectorCopy (trace.endpos, pm->ps->origin);
+		// Q3's walk move keeps a clipped speed's length, so what the
+		// projection leaves off the plane must not reach it.
+		PM_ProjectVelocity( pm->ps->velocity, trace.plane.normal, pm->ps->velocity );
+		PM_ClipVelocity( pm->ps->velocity, trace.plane.normal, pm->ps->velocity, OVERCLIP );
+	}
 
-		delta = pm->ps->origin[2] - start_o[2];
-		if ( delta > 2 ) {
-			if ( delta < 7 ) {
-				PM_AddEvent( EV_STEP_4 );
-			} else if ( delta < 11 ) {
-				PM_AddEvent( EV_STEP_8 );
-			} else if ( delta < 15 ) {
-				PM_AddEvent( EV_STEP_12 );
-			} else {
-				PM_AddEvent( EV_STEP_16 );
+	// keep the step only if it got farther along the move, and a jump's only
+	// below its own height; otherwise push the unstepped slide down instead
+	if ( ( pm->ps->origin[0] - start_o[0] ) * start_v[0] + ( pm->ps->origin[1] - start_o[1] ) * start_v[1] <=
+	     ( down_o[0] - start_o[0] ) * start_v[0] + ( down_o[1] - start_o[1] ) * start_v[1] + 0.001f ||
+	     ( jumpStep && pm->ps->origin[2] >= pm->ps->jumpOriginZ + BG_JUMP_HEIGHT ) ) {
+		VectorCopy (down_o, pm->ps->origin);
+		VectorCopy (down_v, pm->ps->velocity);
+		if ( hadGround ) {
+			VectorCopy (down_o, down);
+			down[2] -= STEPSIZE_DOWN;
+			pm->trace (&trace, down_o, pm->mins, pm->maxs, down, pm->ps->clientNum, pm->tracemask);
+			if ( trace.fraction < 1.0f ) {
+				VectorCopy (trace.endpos, pm->ps->origin);
+				PM_ClipVelocity( pm->ps->velocity, trace.plane.normal, pm->ps->velocity, OVERCLIP );
 			}
 		}
-		if ( pm->debugLevel ) {
-			Com_Printf("%i:stepped\n", c_pmove);
+	}
+	if ( jumpStep && pm->ps->origin[2] > down_o[2] ) {
+		float	room = pm->ps->jumpOriginZ + BG_JUMP_HEIGHT - pm->ps->origin[2];
+		float	most = room < 0.1f ? 0.0f : sqrt( 2.0f * room * pm->ps->gravity );
+		if ( pm->ps->velocity[2] > most ) {
+			pm->ps->velocity[2] = most;
 		}
 	}
-}
 
+	// MW2's PM_VerifyPronePosition (0x4B1D19-0x4B1D44): a prone body with no
+	// room where the ground move ended undoes it, before the step's speed loss
+	if ( hadGround && pm->ps->pm_type < PM_DEAD && !PM_VerifyPronePosition( start_o, start_v ) ) {
+		return;
+	}
+
+	// the eye smooths only what the step added to the unstepped slide
+	delta = pm->ps->origin[2] - down_o[2];
+	if ( !hadGround || pm->ps->pm_type >= PM_DEAD || fabs( delta ) <= 0.5f ) {
+		return;
+	}
+	VectorScale( pm->ps->velocity,
+		STEP_SPEED_KEEP + ( 1.0f - STEP_SPEED_KEEP ) * ( 1.0f - fabs( pm->ps->origin[2] - start_o[2] ) / stepSize ),
+		pm->ps->velocity );
+	if ( delta > 2 ) {
+		if ( delta < 7 ) {
+			PM_AddEvent( EV_STEP_4 );
+		} else if ( delta < 11 ) {
+			PM_AddEvent( EV_STEP_8 );
+		} else if ( delta < 15 ) {
+			PM_AddEvent( EV_STEP_12 );
+		} else {
+			PM_AddEvent( EV_STEP_16 );
+		}
+	} else if ( delta < -2 ) {
+		PM_AddEvent( delta > -7 ? EV_STEP_DOWN_4 : EV_STEP_DOWN_8 );
+	}
+	if ( pm->debugLevel ) {
+		Com_Printf("%i:stepped\n", c_pmove);
+	}
+}

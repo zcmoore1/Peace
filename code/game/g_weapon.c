@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // perform the server side effects of a weapon firing
 
 #include "g_local.h"
+#include "bg_g19_data.h"
 
 static	float	s_quadFactor;
 static	vec3_t	forward, right, up;
@@ -153,60 +154,128 @@ void SnapVectorTowards( vec3_t v, vec3_t to ) {
 	}
 }
 
+/*
+======================
+G_ShotTrace
+
+A bullet's or a pellet's trace for its damage (Bullet_Fire, ShotgunPellet):
+the world and every entity's box (trap_Trace), then the bullet-only hit
+volumes MW2's skeleton is approximated by (BG_PlayerHitVolumes, owner's
+decision: bullets and pellets only): a player whose eye is still above their
+box on a downward stance leg, and a prone body lying behind its origin. The
+nearest entry wins, so a shot that reaches one of those volumes before
+anything else hits that player there. Each target's volumes come from its
+entity, as every client's drawn bullet reads them (CG_ShotTrace), around the
+box the engine traced: r.currentOrigin, r.mins and r.maxs. The railgun, the
+lightning gun, knives, melee, missiles and explosions never come here and
+keep the box.
+======================
+*/
+void G_ShotTrace( trace_t *tr, const vec3_t start, const vec3_t end, int passent ) {
+	bgHitVolume_t	vols[BG_MAX_HIT_VOLUMES];
+	gentity_t		*target;
+	vec3_t			normal, hitNormal;
+	float			fraction, best;
+	int				i, n, v, hit = -1;
+
+	VectorClear( hitNormal );	// set with hit; cleared so no compiler sees it unset
+	trap_Trace( tr, start, NULL, NULL, end, passent, MASK_SHOT );
+	best = tr->fraction;
+	for ( i = 0; i < level.maxclients; i++ ) {
+		target = &g_entities[i];
+		if ( i == passent || !target->inuse || !target->r.linked || target->s.eType != ET_PLAYER ||
+		     !( target->r.contents & MASK_SHOT ) ) {
+			continue;
+		}
+		n = BG_PlayerHitVolumes( &target->s, target->r.currentOrigin, target->r.mins, target->r.maxs, vols );
+		for ( v = 1; v < n; v++ ) {	// vols[0], the box, is the engine trace's
+			if ( BG_HitVolumeTrace( &vols[v], start, end, &fraction, normal ) && fraction < best ) {
+				best = fraction;
+				hit = i;
+				VectorCopy( normal, hitNormal );
+			}
+		}
+	}
+	if ( hit < 0 ) {
+		return;
+	}
+	tr->fraction = best;
+	tr->allsolid = tr->startsolid = qfalse;
+	tr->endpos[0] = start[0] + best * ( end[0] - start[0] );
+	tr->endpos[1] = start[1] + best * ( end[1] - start[1] );
+	tr->endpos[2] = start[2] + best * ( end[2] - start[2] );
+	VectorCopy( hitNormal, tr->plane.normal );
+	tr->plane.dist = DotProduct( tr->endpos, hitNormal );
+	tr->plane.type = PlaneTypeForNormal( hitNormal );
+	SetPlaneSignbits( &tr->plane );
+	tr->surfaceFlags = 0;
+	tr->contents = CONTENTS_BODY;
+	tr->entityNum = hit;
+}
+
 #ifdef MISSIONPACK
-#define CHAINGUN_SPREAD		600
 #define CHAINGUN_DAMAGE		7
 #endif
-#define MACHINEGUN_SPREAD	200
+// Base spreads live in bg_weaponSpread[] (shared with the crosshair); damage stays here.
 #define	MACHINEGUN_DAMAGE	7
 #define	MACHINEGUN_TEAM_DAMAGE	5		// wimpier MG in teamplay
 
-void Bullet_Fire (gentity_t *ent, float spread, int damage, int mod ) {
+/*
+======================
+Bullet_Fire
+
+MW2's sv_clientSideBullets: the server traces the bullet for its damage only.
+No impact or tracer is sent; the shooter's client and everyone else's trace
+the same bullet from the fire event and draw them (CG_FireBullets). The
+bullet comes from the shot command's time, as MW2's Bullet_Fire seeds it with
+its gameTime, through the shared BG_BulletEnd, so the shooter's client repeats
+it exactly. Every hitscan shooter is a client: FireWeapon is reached only
+from ClientEvents.
+
+The damage is the caller's at any range, except for a gun with MW2's damage
+data, which deals MW2's Bullet_GetDamage (5d5220) by how far the bullet went
+from its start to the hit (BG_BulletDamage: the M16 rifle).
+======================
+*/
+void Bullet_Fire (gentity_t *ent, int damage, int mod ) {
 	trace_t		tr;
 	vec3_t		end;
 #ifdef MISSIONPACK
 	vec3_t		impactpoint, bouncedir;
 #endif
-	float		r;
-	float		u;
-	gentity_t	*tent;
+	float		spread, dist;
 	gentity_t	*traceEnt;
-	int			i, passent;
+	int			i, passent, seed;
 
-	damage *= s_quadFactor;
+	// Effective spread comes from the shared formula so it matches the crosshair
+	// exactly (ADS tightens, movement/air widen). Same code in campaign and MP.
+	spread = BG_WeaponSpread( &ent->client->ps );
 
-	r = random() * M_PI * 2.0f;
-	u = sin(r) * crandom() * spread * 16;
-	r = cos(r) * crandom() * spread * 16;
-	VectorMA (muzzle, 8192*16, forward, end);
-	VectorMA (end, r, right, end);
-	VectorMA (end, u, up, end);
+	seed = BG_BulletSeed( ent->client->ps.commandTime );
+	BG_BulletEnd( &seed, spread, muzzle, forward, right, up, end );
 
 	passent = ent->s.number;
 	for (i = 0; i < 10; i++) {
 
-		trap_Trace (&tr, muzzle, NULL, NULL, end, passent, MASK_SHOT);
+		G_ShotTrace( &tr, muzzle, end, passent );
 		if ( tr.surfaceFlags & SURF_NOIMPACT ) {
 			return;
 		}
 
 		traceEnt = &g_entities[ tr.entityNum ];
 
+		// how far the bullet went, before the hit is snapped
+		dist = Distance( muzzle, tr.endpos );
+
 		// snap the endpos to integers, but nudged towards the line
 		SnapVectorTowards( tr.endpos, muzzle );
 
-		// send bullet impact
+		// no impact is sent (MW2's sv_clientSideBullets): the clients draw it
 		if ( traceEnt->takedamage && traceEnt->client ) {
-			tent = G_TempEntity( tr.endpos, EV_BULLET_HIT_FLESH );
-			tent->s.eventParm = traceEnt->s.number;
 			if( LogAccuracyHit( traceEnt, ent ) ) {
 				ent->client->accuracy_hits++;
 			}
-		} else {
-			tent = G_TempEntity( tr.endpos, EV_BULLET_HIT_WALL );
-			tent->s.eventParm = DirToByte( tr.plane.normal );
 		}
-		tent->s.otherEntityNum = ent->s.number;
 
 		if ( traceEnt->takedamage) {
 #ifdef MISSIONPACK
@@ -226,7 +295,7 @@ void Bullet_Fire (gentity_t *ent, float spread, int damage, int mod ) {
 			else {
 #endif
 				G_Damage( traceEnt, ent, ent, forward, tr.endpos,
-					damage, 0, mod);
+					(int)( BG_BulletDamage( ent->s.weapon, dist, damage ) * s_quadFactor ), 0, mod);
 #ifdef MISSIONPACK
 			}
 #endif
@@ -281,7 +350,7 @@ qboolean ShotgunPellet( vec3_t start, vec3_t end, gentity_t *ent ) {
 	VectorCopy( start, tr_start );
 	VectorCopy( end, tr_end );
 	for (i = 0; i < 10; i++) {
-		trap_Trace (&tr, tr_start, NULL, NULL, tr_end, passent, MASK_SHOT);
+		G_ShotTrace( &tr, tr_start, tr_end, passent );
 		traceEnt = &g_entities[ tr.entityNum ];
 
 		// send bullet impact
@@ -317,27 +386,18 @@ qboolean ShotgunPellet( vec3_t start, vec3_t end, gentity_t *ent ) {
 	return qfalse;
 }
 
-// this should match CG_ShotgunPattern
-void ShotgunPattern( vec3_t origin, vec3_t origin2, int seed, gentity_t *ent ) {
+// the same pattern every client draws (CG_ShotgunPattern), from the shared bg code
+void ShotgunPattern( vec3_t origin, vec3_t aim, int seed, gentity_t *ent ) {
 	int			i;
-	float		r, u;
 	vec3_t		end;
 	vec3_t		localForward, localRight, localUp;
 	qboolean	hitClient = qfalse;
 
-	// derive the right and up vectors from the forward vector, because
-	// the client won't have any other information
-	VectorNormalize2( origin2, localForward );
-	PerpendicularVector( localRight, localForward );
-	CrossProduct( localForward, localRight, localUp );
+	BG_ShotgunAxes( aim, localForward, localRight, localUp );
 
 	// generate the "random" spread pattern
 	for ( i = 0 ; i < DEFAULT_SHOTGUN_COUNT ; i++ ) {
-		r = Q_crandom( &seed ) * DEFAULT_SHOTGUN_SPREAD * 16;
-		u = Q_crandom( &seed ) * DEFAULT_SHOTGUN_SPREAD * 16;
-		VectorMA( origin, 8192 * 16, localForward, end);
-		VectorMA (end, r, localRight, end);
-		VectorMA (end, u, localUp, end);
+		BG_ShotgunPelletEnd( &seed, origin, localForward, localRight, localUp, end );
 		if( ShotgunPellet( origin, end, ent ) && !hitClient ) {
 			hitClient = qtrue;
 			ent->client->accuracy_hits++;
@@ -346,17 +406,17 @@ void ShotgunPattern( vec3_t origin, vec3_t origin2, int seed, gentity_t *ent ) {
 }
 
 
+/*
+======================
+weapon_supershotgun_fire
+
+No blast is sent (MW2's sv_clientSideBullets): every client draws the
+pellets from the fire event. One seed, the shot command's time, makes the
+whole pattern, as MW2's Bullet_Fire seeds once for every pellet.
+======================
+*/
 void weapon_supershotgun_fire (gentity_t *ent) {
-	gentity_t		*tent;
-
-	// send shotgun blast
-	tent = G_TempEntity( muzzle, EV_SHOTGUN );
-	VectorScale( forward, 4096, tent->s.origin2 );
-	SnapVector( tent->s.origin2 );
-	tent->s.eventParm = rand() & 255;		// seed for spread pattern
-	tent->s.otherEntityNum = ent->s.number;
-
-	ShotgunPattern( tent->s.pos.trBase, tent->s.origin2, tent->s.eventParm, ent );
+	ShotgunPattern( muzzle, forward, BG_BulletSeed( ent->client->ps.commandTime ), ent );
 }
 
 
@@ -440,7 +500,9 @@ void weapon_railgun_fire (gentity_t *ent) {
 	vec3_t impactpoint, bouncedir;
 #endif
 	trace_t		trace;
+#ifdef MISSIONPACK
 	gentity_t	*tent;
+#endif
 	gentity_t	*traceEnt;
 	int			damage;
 	int			i;
@@ -507,34 +569,16 @@ void weapon_railgun_fire (gentity_t *ent) {
 		unlinked++;
 	} while ( unlinked < MAX_RAIL_HITS );
 
-	// link back in any entities we unlinked
+	// link back in any entities we unlinked, but not one the beam destroyed
+	// (a Tactical Insertion's damage frees it)
 	for ( i = 0 ; i < unlinked ; i++ ) {
-		trap_LinkEntity( unlinkedEntities[i] );
+		if ( unlinkedEntities[i]->inuse ) {
+			trap_LinkEntity( unlinkedEntities[i] );
+		}
 	}
 
-	// the final trace endpos will be the terminal point of the rail trail
-
-	// snap the endpos to integers to save net bandwidth, but nudged towards the line
-	SnapVectorTowards( trace.endpos, muzzle );
-
-	// send railgun beam effect
-	tent = G_TempEntity( trace.endpos, EV_RAILTRAIL );
-
-	// set player number for custom colors on the railtrail
-	tent->s.clientNum = ent->s.clientNum;
-
-	VectorCopy( muzzle, tent->s.origin2 );
-	// move origin a bit to come closer to the drawn gun muzzle
-	VectorMA( tent->s.origin2, 4, right, tent->s.origin2 );
-	VectorMA( tent->s.origin2, -1, up, tent->s.origin2 );
-
-	// no explosion at end if SURF_NOIMPACT, but still make the trail
-	if ( trace.surfaceFlags & SURF_NOIMPACT ) {
-		tent->s.eventParm = 255;	// don't make the explosion at the end
-	} else {
-		tent->s.eventParm = DirToByte( trace.plane.normal );
-	}
-	tent->s.clientNum = ent->s.clientNum;
+	// No beam or impact is sent (MW2's sv_clientSideBullets): every client
+	// traces the same beam from the fire event and draws it (CG_RailShot).
 
 	// give the shooter a reward sound if they have made two railgun hits in a row
 	if ( hits == 0 ) {
@@ -611,7 +655,10 @@ void Weapon_LightningFire( gentity_t *ent ) {
 #ifdef MISSIONPACK
 	vec3_t impactpoint, bouncedir;
 #endif
-	gentity_t	*traceEnt, *tent;
+	gentity_t	*traceEnt;
+#ifdef MISSIONPACK
+	gentity_t	*tent;
+#endif
 	int			damage, i, passent;
 
 	damage = 8 * s_quadFactor;
@@ -664,16 +711,8 @@ void Weapon_LightningFire( gentity_t *ent ) {
 			G_Damage( traceEnt, ent, ent, forward, tr.endpos, damage, 0, MOD_LIGHTNING);
 		}
 
-		if ( traceEnt->takedamage && traceEnt->client ) {
-			tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
-			tent->s.otherEntityNum = traceEnt->s.number;
-			tent->s.eventParm = DirToByte( tr.plane.normal );
-			tent->s.weapon = ent->s.weapon;
-		} else if ( !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
-			tent = G_TempEntity( tr.endpos, EV_MISSILE_MISS );
-			tent->s.eventParm = DirToByte( tr.plane.normal );
-		}
-
+		// no impact is sent (MW2's sv_clientSideBullets): every client
+		// draws it from the fire event (CG_LightningImpact)
 		break;
 	}
 }
@@ -770,11 +809,8 @@ set muzzle location relative to pivoting eye
 ===============
 */
 void CalcMuzzlePoint ( gentity_t *ent, vec3_t localForward, vec3_t localRight, vec3_t localUp, vec3_t muzzlePoint ) {
-	VectorCopy( ent->s.pos.trBase, muzzlePoint );
-	muzzlePoint[2] += ent->client->ps.viewheight;
-	VectorMA( muzzlePoint, 14, localForward, muzzlePoint );
-	// snap to integer coordinates for more efficient network bandwidth usage
-	SnapVector( muzzlePoint );
+	// snapped to integer coordinates; the clients start their bullets here too
+	BG_ShotMuzzle( ent->s.pos.trBase, ent->client->ps.viewheight, localForward, muzzlePoint );
 }
 
 /*
@@ -785,14 +821,66 @@ set muzzle location relative to pivoting eye
 ===============
 */
 void CalcMuzzlePointOrigin ( gentity_t *ent, vec3_t origin, vec3_t localForward, vec3_t localRight, vec3_t localUp, vec3_t muzzlePoint ) {
-	VectorCopy( ent->s.pos.trBase, muzzlePoint );
-	muzzlePoint[2] += ent->client->ps.viewheight;
-	VectorMA( muzzlePoint, 14, localForward, muzzlePoint );
-	// snap to integer coordinates for more efficient network bandwidth usage
-	SnapVector( muzzlePoint );
+	// snapped to integer coordinates; the clients start their bullets here too
+	BG_ShotMuzzle( ent->s.pos.trBase, ent->client->ps.viewheight, localForward, muzzlePoint );
 }
 
 
+
+/*
+======================================================================
+MELEE / EQUIPMENT
+======================================================================
+*/
+#define	KNIFE_RANGE		64
+#define	KNIFE_DAMAGE	135		// MW2's meleeDamage for every MP gun (weapons/mp/*_mp)
+
+void Weapon_Knife( gentity_t *ent ) {
+	trace_t		tr;
+	vec3_t		end;
+	gentity_t	*tent, *traceEnt;
+
+	VectorMA( muzzle, KNIFE_RANGE, forward, end );
+	trap_Trace( &tr, muzzle, NULL, NULL, end, ent->s.number, MASK_SHOT );
+	if ( tr.surfaceFlags & SURF_NOIMPACT ) {
+		return;
+	}
+
+	traceEnt = &g_entities[ tr.entityNum ];
+	if ( !traceEnt->takedamage ) {
+		return;
+	}
+
+	if ( traceEnt->client ) {
+		tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
+		tent->s.otherEntityNum = traceEnt->s.number;
+		tent->s.eventParm      = DirToByte( tr.plane.normal );
+		tent->s.weapon         = ent->s.weapon;
+	}
+
+	G_Damage( traceEnt, ent, ent, forward, tr.endpos,
+		KNIFE_DAMAGE * s_quadFactor, 0, MOD_GAUNTLET );
+}
+
+/*
+===============
+Weapon_ThrowEquipment
+
+MW2's throw (G_ThrowOffhand): every offhand at its own data's velocity, plus
+the thrower's along it, with what its fuse has left. The start is Peace's
+muzzle point. The flash has no effect yet.
+===============
+*/
+void Weapon_ThrowEquipment( gentity_t *ent ) {
+	gentity_t	*m;
+
+	m = G_ThrowOffhand( ent, ent->s.weapon, muzzle, forward );
+	if ( !m ) {
+		return;
+	}
+	m->damage       *= s_quadFactor;
+	m->splashDamage *= s_quadFactor;
+}
 
 /*
 ===============
@@ -834,18 +922,44 @@ void FireWeapon( gentity_t *ent ) {
 	case WP_GAUNTLET:
 		Weapon_Gauntlet( ent );
 		break;
+	case WP_KNIFE:
+		Weapon_Knife( ent );
+		break;
+	case WP_FRAG:
+	case WP_FLASH:
+	case WP_SEMTEX:
+	case WP_THROWING_KNIFE:
+		Weapon_ThrowEquipment( ent );
+		break;
+	case WP_TACTICAL_INSERTION:
+		// MW2 throws an invisible flare it ignores; the TI is planted at the
+		// owner's last standing spot (monitorTIUse on 'grenade_fire'). The
+		// flare's G_FireGrenade spends the fuse HOLD wrote.
+		G_PlantInsertion( ent );
+		ent->client->ps.grenadeTimeLeft = 0;
+		break;
 	case WP_LIGHTNING:
 		Weapon_LightningFire( ent );
 		break;
+	case WP_G19:
+		Bullet_Fire( ent, G19_DAMAGE, MOD_G19 );
+		break;
 	case WP_SHOTGUN:
+	case WP_MASTERKEY:
 		weapon_supershotgun_fire( ent );
 		break;
 	case WP_MACHINEGUN:
 		if ( g_gametype.integer != GT_TEAM ) {
-			Bullet_Fire( ent, MACHINEGUN_SPREAD, MACHINEGUN_DAMAGE, MOD_MACHINEGUN );
+			Bullet_Fire( ent, MACHINEGUN_DAMAGE, MOD_MACHINEGUN );
 		} else {
-			Bullet_Fire( ent, MACHINEGUN_SPREAD, MACHINEGUN_TEAM_DAMAGE, MOD_MACHINEGUN );
+			Bullet_Fire( ent, MACHINEGUN_TEAM_DAMAGE, MOD_MACHINEGUN );
 		}
+		break;
+	case WP_M16:
+		// m16_shotgun_mp's damage and range falloff, in every game type
+		// (BG_BulletDamage, in Bullet_Fire); the kill is still logged as the
+		// machinegun's.
+		Bullet_Fire( ent, BG_BulletDamage( WP_M16, 0, 0 ), MOD_MACHINEGUN );
 		break;
 	case WP_GRENADE_LAUNCHER:
 		weapon_grenadelauncher_fire( ent );
@@ -858,6 +972,9 @@ void FireWeapon( gentity_t *ent ) {
 		break;
 	case WP_RAILGUN:
 		weapon_railgun_fire( ent );
+		break;
+	case WP_M40A3:
+		Bullet_Fire( ent, 100, MOD_M40A3 );
 		break;
 	case WP_BFG:
 		BFG_Fire( ent );
@@ -873,7 +990,7 @@ void FireWeapon( gentity_t *ent ) {
 		weapon_proxlauncher_fire( ent );
 		break;
 	case WP_CHAINGUN:
-		Bullet_Fire( ent, CHAINGUN_SPREAD, CHAINGUN_DAMAGE, MOD_CHAINGUN );
+		Bullet_Fire( ent, CHAINGUN_DAMAGE, MOD_CHAINGUN );
 		break;
 #endif
 	default:

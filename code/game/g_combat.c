@@ -75,35 +75,13 @@ Toss the weapon and powerups for the killed player
 */
 void TossClientItems( gentity_t *self ) {
 	gitem_t		*item;
-	int			weapon;
 	float		angle;
 	int			i;
 	gentity_t	*drop;
 
-	// drop the weapon if not a gauntlet or machinegun
-	weapon = self->s.weapon;
-
-	// make a special check to see if they are changing to a new
-	// weapon that isn't the mg or gauntlet.  Without this, a client
-	// can pick up a weapon, be killed, and not drop the weapon because
-	// their weapon change hasn't completed yet and they are still holding the MG.
-	if ( weapon == WP_MACHINEGUN || weapon == WP_GRAPPLING_HOOK ) {
-		if ( self->client->ps.weaponstate == WEAPON_DROPPING ) {
-			weapon = self->client->pers.cmd.weapon;
-		}
-		if ( !( self->client->ps.stats[STAT_WEAPONS] & ( 1 << weapon ) ) ) {
-			weapon = WP_NONE;
-		}
-	}
-
-	if ( weapon > WP_MACHINEGUN && weapon != WP_GRAPPLING_HOOK && 
-		self->client->ps.ammo[ weapon ] ) {
-		// find the item type for this weapon
-		item = BG_FindItemForWeapon( weapon );
-
-		// spawn the item
-		Drop_Item( self, item, 0 );
-	}
+	// The held slot owns the gun, even during a holster or a quick action.
+	// Empty magazines still drop; the instance carries its actual reserve.
+	G_DropWeapon(self, self->client->ps.stats[STAT_ACTIVE_SLOT]);
 
 	// drop all the powerups if not in teamplay
 	if ( g_gametype.integer != GT_TEAM ) {
@@ -309,7 +287,9 @@ char	*modNames[] = {
 	"MOD_KAMIKAZE",
 	"MOD_JUICED",
 #endif
-	"MOD_GRAPPLE"
+	"MOD_GRAPPLE",
+	"MOD_M40A3",
+	"MOD_G19"
 };
 
 #ifdef MISSIONPACK
@@ -428,6 +408,194 @@ void CheckAlmostScored( gentity_t *self, gentity_t *attacker ) {
 
 /*
 ==================
+G_DropOffhand
+
+MW2's death drop (5df920, the first thing player_die does, 42bd08): an
+offhand with a fuse in grenadeTimeLeft - from HOLD until the server's throw
+spends it - is fired where its holder dies: from 40 above MW2's feet
+(BG_OFFHAND_DEATH_HEIGHT above Peace's origin), at a random velocity of up to
+160 on each axis and none of the holder's, with the fuse it has left (MW2's
+fuse spends grenadeTimeLeft). A cooked frag that ran out (-1) goes off at
+once. Every class drops: a flash goes off at the body (with no effect yet), a
+Semtex sticks where it lands, a throwing knife falls too slowly to hurt and
+can be picked up. A Tactical Insertion's flare is planted, as monitorTIUse
+plants on its 'grenade_fire', which player_die sends before 'death'. Ammo is
+not touched.
+
+weapon is the offhand: player_die's is the one in hand, and a cook-out's is
+the one its event names (G_GrenadeSuicide). Peace's throw is the release
+command's FireWeapon, so an offhand let go on the command whose own events
+kill its holder before that FireWeapon (a fatal fall's EV_FALL_FAR comes
+first) still has its fuse: that is MW2's death in FIRE before the throw
+(fireDelay), and it is dropped. player_die then leaves the later FireWeapon
+nothing to throw (s.weapon is WP_NONE). With no offhand there is nothing to
+fire and no fuse is kept.
+==================
+*/
+static void G_DropOffhand( gentity_t *self, int weapon ) {
+	gclient_t	*client = self->client;
+	vec3_t		origin, velocity;
+
+	if ( !client || !client->ps.grenadeTimeLeft ) {
+		return;
+	}
+	if ( !BG_OffhandHeldToThrow( weapon ) ) {
+		client->ps.grenadeTimeLeft = 0;
+		return;
+	}
+	if ( weapon == WP_TACTICAL_INSERTION ) {
+		// its flare is never thrown (FireWeapon's case): it is planted
+		G_PlantInsertion( self );
+		client->ps.grenadeTimeLeft = 0;
+		return;
+	}
+	velocity[0] = crandom() * BG_OFFHAND_DEATH_SPEED;
+	velocity[1] = crandom() * BG_OFFHAND_DEATH_SPEED;
+	velocity[2] = crandom() * BG_OFFHAND_DEATH_SPEED;
+	VectorCopy( self->r.currentOrigin, origin );
+	origin[2] += BG_OFFHAND_DEATH_HEIGHT;
+	fire_equipment( self, weapon, origin, velocity );
+}
+
+/*
+==================
+G_GrenadeSuicide
+
+MW2's EV_GRENADE_SUICIDE (ClientEvents 5d6df1): a cooked grenade ran out in
+its holder's hand (pmove's PM_UpdateGrenadeThrow), and the event's parm names
+it (577c37: offHandIndex, which 5d6df1 hands player_die as its weapon).
+Unless in god mode the holder is killed, health and all, as a suicide
+(MOD_SUICIDE, no attacker but themselves - Peace has no throwback to credit),
+and the death drop sets that grenade off at once: its fuse is -1. The drop is
+of the grenade the event names, not of whatever is in hand when the server
+reads it: a later pmove step of the same command may already have ended the
+offhand and brought the gun back, keeping the -1. player_die's own drop then
+finds no fuse. A holder this does not kill - god mode, or a death player_die
+would refuse (S&D between rounds) - keeps their life and the -1; pmove ends
+the offhand on its next step with nothing thrown.
+==================
+*/
+void G_GrenadeSuicide( gentity_t *ent, int weapon ) {
+	if ( !ent->client || ent->health <= 0 || ( ent->flags & FL_GODMODE ) ||
+	     !G_SNDCanDamage( ent ) || level.intermissiontime ) {
+		return;
+	}
+	G_DropOffhand( ent, weapon );
+	ent->client->ps.stats[STAT_HEALTH] = ent->health = 0;
+	player_die( ent, ent, ent, 100000, MOD_SUICIDE );
+}
+
+/*
+==================
+G_GameEndTime, G_IntermissionTime
+
+MW2's endGame holds the scoreboard back for its screens, from the frame the
+game ended (level.intermissionQueued). A game without rounds goes straight to
+displayGameEnd: VICTORY or DEFEAT for roundEndWait( postRoundTime 5, true ),
+which is also how long its final killcam waits (KILLCAM_GAME_DELAY), then the
+killcam, then the scoreboard. S&D's match-winning round shows the round's end
+first (roundEndWait( 4, false ): KILLCAM_MATCH_DELAY), then its killcam, and
+only then VICTORY or DEFEAT for GAME_END_DELAY.
+
+G_GameEndTime is when displayGameEnd begins, G_IntermissionTime when the
+scoreboard may come.
+==================
+*/
+int G_GameEndTime( void ) {
+	int at;
+	if ( g_gametype.integer != GT_SND ) {
+		return level.intermissionQueued;
+	}
+	at = level.intermissionQueued + KILLCAM_MATCH_DELAY;
+	return level.replayEndTime > at ? level.replayEndTime : at;
+}
+
+int G_IntermissionTime( void ) {
+	int at;
+	if ( g_gametype.integer == GT_SND ) {
+		return G_GameEndTime() + GAME_END_DELAY;
+	}
+	at = level.intermissionQueued + KILLCAM_GAME_DELAY;
+	return level.replayEndTime > at ? level.replayEndTime : at;
+}
+
+/*
+=============
+ScoreIsTied
+=============
+*/
+qboolean ScoreIsTied( void ) {
+	int		a, b;
+
+	if ( level.numPlayingClients < 2 ) {
+		return qfalse;
+	}
+	
+	if ( g_gametype.integer >= GT_TEAM ) {
+		return level.teamScores[TEAM_RED] == level.teamScores[TEAM_BLUE];
+	}
+
+	a = level.clients[level.sortedClients[0]].ps.persistant[PERS_SCORE];
+	b = level.clients[level.sortedClients[1]].ps.persistant[PERS_SCORE];
+
+	return a == b;
+}
+
+/*
+=================
+G_ShowGameEnd
+
+MW2's displayGameEnd: VICTORY or DEFEAT to each player. A team game's winner
+is the higher score, anyone else's the top of the ranks; a tie is a draw.
+=================
+*/
+static void G_ShowGameEnd( void ) {
+	int			i;
+	gclient_t	*cl;
+	qboolean	tied = ScoreIsTied();
+	for ( i = 0 ; i < level.maxclients ; i++ ) {
+		const char *text;
+		cl = &level.clients[i];
+		if ( cl->pers.connected != CON_CONNECTED || cl->sess.sessionTeam == TEAM_SPECTATOR ) {
+			continue;
+		}
+		if ( tied ) {
+			text = "Draw";
+		} else if ( g_gametype.integer >= GT_TEAM ) {
+			team_t winner = level.teamScores[TEAM_RED] > level.teamScores[TEAM_BLUE] ? TEAM_RED : TEAM_BLUE;
+			text = cl->sess.sessionTeam == winner ? "Victory" : "Defeat";
+		} else {
+			text = level.numPlayingClients > 0 && level.sortedClients[0] == i ? "Victory" : "Defeat";
+		}
+		trap_SendServerCommand( i, va( "cp \"%s\"", text ) );
+	}
+}
+
+/*
+=================
+G_GameEndDue
+
+MW2's endGame screens over a queued intermission (CheckExitRules): VICTORY or
+DEFEAT goes to each player GAME_END_SPLASH_DELAY into displayGameEnd, and the
+scoreboard may come at G_IntermissionTime. Returns whether it may.
+=================
+*/
+qboolean G_GameEndDue( void ) {
+	int at = G_IntermissionTime();
+#ifdef MISSIONPACK
+	if ( g_singlePlayer.integer && !level.replayEndTime ) {
+		at = level.intermissionQueued + SP_INTERMISSION_DELAY_TIME;
+	}
+#endif
+	if ( !level.gameEndShown && level.time >= G_GameEndTime() + GAME_END_SPLASH_DELAY ) {
+		level.gameEndShown = qtrue;
+		G_ShowGameEnd();
+	}
+	return level.time >= at;
+}
+
+/*
+==================
 player_die
 ==================
 */
@@ -442,6 +610,9 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 	if ( self->client->ps.pm_type == PM_DEAD ) {
 		return;
 	}
+	// Team changes and kill commands must not score another death while a
+	// player is already eliminated or waiting between S&D rounds.
+	if ( g_gametype.integer == GT_SND && !G_SNDCanDamage( self ) ) return;
 
 	if ( level.intermissiontime ) {
 		return;
@@ -462,7 +633,19 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 		self->activator->nextthink = level.time;
 	}
 #endif
+	// MW2 fires a held offhand before anything marks its holder dead.
+	G_DropOffhand( self, self->client->ps.weapon );
 	self->client->ps.pm_type = PM_DEAD;
+	G_SNDClientDied( self );
+	G_SNDRecordKill( self, attacker );
+	// Record before AddScore/CalculateRanks can end a non-round match: the
+	// final killcam below is this kill's.
+	if ( attacker && attacker->client && attacker != self && !OnSameTeam( self, attacker ) &&
+	     attacker->s.number < MAX_CLIENTS && self->s.number < MAX_CLIENTS ) {
+		level.lastKillerNum = attacker->s.number;
+		level.lastVictimNum = self->s.number;
+		level.lastKillTime = level.time;
+	}
 
 	if ( attacker ) {
 		killer = attacker->s.number;
@@ -502,13 +685,31 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 
 	self->client->ps.persistant[PERS_KILLED]++;
 
-	if (attacker && attacker->client) {
+	if ( level.intermissionQueued ) {
+		// MW2's PlayerKilled returns here once the game is postgame
+		// (_damage.gsc:459): a death after the end - a team change, a frag
+		// cooked off in its holder's hand - scores nothing for anyone.
+	} else if (attacker && attacker->client) {
 		attacker->client->lastkilled_client = self->s.number;
 
 		if ( attacker == self || OnSameTeam (self, attacker ) ) {
 			AddScore( attacker, self->r.currentOrigin, -1 );
 		} else {
+			int queued = level.intermissionQueued;
 			AddScore( attacker, self->r.currentOrigin, 1 );
+			// MW2's final killcam belongs to the kill whose score ended the
+			// match (_gamescore.gsc: scoreEndedMatch && event == "kill" sets
+			// finalKill; _damage.gsc starts doFinalKillcam only for it). Here
+			// that is a kill whose AddScore reached a score limit and queued
+			// the intermission (CalculateRanks -> CheckExitRules -> LogExit).
+			// A time or capture limit, or a match S&D ends, shows none: S&D
+			// asks for its own round-winning killcam (SND_EndRound).
+			if ( !queued && level.intermissionQueued && g_gametype.integer != GT_SND &&
+			     level.lastKillTime == level.time && level.lastVictimNum == self->s.number ) {
+				level.replayEndTime = trap_ReplayStart( level.lastKillerNum,
+					level.lastKillTime - KILLCAM_REWIND, level.lastKillTime + KILLCAM_LINGER,
+					level.lastKillTime + KILLCAM_GAME_DELAY );
+			}
 
 			if( meansOfDeath == MOD_GAUNTLET ) {
 				
@@ -543,7 +744,9 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 	}
 
 	// Add team bonuses
-	Team_FragBonuses(self, inflictor, attacker);
+	if ( !level.intermissionQueued ) {
+		Team_FragBonuses(self, inflictor, attacker);
+	}
 
 	// if I committed suicide, the flag does not fall, it returns.
 	if (meansOfDeath == MOD_SUICIDE) {
@@ -813,6 +1016,7 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	if (!targ->takedamage) {
 		return;
 	}
+	if ( !G_SNDCanDamage( targ ) ) return;
 
 	// the intermission has already been qualified for, so don't
 	// allow any extra scoring
@@ -966,11 +1170,10 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 		attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
 	}
 
-	// always give half damage if hurting self
-	// calculated after knockback, so rocket jumping works
-	if ( targ == attacker) {
-		damage *= 0.5;
-	}
+	// A player's own damage is dealt to him whole, as MW2's is: its damage
+	// callback sends it down the enemy's path (_damage.gsc:1112, a teammate
+	// hit needs victim != eAttacker) and CoD4's G_Damage has no scale for
+	// it. Quake 3 halved it here.
 
 	if ( damage < 1 ) {
 		damage = 1;

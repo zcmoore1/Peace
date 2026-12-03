@@ -332,8 +332,14 @@ qboolean	trap_GetUserCmd( int cmdNumber, usercmd_t *ucmd ) {
 	return syscall( CG_GETUSERCMD, cmdNumber, ucmd );
 }
 
-void		trap_SetUserCmdValue( int stateValue, float sensitivityScale ) {
-	syscall( CG_SETUSERCMDVALUE, stateValue, PASSFLOAT(sensitivityScale) );
+void		trap_SetUserCmdValue( int stateValue, float sensitivityScale, float aimFraction ) {
+	syscall( CG_SETUSERCMDVALUE, stateValue, PASSFLOAT(sensitivityScale), PASSFLOAT(aimFraction) );
+}
+
+// Three floats by value in both module types: a QVM's call pushes the same
+// three words (cg_syscalls.asm), so the engine never reads cgame memory for it.
+void		trap_SetUserCmdKickAngles( float pitch, float yaw, float roll ) {
+	syscall( CG_SETUSERCMDKICKANGLES, PASSFLOAT(pitch), PASSFLOAT(yaw), PASSFLOAT(roll) );
 }
 
 void		testPrintInt( char *string, int i ) {
@@ -445,4 +451,16 @@ qboolean trap_GetEntityToken( char *buffer, int bufferSize ) {
 
 qboolean trap_R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	return syscall( CG_R_INPVS, p1, p2 );
+}
+
+qboolean trap_R_BuildModelPose( qhandle_t hModel, int frame, int oldframe, float backlerp, modelPose_t *outPose ) {
+	return syscall( CG_R_BUILDMODELPOSE, hModel, frame, oldframe, PASSFLOAT(backlerp), outPose );
+}
+
+void trap_R_BlendModelPoses( modelPose_t *out, const modelPose_t *a, float weightA, const modelPose_t *b, float weightB ) {
+	syscall( CG_R_BLENDMODELPOSES, out, a, PASSFLOAT(weightA), b, PASSFLOAT(weightB) );
+}
+
+int trap_Key_GetBindingName( const char *binding, qboolean gamepad, char *name, int nameSize ) {
+	return syscall( CG_KEY_GETBINDINGNAME, binding, gamepad, name, nameSize );
 }

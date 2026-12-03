@@ -29,6 +29,12 @@ set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_snapshot.c
     ${SOURCE_DIR}/cgame/cg_view.c
     ${SOURCE_DIR}/cgame/cg_weapons.c
+    ${SOURCE_DIR}/cgame/cg_sights.c
+    ${SOURCE_DIR}/cgame/cg_anim.c
+    ${SOURCE_DIR}/cgame/cg_weappicture.c
+    ${SOURCE_DIR}/cgame/cg_killcam.c
+    ${SOURCE_DIR}/cgame/cg_usehint.c
+    ${SOURCE_DIR}/cgame/cg_kick.c
 )
 
 set(CGAME_BINARY_SOURCES ${SOURCE_DIR}/cgame/cg_syscalls.c)
@@ -54,11 +60,13 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_cmds.c
     ${SOURCE_DIR}/game/g_combat.c
     ${SOURCE_DIR}/game/g_items.c
+    ${SOURCE_DIR}/game/g_insertion.c
     ${SOURCE_DIR}/game/g_mem.c
     ${SOURCE_DIR}/game/g_misc.c
     ${SOURCE_DIR}/game/g_missile.c
     ${SOURCE_DIR}/game/g_mover.c
     ${SOURCE_DIR}/game/g_session.c
+    ${SOURCE_DIR}/game/g_snd.c
     ${SOURCE_DIR}/game/g_spawn.c
     ${SOURCE_DIR}/game/g_svcmds.c
     ${SOURCE_DIR}/game/g_target.c
@@ -87,6 +95,7 @@ set(UI_SOURCES
     ${SOURCE_DIR}/q3_ui/ui_display.c
     ${SOURCE_DIR}/q3_ui/ui_gameinfo.c
     ${SOURCE_DIR}/q3_ui/ui_ingame.c
+    ${SOURCE_DIR}/q3_ui/ui_classes.c
     ${SOURCE_DIR}/q3_ui/ui_loadconfig.c
     ${SOURCE_DIR}/q3_ui/ui_menu.c
     ${SOURCE_DIR}/q3_ui/ui_mfield.c
@@ -119,6 +128,7 @@ set(UI_BINARY_SOURCES ${SOURCE_DIR}/ui/ui_syscalls.c)
 set(UI_QVM_SOURCES ${SOURCE_DIR}/ui/ui_syscalls.asm)
 
 set(GAME_MODULE_SHARED_SOURCES
+    ${SOURCE_DIR}/game/bg_loadout.c
     ${SOURCE_DIR}/qcommon/q_math.c
     ${SOURCE_DIR}/qcommon/q_shared.c
 )

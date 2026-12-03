@@ -233,43 +233,34 @@ int Pickup_Ammo (gentity_t *ent, gentity_t *other)
 
 
 int Pickup_Weapon (gentity_t *ent, gentity_t *other) {
-	int		quantity;
+	playerState_t	*ps = &other->client->ps;
+	int				wep = ent->item->giTag;
+	int				slot;
 
-	if ( ent->count < 0 ) {
-		quantity = 0; // None for you, sir!
-	} else {
-		if ( ent->count ) {
-			quantity = ent->count;
-		} else {
-			quantity = ent->item->quantity;
-		}
-
-		// dropped items and teamplay weapons always have full ammo
-		if ( ! (ent->flags & FL_DROPPED_ITEM) && g_gametype.integer != GT_TEAM ) {
-			// respawning rules
-			// drop the quantity if the already have over the minimum
-			if ( other->client->ps.ammo[ ent->item->giTag ] < quantity ) {
-				quantity = quantity - other->client->ps.ammo[ ent->item->giTag ];
-			} else {
-				quantity = 1;		// only add a single shot
-			}
-		}
+	// Equipment pickups replenish their own count; they cannot replace a gun.
+	if ( BG_IsActionWeapon( wep ) ) {
+		ps->ammo[wep] = wep == WP_KNIFE ? -1 : BG_ClassEquipmentCount( wep );
+		BG_RebuildWeaponMask( ps );
+		return g_weaponRespawn.integer;
 	}
 
-	// add the weapon
-	other->client->ps.stats[STAT_WEAPONS] |= ( 1 << ent->item->giTag );
+	{
+		bg_weaponInstance_t floor, held;
+		if (!BG_WeaponItem(&ent->s, &floor)) return 0;
+		slot = BG_MatchingWeaponSlot(ps, &floor);
+		if (slot < 0) return 0;
+		BG_GetSlot(ps, slot, &held);
+		// Scavenging never reloads the held magazine or changes its chamber.
+		held.reserve = MIN(BG_WeaponMaxReserve(wep), held.reserve + floor.ammo + floor.reserve);
+		held.altReserve = MIN(BG_WeaponMaxReserve(BG_AlternateWeapon(wep)),
+			held.altReserve + floor.altAmmo + floor.altReserve);
+		BG_PutSlot(ps, slot, &held);
+	}
 
-	Add_Ammo( other, ent->item->giTag, quantity );
-
-	if (ent->item->giTag == WP_GRAPPLING_HOOK)
-		other->client->ps.ammo[ent->item->giTag] = -1; // unlimited ammo
-
-	// team deathmatch has slow weapon respawns
 	if ( g_gametype.integer == GT_TEAM ) {
-		return g_weaponTeamRespawn.integer;
+		return g_weaponTeamRespawn.integer ? g_weaponTeamRespawn.integer : -1;
 	}
-
-	return g_weaponRespawn.integer;
+	return g_weaponRespawn.integer ? g_weaponRespawn.integer : -1;
 }
 
 
@@ -377,6 +368,7 @@ void RespawnItem( gentity_t *ent ) {
 	}
 
 	ent->r.contents = CONTENTS_TRIGGER;
+	ent->s.time = level.time;
 	ent->s.eFlags &= ~EF_NODRAW;
 	ent->r.svFlags &= ~SVF_NOCLIENT;
 	trap_LinkEntity (ent);
@@ -423,6 +415,8 @@ void RespawnItem( gentity_t *ent ) {
 Touch_Item
 ===============
 */
+static void G_CompleteItemPickup(gentity_t *ent, gentity_t *other, int respawn, qboolean predict);
+
 void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 	int			respawn;
 	qboolean	predict;
@@ -431,6 +425,12 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 		return;
 	if (other->health < 1)
 		return;		// dead people can't pickup
+	if (!(ent->r.contents & CONTENTS_TRIGGER)) return;
+	if (ent->item->giType == IT_WEAPON) {
+		bg_weaponInstance_t gun;
+		if (!BG_WeaponItem(&ent->s, &gun) || BG_MatchingWeaponSlot(&other->client->ps, &gun) < 0) return;
+		if (ent->s.modelindex2 && ent->s.clientNum == other->s.number && level.time < ent->s.time + BG_PICKUP_OWNER_DELAY) return;
+	}
 
 	// the same pickup rules are used for client side and server side
 	if ( !BG_CanItemBeGrabbed( g_gametype.integer, &ent->s, &other->client->ps ) ) {
@@ -445,7 +445,7 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 	switch( ent->item->giType ) {
 	case IT_WEAPON:
 		respawn = Pickup_Weapon(ent, other);
-//		predict = qfalse;
+		predict = qfalse;
 		break;
 	case IT_AMMO:
 		respawn = Pickup_Ammo(ent, other);
@@ -479,6 +479,10 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 	if ( !respawn ) {
 		return;
 	}
+	G_CompleteItemPickup(ent, other, respawn, predict);
+}
+
+static void G_CompleteItemPickup(gentity_t *ent, gentity_t *other, int respawn, qboolean predict) {
 
 	// play the normal pickup sound
 	if (predict) {
@@ -559,6 +563,360 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 }
 
 
+const entityState_t *G_FindWeaponPickup(gentity_t *player) {
+	const entityState_t *best = NULL;
+	float nearest = BG_PICKUP_RANGE * BG_PICKUP_RANGE + 1;
+	int i;
+	vec3_t eye, end;
+	trace_t trace;
+	playerState_t *ps = &player->client->ps;
+	VectorCopy(ps->origin, eye);
+	eye[2] += ps->viewheight;
+	for (i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *item = &g_entities[i];
+		float distance;
+		if (!item->inuse || !(item->r.contents & CONTENTS_TRIGGER)) continue;
+		distance = BG_WeaponPickupDistance(ps, &item->s, level.time);
+		if (distance < 0 || distance >= nearest) continue;
+		BG_EvaluateTrajectory(&item->s.pos, level.time, end);
+		trap_Trace(&trace, eye, NULL, NULL, end, player->s.number, MASK_SOLID);
+		if (trace.startsolid || trace.fraction < 1.0f) continue;
+		best = &item->s;
+		nearest = distance;
+	}
+	return best;
+}
+
+static qboolean G_IsThrowingKnife(const gentity_t *ent) {
+	return ent->inuse && ent->s.eType == ET_MISSILE && ent->s.weapon == WP_THROWING_KNIFE;
+}
+
+/*
+G_UseScore
+
+MW2's use list score for a usable at origin (5fe7e9-5fea88), before its kind's
+bias: 128 * (1 - dot) + eye distance, the facing from the view. Lowest wins.
+*distance is the eye distance.
+*/
+float G_UseScore(gentity_t *player, const vec3_t origin, float *distance) {
+	playerState_t *ps = &player->client->ps;
+	vec3_t eye, forward, delta;
+	VectorCopy(ps->origin, eye);
+	eye[2] += ps->viewheight;
+	AngleVectors(ps->viewangles, forward, NULL, NULL);
+	VectorSubtract(origin, eye, delta);
+	*distance = VectorNormalize(delta);
+	return 128 * (1 - DotProduct(forward, delta)) + *distance;
+}
+
+/*
+G_FindKnifePickup
+
+MW2's use list for a throwing knife: one moving no faster than
+bg_maxGrenadeIndicatorSpeed, within the eye reach and in sight, for a player
+who carries knives and has room for one more. No owner or team check. A knife
+must first come within the inner radius of the player's feet; one the hint
+already names keeps its place out to the eye reach. The lowest
+128 * (1 - dot) + distance wins.
+*/
+static gentity_t *G_FindKnifePickup(gentity_t *player) {
+	gclient_t *client = player->client;
+	playerState_t *ps = &client->ps;
+	gentity_t *best = NULL;
+	float bestScore = 0;
+	vec3_t eye, origin, delta;
+	trace_t trace;
+	int i;
+	if (client->knifeMax <= 0 || ps->ammo[WP_THROWING_KNIFE] >= client->knifeMax) return NULL;
+	VectorCopy(ps->origin, eye);
+	eye[2] += ps->viewheight;
+	for (i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *knife = &g_entities[i];
+		float distance, score;
+		if (!G_IsThrowingKnife(knife) || VectorLength(knife->s.pos.trDelta) > BG_KNIFE_PICKUP_STILL) continue;
+		BG_EvaluateTrajectory(&knife->s.pos, level.time, origin);
+		VectorSubtract(origin, ps->origin, delta);
+		if (ps->cursorHintEntIndex != i &&
+			delta[0] * delta[0] + delta[1] * delta[1] > BG_KNIFE_PICKUP_RADIUS * BG_KNIFE_PICKUP_RADIUS) continue;
+		score = G_UseScore(player, origin, &distance);
+		if (distance > BG_KNIFE_PICKUP_REACH) continue;
+		trap_Trace(&trace, eye, NULL, NULL, origin, player->s.number, MASK_SOLID);
+		if (trace.startsolid || trace.fraction < 1.0f) continue;
+		if (best && score >= bestScore) continue;
+		best = knife;
+		bestScore = score;
+	}
+	return best;
+}
+
+/*
+G_TakeKnife
+
+MW2's Touch_Item for a knife taken by use: one more knife, the pickup sound,
+and the knife is freed - which empties every use hint naming it (the sea
+lion). The hands are not touched.
+*/
+static void G_TakeKnife(gentity_t *player, gentity_t *knife) {
+	playerState_t *ps = &player->client->ps;
+	ps->ammo[WP_THROWING_KNIFE]++;
+	BG_RebuildWeaponMask(ps);
+	G_AddEvent(player, EV_ITEM_PICKUP, BG_FindItemForWeapon(WP_THROWING_KNIFE) - bg_itemlist);
+	G_LogPrintf("Item: %i %s\n", player->s.number, knife->classname);
+	G_FreeEntity(knife);
+}
+
+/*
+G_HoldTarget
+
+What a use press may latch as MW2's one useHoldEntity: a throwing knife or a
+Tactical Insertion (a floor gun holds through pmove's pickup clock instead).
+*/
+static qboolean G_HoldTarget(const gentity_t *ent) {
+	return G_IsThrowingKnife(ent) || G_IsInsertion(ent);
+}
+
+/*
+G_HoldHinted
+
+Whether the last end-frame's use hint is one of those, by its type: a throwing
+knife (MW2's cursorHint naming a weaponClass 9 missile), or a Tactical
+Insertion its owner may pick up or an enemy smash. A free since then leaves
+the type but empties the index, as MW2's use test asks both (5fe2e3-5fe2f7).
+*/
+static qboolean G_HoldHinted(gentity_t *player) {
+	playerState_t *ps = &player->client->ps;
+	int hint = ps->cursorHintEntIndex;
+	if (hint < MAX_CLIENTS || hint >= ENTITYNUM_MAX_NORMAL) return qfalse;
+	switch (ps->cursorHint) {
+	case CURSOR_HINT_KNIFE:
+		return G_IsThrowingKnife(&g_entities[hint]);
+	case CURSOR_HINT_INSERTION:
+	case CURSOR_HINT_INSERTION_ENEMY:
+		return G_IsInsertion(&g_entities[hint]);
+	default:
+		return qfalse;
+	}
+}
+
+/*
+G_UseSpawnDelayed
+
+MW2's g_useholdspawndelay (Player_ActivateHoldCmd): nothing is used this soon
+after the PLAYER spawned. It is never an item's age. respawnTime is the spawn
+time for as long as the player is alive (ClientSpawn), and the dead use nothing.
+*/
+static qboolean G_UseSpawnDelayed(gentity_t *player) {
+	return level.time - player->client->respawnTime < BG_USE_SPAWN_DELAY;
+}
+
+/*
+G_UseHeld
+
+MW2's Player_ActivateCmd and Player_ActivateHoldCmd for its one hold entity, a
+throwing knife or a Tactical Insertion. A new use press while the hint is one
+takes it as its hold. It is used once the button has been held BG_UseHoldTime
+from the press - at once from +activate, after IW4x's gpad_use_hold_time from
+use/reload - the one hold a floor gun needs too (MW2 runs both through
+ActivateHoldCmd), and the player is BG_USE_SPAWN_DELAY past their spawn.
+However fresh it is, its age is never asked. Released early, a use/reload
+press asks for the reload, as over a floor gun (BG_UpdateActivate). A press made
+while sprinting or with equipment out uses nothing. *held says whether a press
+is the hold's this command. A knife or TI that only becomes the hint during a
+hold for something else takes nothing from it: MW2 holds for what the press
+chose. The use itself: a knife is taken back (with room for it), a TI picked
+up by its owner or smashed by an enemy (G_UseInsertion). Returns whether
+something was used this command.
+*/
+static qboolean G_UseHeld(gentity_t *player, usercmd_t *cmd, qboolean *held) {
+	gclient_t *client = player->client;
+	playerState_t *ps = &client->ps;
+	const int useButtons = BUTTON_USE | BUTTON_USE_RELOAD;
+	int old = client->activate.done ? client->activate.buttons : 0;
+	gentity_t *target;
+	*held = qfalse;
+	if (G_HoldHinted(player) && (cmd->buttons & useButtons & ~old) &&
+		!(ps->pm_flags & PMF_SPRINTING) && !BG_OffhandOut(ps)) {
+		client->useHold = ps->cursorHintEntIndex;
+		client->useHoldSpawn = g_entities[client->useHold].timestamp;
+		client->useHoldStart = level.time;
+	}
+	if (!(cmd->buttons & useButtons) || client->useHold == ENTITYNUM_NONE) {
+		client->useHold = ENTITYNUM_NONE;
+		return qfalse;
+	}
+	target = &g_entities[client->useHold];
+	if (!G_HoldTarget(target) || target->timestamp != client->useHoldSpawn) {
+		client->useHold = ENTITYNUM_NONE;
+		return qfalse;
+	}
+	*held = qtrue;
+	if (G_UseSpawnDelayed(player) || level.time - client->useHoldStart < BG_UseHoldTime(cmd->buttons))
+		return qfalse;
+	client->useHold = ENTITYNUM_NONE;
+	client->activate.hold = qfalse;	// the hold was used: its release is not a reload
+	if (ps->stats[STAT_HEALTH] <= 0) return qfalse;
+	if (G_IsInsertion(target)) return G_UseInsertion(player, target);
+	if (ps->ammo[WP_THROWING_KNIFE] >= client->knifeMax) return qfalse;
+	G_TakeKnife(player, target);
+	return qtrue;
+}
+
+/*
+G_HoldUsable
+
+Whether a use press now is held for something - a throwing knife or Tactical
+Insertion the hint names, else a floor gun in reach - for BG_UpdateActivate.
+*/
+qboolean G_HoldUsable(gentity_t *player) {
+	return G_HoldHinted(player) || G_FindWeaponPickup(player) != NULL;
+}
+
+/*
+G_UseThink
+
+The bomb, the throwing knife or Tactical Insertion, and the floor gun, after a
+command's Pmove. MW2 uses one thing per use/reload press, and the bomb comes
+first: a press at a site or the case is never a floor-gun hold too, and a press
+already used there cannot become one. MW2's use list names one hint, so a
+press on a knife's or a TI's hint is held for it, never the gun. Returns
+whether a press is used at once, for BG_UpdateActivate: the bomb, or a knife
+or TI used on this command (MW2's Player_ActivateCmd returning true), which is
+a use and never a reload even though the freed entity no longer hints by
+then. G_HoldUsable says whether a press is held.
+*/
+qboolean G_UseThink(gentity_t *player, usercmd_t *cmd) {
+	gclient_t *client = player->client;
+	qboolean sndUsable = G_SNDUsable(player);
+	qboolean held = qfalse, used = qfalse;
+	G_SNDUse(player, cmd);
+	if (!sndUsable) used = G_UseHeld(player, cmd, &held);
+	if (sndUsable) client->activate.hold = qfalse;
+	if (client->ps.pickupHeld == 3 &&
+		(sndUsable || held || (client->activate.done && !client->activate.hold)))
+		client->ps.pickupHeld = 2;
+	G_CommitWeaponPickup(player, cmd->buttons);
+	return sndUsable || used;
+}
+
+void G_CommitWeaponPickup(gentity_t *player, int buttons) {
+	playerState_t *ps = &player->client->ps;
+	bg_weaponInstance_t gun;
+	gentity_t *item;
+	int slot;
+	if ((ps->pickupHeld != 1 && ps->pickupHeld != 3) || ps->pickupTime < BG_UseHoldTime(buttons) ||
+		G_UseSpawnDelayed(player)) return;	// the hold runs on until the gate opens
+	ps->pickupHeld = 2;
+	player->client->activate.hold = qfalse; // the hold was used: its release is not a reload
+	if (ps->pickupTarget < MAX_CLIENTS || ps->pickupTarget >= level.num_entities) return;
+	item = &g_entities[ps->pickupTarget];
+	if (!item->inuse || !(item->r.contents & CONTENTS_TRIGGER) ||
+		item->s.time != ps->pickupSerial || G_FindWeaponPickup(player) != &item->s ||
+		!BG_WeaponItem(&item->s, &gun)) return;
+	slot = ps->pickupSlot;
+	if (!G_DropWeapon(player, slot)) return; // no room for the outgoing instance
+	BG_PutSlot(ps, slot, &gun);
+	// A new instance in the slot: the client's selection of it from before
+	// this snapshot names the gun just dropped (BG_SlotCommandCurrent).
+	ps->slotFlags[slot] ^= BG_GUN_GENERATION;
+	if (slot == ps->stats[STAT_ACTIVE_SLOT] && !BG_IsActionWeapon(ps->weapon)) {
+		if (!(ps->stats[STAT_LADDER] & (LADDER_ATTACHED | LADDER_HOLSTER)) &&
+			ps->weaponstate != WEAPON_LADDER) {
+			// MW2's BG_TakePlayerWeapon: the hands are empty until the
+			// client's selection names the new gun. What the old gun was
+			// doing ends with it.
+			ps->weapon = WP_NONE;
+			if (ps->weaponstate != WEAPON_DROPPING) {	// a running drop runs on (MW2's take)
+				ps->weaponstate = WEAPON_READY;
+				ps->weaponTime = 0;
+			}
+			ps->weaponAnimTime = -1;
+			ps->pm_flags &= ~PMF_PENDING_MAG;
+		} else {
+			ps->weapon = BG_ActiveSlotWeapon(ps);
+		}
+	}
+	G_LogPrintf("Item: %i %s\n", player->s.number, item->item->classname);
+	G_CompleteItemPickup(item, player, g_gametype.integer == GT_TEAM ?
+		g_weaponTeamRespawn.integer : g_weaponRespawn.integer, qfalse);
+	ps->pickupTarget = ENTITYNUM_NONE;
+	// MW2's Touch_Item frees the swapped weapon inside the use, before the
+	// end-frame hint pass (a map gun is only hidden to respawn).
+	if (item->flags & FL_DROPPED_ITEM) G_FreeEntity(item);
+}
+
+typedef char cursorHintFitsWire[(CURSOR_HINT_COUNT <= (1 << PS_CURSOR_HINT_BITS)) ? 1 : -1];
+
+/*
+G_UpdateCursorHint
+
+MW2's Player_UpdateCursorHints, once per end-frame: the use hint names the
+usable thing in reach, and is sticky. With nothing usable in reach, while
+sprinting, with equipment out, or dead, it is not written at all, so it keeps
+naming the last thing it named, and spawn leaves it 0. Here only freeing what
+it names (G_ClearCursorHintRefs) turns it into ENTITYNUM_NONE; MW2's pass also
+writes that itself for usables Peace does not have yet. Pmove reads it.
+ps.cursorHint, the hint's type, is not sticky: it is cleared first (4942c8)
+and set only beside a written index (49461f), so it says whether the index can
+be used now. cgame's use prompt draws from it.
+
+MW2's use list ranks by its score, lowest first (G_UseScore and each kind's
+bias, 5fea34-5fea88): a resting throwing knife, a missile (-512), always wins;
+a Tactical Insertion (a scriptmover, -192) and a floor gun are ranked by score,
+so the TI usually but not always beats the gun.
+*/
+void G_UpdateCursorHint(gentity_t *player) {
+	playerState_t *ps = &player->client->ps;
+	const entityState_t *item;
+	gentity_t *knife, *insertion;
+	float insertionScore, distance;
+	vec3_t origin;
+	int type = CURSOR_HINT_WEAPON;
+	ps->cursorHint = CURSOR_HINT_NONE;
+	if (ps->stats[STAT_HEALTH] <= 0 || ps->pm_type != PM_NORMAL ||
+		(ps->pm_flags & PMF_SPRINTING) || BG_OffhandOut(ps)) return;
+	if (G_SNDUsable(player)) {
+		ps->cursorHintEntIndex = ENTITYNUM_WORLD;	// a site or the bomb: never freed
+		ps->cursorHint = CURSOR_HINT_OBJECTIVE;
+		return;
+	}
+	knife = G_FindKnifePickup(player);
+	if (knife) {
+		item = &knife->s;
+		type = CURSOR_HINT_KNIFE;
+	} else {
+		item = G_FindWeaponPickup(player);
+		insertion = G_FindInsertionHint(player, &insertionScore);
+		if (insertion && item) {
+			BG_EvaluateTrajectory(&item->pos, level.time, origin);
+			if (G_UseScore(player, origin, &distance) < insertionScore) insertion = NULL;
+		}
+		if (insertion) {
+			item = &insertion->s;
+			type = G_InsertionHint(player, insertion);
+		}
+	}
+	if (!item) return;
+	ps->cursorHint = type;
+	ps->cursorHintEntIndex = item->number;
+	g_entities[item->number].flags |= FL_CURSOR_HINT;
+}
+
+/*
+G_ClearCursorHintRefs
+
+MW2's G_FreeEntity: freeing an entity some client's use hint names leaves that
+hint naming nothing at all, ENTITYNUM_NONE - not 0, which every life starts on.
+*/
+void G_ClearCursorHintRefs(gentity_t *ent) {
+	int i;
+	if (!(ent->flags & FL_CURSOR_HINT)) return;
+	for (i = 0; i < level.maxclients; i++) {
+		gclient_t *client = g_entities[i].client;
+		if (!g_entities[i].inuse || !client) continue;
+		if (client->ps.cursorHintEntIndex == ent->s.number) client->ps.cursorHintEntIndex = ENTITYNUM_NONE;
+	}
+}
+
 //======================================================================
 
 /*
@@ -631,6 +989,29 @@ gentity_t *Drop_Item( gentity_t *ent, gitem_t *item, float angle ) {
 	velocity[2] += 200 + crandom() * 50;
 	
 	return LaunchItem( item, ent->s.pos.trBase, velocity );
+}
+
+gentity_t *G_DropWeapon(gentity_t *owner, int slot) {
+	bg_weaponInstance_t gun;
+	vec3_t angles, velocity;
+	gentity_t *item;
+	BG_GetSlot(&owner->client->ps, slot, &gun);
+	if (BG_WeaponMagSize(gun.weapon) <= 0 || !G_EntitiesFree()) return NULL;
+	VectorSet(angles, 0, owner->client->ps.viewangles[YAW], 0);
+	AngleVectors(angles, velocity, NULL, NULL);
+	VectorScale(velocity, 110, velocity);
+	velocity[2] = 150;
+	item = LaunchItem(BG_FindItemForWeapon(gun.weapon), owner->client->ps.origin, velocity);
+	item->s.time = level.time;
+	item->s.clientNum = owner->s.number;
+	item->s.generic1 = gun.attachments;
+	item->s.time2 = (gun.ammo & 65535) | ((unsigned int)gun.reserve << 16);
+	item->s.otherEntityNum2 = gun.flags & (BG_GUN_AUTO | BG_GUN_UNCHAMBERED | BG_GUN_ALTERNATE | BG_GUN_ALT_UNCHAMBERED);
+	item->s.weaponAltAmmo = gun.altAmmo;
+	item->s.weaponAltReserve = gun.altReserve;
+	item->s.apos.trType = TR_STATIONARY;
+	VectorSet(item->s.apos.trBase, 0, angles[YAW], 90);
+	return item;
 }
 
 
@@ -1015,4 +1396,3 @@ void G_RunItem( gentity_t *ent ) {
 
 	G_BounceItem( ent, &tr );
 }
-

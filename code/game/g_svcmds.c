@@ -414,6 +414,72 @@ gclient_t	*ClientForString( const char *s ) {
 
 /*
 ===================
+Svcmd_SpawnDummy_f
+
+spawndummy [red|blue]
+
+Spawn a stationary training dummy. It acts as a full player client (takes
+damage, dies, respawns) but all input is zeroed so it never moves or shoots.
+Needs no bot AI and no .aas file, so it works on any map.
+
+In team games it joins the given team, or the smaller one. That is what makes
+Search & Destroy testable alone: a round needs someone on both teams, so join
+one and spawndummy the other.
+===================
+*/
+void Svcmd_SpawnDummy_f( void ) {
+	int		clientNum;
+	char	userinfo[MAX_INFO_STRING];
+	char	team[MAX_TOKEN_CHARS];
+
+	clientNum = trap_BotAllocateClient();
+	if ( clientNum == -1 ) {
+		G_Printf( S_COLOR_RED "spawndummy: no free client slots (raise sv_maxclients).\n" );
+		return;
+	}
+
+	userinfo[0] = '\0';
+	Info_SetValueForKey( userinfo, "name",            "MNACulate" );
+	Info_SetValueForKey( userinfo, "rate",            "25000" );
+	Info_SetValueForKey( userinfo, "snaps",           "20" );
+	Info_SetValueForKey( userinfo, "skill",           "1" );
+	Info_SetValueForKey( userinfo, "model",           "sarge/default" );
+	Info_SetValueForKey( userinfo, "team_model",      "sarge/default" );
+	Info_SetValueForKey( userinfo, "headmodel",       "sarge/default" );
+	Info_SetValueForKey( userinfo, "team_headmodel",  "sarge/default" );
+	Info_SetValueForKey( userinfo, "sex",             "male" );
+	Info_SetValueForKey( userinfo, "color1",          "4" );
+	Info_SetValueForKey( userinfo, "color2",          "5" );
+	Info_SetValueForKey( userinfo, "characterfile",   "bots/default_c.c" );
+	Info_SetValueForKey( userinfo, "teamoverlay",     "0" );
+	Info_SetValueForKey( userinfo, "peace_dummy",     "1" );
+
+	// Same team rule as G_AddBot: as asked, else the smaller team.
+	trap_Argv( 1, team, sizeof( team ) );
+	if ( g_gametype.integer >= GT_TEAM ) {
+		if ( Q_stricmp( team, "red" ) && Q_stricmp( team, "blue" ) ) {
+			Q_strncpyz( team, PickTeam( clientNum ) == TEAM_RED ? "red" : "blue", sizeof( team ) );
+		}
+		Info_SetValueForKey( userinfo, "teampref", team );	// what G_InitSessionData reads
+	}
+
+	trap_SetUserinfo( clientNum, userinfo );
+
+	if ( ClientConnect( clientNum, qtrue, qtrue ) ) {
+		trap_BotFreeClient( clientNum );
+		G_Printf( S_COLOR_RED "spawndummy: client connect failed.\n" );
+		return;
+	}
+
+	ClientBegin( clientNum );
+
+	G_Printf( "Training dummy spawned as client %i%s%s.\n", clientNum,
+		g_gametype.integer >= GT_TEAM ? " on " : "",
+		g_gametype.integer >= GT_TEAM ? team : "" );
+}
+
+/*
+===================
 Svcmd_ForceTeam_f
 
 forceteam <player> <team>
@@ -455,6 +521,11 @@ qboolean	ConsoleCommand( void ) {
 
 	if ( Q_stricmp (cmd, "entitylist") == 0 ) {
 		Svcmd_EntityList_f();
+		return qtrue;
+	}
+
+	if ( Q_stricmp (cmd, "spawndummy") == 0 ) {
+		Svcmd_SpawnDummy_f();
 		return qtrue;
 	}
 

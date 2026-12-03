@@ -12,13 +12,16 @@ set(CLIENT_SOURCES
     ${SOURCE_DIR}/client/cl_cgame.c
     ${SOURCE_DIR}/client/cl_cin.c
     ${SOURCE_DIR}/client/cl_console.c
+    ${SOURCE_DIR}/client/cl_gamepadaim.c
     ${SOURCE_DIR}/client/cl_input.c
     ${SOURCE_DIR}/client/cl_keys.c
     ${SOURCE_DIR}/client/cl_main.c
     ${SOURCE_DIR}/client/cl_net_chan.c
     ${SOURCE_DIR}/client/cl_parse.c
     ${SOURCE_DIR}/client/cl_scrn.c
+    ${SOURCE_DIR}/client/cl_timedelta.c
     ${SOURCE_DIR}/client/cl_ui.c
+    ${SOURCE_DIR}/client/cl_vm.c
     ${SOURCE_DIR}/client/cl_avi.c
     ${SOURCE_DIR}/client/libmumblelink.c
     ${SOURCE_DIR}/client/snd_altivec.c

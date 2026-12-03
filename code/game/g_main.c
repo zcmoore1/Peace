@@ -138,7 +138,7 @@ static cvarTable_t		gameCvarTable[] = {
 
 	{ &g_dedicated, "dedicated", "0", 0, 0, qfalse  },
 
-	{ &g_speed, "g_speed", "320", 0, 0, qtrue  },
+	{ &g_speed, "g_speed", XSTRING(BG_PLAYER_SPEED), 0, 0, qtrue  },	// MW2's 190
 	{ &g_gravity, "g_gravity", "800", 0, 0, qtrue  },
 	{ &g_knockback, "g_knockback", "1000", 0, 0, qtrue  },
 	{ &g_quadfactor, "g_quadfactor", "3", 0, 0, qtrue  },
@@ -480,9 +480,12 @@ void G_InitGame( int levelTime, int randomSeed, int restart ) {
 	InitBodyQue();
 
 	ClearRegisteredItems();
+	G_SNDInit();
+	trap_ReplayReset( qtrue );
 
 	// parse the key/value pairs and spawn gentities
 	G_SpawnEntitiesFromString();
+	G_SNDMapReady();
 
 	// general initialization
 	G_FindTeams();
@@ -1152,6 +1155,14 @@ void LogExit( const char *string ) {
 	G_LogPrintf( "Exit: %s\n", string );
 
 	level.intermissionQueued = level.time;
+	level.gameEndShown = qfalse;
+
+	// No killcam is chosen here. S&D has already selected its round-winning
+	// kill and the match-winning round reuses that playback; elsewhere the
+	// kill whose score ended the match asks for MW2's final killcam itself
+	// (player_die), so a time or capture limit never replays an earlier kill.
+	// Every player keeps control until ROUNDEND_FREEZE_DELAY after this frame
+	// (ClientThink_real), with damage already off (G_Damage).
 
 	// this will keep the clients from playing any voice sounds
 	// that will get cut off when the queued intermission starts
@@ -1304,28 +1315,6 @@ void CheckIntermissionExit( void ) {
 }
 
 /*
-=============
-ScoreIsTied
-=============
-*/
-qboolean ScoreIsTied( void ) {
-	int		a, b;
-
-	if ( level.numPlayingClients < 2 ) {
-		return qfalse;
-	}
-	
-	if ( g_gametype.integer >= GT_TEAM ) {
-		return level.teamScores[TEAM_RED] == level.teamScores[TEAM_BLUE];
-	}
-
-	a = level.clients[level.sortedClients[0]].ps.persistant[PERS_SCORE];
-	b = level.clients[level.sortedClients[1]].ps.persistant[PERS_SCORE];
-
-	return a == b;
-}
-
-/*
 =================
 CheckExitRules
 
@@ -1345,20 +1334,20 @@ void CheckExitRules( void ) {
 	}
 
 	if ( level.intermissionQueued ) {
-#ifdef MISSIONPACK
-		int time = (g_singlePlayer.integer) ? SP_INTERMISSION_DELAY_TIME : INTERMISSION_DELAY_TIME;
-		if ( level.time - level.intermissionQueued >= time ) {
+		// MW2's endGame holds the scoreboard back for its screens and its
+		// final killcam (G_IntermissionTime), with VICTORY or DEFEAT shown
+		// when displayGameEnd begins. Until the scoreboard everyone alive is
+		// frozen where they stand from ROUNDEND_FREEZE_DELAY on (ClientEndFrame).
+		if ( G_GameEndDue() ) {
 			level.intermissionQueued = 0;
+			level.replayEndTime = 0;
 			BeginIntermission();
 		}
-#else
-		if ( level.time - level.intermissionQueued >= INTERMISSION_DELAY_TIME ) {
-			level.intermissionQueued = 0;
-			BeginIntermission();
-		}
-#endif
 		return;
 	}
+
+	// S&D owns round wins and the match limit, not frag/capture/map timers.
+	if ( g_gametype.integer == GT_SND ) return;
 
 	// check for sudden death
 	if ( ScoreIsTied() ) {
@@ -1458,6 +1447,7 @@ Once a frame, check for changes in tournement player state
 =============
 */
 void CheckTournament( void ) {
+	if ( g_gametype.integer == GT_SND ) return;
 	// check because we run 3 game frames before calling Connect and/or ClientBegin
 	// for clients on a map_restart
 	if ( level.numPlayingClients == 0 ) {
@@ -1807,16 +1797,13 @@ void G_RunFrame( int levelTime ) {
 			continue;
 		}
 
+		G_AgeEntityEvents( ent );
+
 		// clear events that are too old
 		if ( level.time - ent->eventTime > EVENT_VALID_MSEC ) {
-			if ( ent->s.event ) {
-				ent->s.event = 0;	// &= EV_EVENT_BITS;
-				if ( ent->client ) {
-					ent->client->ps.externalEvent = 0;
-					// predicted events should never be set to zero
-					//ent->client->ps.events[0] = 0;
-					//ent->client->ps.events[1] = 0;
-				}
+			if ( ent->client ) {
+				ent->client->ps.externalEvent = 0;
+				// predicted events should never be set to zero
 			}
 			if ( ent->freeAfterEvent ) {
 				// tempEntities or dropped items completely go away after their event
@@ -1860,6 +1847,8 @@ void G_RunFrame( int levelTime ) {
 
 		G_RunThink( ent );
 	}
+
+	G_SNDRunFrame();
 
 	// perform final fixups on the players
 	ent = &g_entities[0];

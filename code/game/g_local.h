@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define FL_NO_BOTS				0x00002000	// spawn point not for bot use
 #define FL_NO_HUMANS			0x00004000	// spawn point just for bots
 #define FL_FORCE_GESTURE		0x00008000	// force gesture on client
+#define FL_CURSOR_HINT			0x00010000	// some client's use hint has named it (MW2's 0x200000)
 
 // movers are things like doors, plats, buttons, etc
 typedef enum {
@@ -92,6 +93,8 @@ struct gentity_s {
 	int			freetime;			// level.time when the object was freed
 	
 	int			eventTime;			// events will be cleared EVENT_VALID_MSEC after set
+	int			eventRingSequence;	// s.eventSequence G_AgeEntityEvents last stamped
+	int			eventRingTime[MAX_ENTITY_EVENTS];	// when each ring slot was filled
 	qboolean	freeAfterEvent;
 	qboolean	unlinkAfterEvent;
 
@@ -155,6 +158,13 @@ struct gentity_s {
 
 	gentity_t	*chain;
 	gentity_t	*enemy;
+	// Server-only stuck projectile carrier (enemy) identity. Do not follow a
+	// recycled mover, a respawned player, or a new connection in the same slot.
+	// ownerConnect is the thrower's pers.enterTime (a Semtex's kill credit, a
+	// Tactical Insertion's owner), so a new connection in the slot is not them.
+	int hostFreeTime, hostSpawn, hostConnect, ownerConnect;
+	vec3_t		hostForward;	// a carried missile's facing in its host's axis
+	int			restNum;		// what a stopped knife rests on (MW2's missile groundEntityNum)
 	gentity_t	*activator;
 	gentity_t	*teamchain;		// next entity in team
 	gentity_t	*teammaster;	// master of the team
@@ -236,6 +246,7 @@ typedef struct {
 	clientConnected_t	connected;	
 	usercmd_t	cmd;				// we would lose angles if not persistant
 	qboolean	localClient;		// true if "ip" info key is "localhost"
+	qboolean	isDummy;			// connection identity; survives ClientSpawn
 	qboolean	initialSpawn;		// the first spawn should be at a cool location
 	qboolean	predictItemPickup;	// based on cg_predictItems userinfo
 	qboolean	pmoveFixed;			//
@@ -246,6 +257,9 @@ typedef struct {
 	int			voteCount;			// to prevent people from constantly calling votes
 	int			teamVoteCount;		// to prevent people from constantly calling votes
 	qboolean	teamInfo;			// send team overlay updates?
+	int			selectedClass;		// index into bg_classes, applied at spawn
+	bg_class_t  selectedLoadout;     // validated definition, applied only at spawn
+	char        loadoutUserinfo[BG_CLASS_STRING_SIZE];
 } clientPersistant_t;
 
 
@@ -269,6 +283,16 @@ struct gclient_s {
 	int			buttons;
 	int			oldbuttons;
 	int			latched_buttons;
+	bg_activate_t	activate;		// MW2's use and use/reload history (BG_UpdateActivate)
+	int				knifeMax;		// throwing knives this life started with: a pickup's room
+	int				useHold;		// MW2's useHoldEntity: the knife or Tactical Insertion a held use is taking
+	int				useHoldSpawn;	// its timestamp, so a reused entity number is not it
+	int				useHoldStart;	// MW2's useHoldTime: when the press latched it
+	// MW2's TISpawnPosition: this life's last standing spot a player could
+	// spawn on (G_InsertionSample). Cleared with the rest of this struct by
+	// every spawn, so a life that never had one plants nothing.
+	qboolean		insertionSpotValid;
+	vec3_t			insertionSpot;
 
 	vec3_t		oldOrigin;
 
@@ -291,7 +315,8 @@ struct gclient_s {
 	int			lasthurt_mod;		// type of damage the client did
 
 	// timers
-	int			respawnTime;		// can respawn when time > this, force after g_forcerespwan
+	int			respawnTime;		// can respawn when time > this, force after g_forcerespwan;
+									// while alive, the spawn time (BG_USE_SPAWN_DELAY)
 	int			inactivityTime;		// kick players when time > this
 	qboolean	inactivityWarning;	// qtrue if the five seoond warning has been given
 	int			rewardTime;			// clear the EF_AWARD_IMPRESSIVE, etc when time > this
@@ -387,6 +412,15 @@ typedef struct {
 	int			numSpawnVarChars;
 	char		spawnVarChars[MAX_SPAWN_VARS_CHARS];
 
+	// final killcam state - the kill that ended the match, replayed before
+	// intermission. lastKill* are updated on every player-vs-player frag so
+	// that whichever kill triggers LogExit is the one we replay.
+	int			lastKillerNum;			// client number of the most recent killer
+	int			lastVictimNum;			// client number of the most recent victim
+	int			lastKillTime;			// level.time of the most recent kill
+	int			replayEndTime;			// shared lobby replay deadline, 0 when absent
+	qboolean	gameEndShown;			// VICTORY / DEFEAT has been sent for the queued intermission
+
 	// intermission state
 	int			intermissionQueued;		// intermission was qualified, but
 										// wait INTERMISSION_DELAY_TIME before
@@ -413,6 +447,28 @@ typedef struct {
 //
 // g_spawn.c
 //
+void G_SNDInit( void );
+void LogExit( const char *string );
+void G_SNDMapReady( void );
+void G_SNDRunFrame( void );
+void SP_peace_bombsite( gentity_t *ent );
+qboolean G_SNDWaitForRound( gentity_t *ent );
+void G_SNDClientSpawned( gentity_t *ent );
+void G_SNDClientDied( gentity_t *ent );
+void G_SNDRecordKill( gentity_t *victim, gentity_t *attacker );
+qboolean G_SNDClientThink( gentity_t *ent, usercmd_t *cmd );
+qboolean G_SNDFrozen( gentity_t *ent );
+int G_GameEndTime( void );
+int G_IntermissionTime( void );
+qboolean G_GameEndDue( void );
+qboolean ScoreIsTied( void );
+qboolean G_SNDClientEndFrame( gentity_t *ent );
+qboolean G_SNDUse( gentity_t *ent, usercmd_t *cmd );
+qboolean G_SNDUsable( gentity_t *ent );
+qboolean G_SNDCanDamage( gentity_t *ent );
+qboolean G_SNDCanRespawn( void );
+team_t G_SNDSpawnTeam( team_t team );
+
 qboolean	G_SpawnString( const char *key, const char *defaultString, char **out );
 // spawn string returns a temporary reference, you must CopyString() if you want to keep it
 qboolean	G_SpawnFloat( const char *key, const char *defaultString, float *out );
@@ -441,6 +497,14 @@ void UseHoldableItem( gentity_t *ent );
 void PrecacheItem (gitem_t *it);
 gentity_t *Drop_Item( gentity_t *ent, gitem_t *item, float angle );
 gentity_t *LaunchItem( gitem_t *item, vec3_t origin, vec3_t velocity );
+gentity_t *G_DropWeapon(gentity_t *owner, int slot);
+const entityState_t *G_FindWeaponPickup(gentity_t *player);
+void G_CommitWeaponPickup(gentity_t *player, int buttons);
+void G_UpdateCursorHint(gentity_t *player);
+void G_ClearCursorHintRefs(gentity_t *ent);
+qboolean G_UseThink(gentity_t *player, usercmd_t *cmd);
+qboolean G_HoldUsable(gentity_t *player);
+float G_UseScore(gentity_t *player, const vec3_t origin, float *distance);
 void SetRespawn (gentity_t *ent, float delay);
 void G_SpawnItem (gentity_t *ent, gitem_t *item);
 void FinishSpawningItem( gentity_t *ent );
@@ -481,6 +545,8 @@ float vectoyaw( const vec3_t vec );
 
 void G_AddPredictableEvent( gentity_t *ent, int event, int eventParm );
 void G_AddEvent( gentity_t *ent, int event, int eventParm );
+void G_AgeEntityEvents( gentity_t *ent );
+void G_ClearEntityEvents( gentity_t *ent );
 void G_SetOrigin( gentity_t *ent, vec3_t origin );
 void AddRemap(const char *oldShader, const char *newShader, float timeOffset);
 const char *BuildShaderStateConfig( void );
@@ -494,6 +560,7 @@ qboolean G_RadiusDamage (vec3_t origin, gentity_t *attacker, float damage, float
 int G_InvulnerabilityEffect( gentity_t *targ, vec3_t dir, vec3_t point, vec3_t impactpoint, vec3_t bouncedir );
 void body_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int meansOfDeath );
 void TossClientItems( gentity_t *self );
+void G_GrenadeSuicide( gentity_t *ent, int weapon );
 #ifdef MISSIONPACK
 void TossClientPersistantPowerups( gentity_t *self );
 #endif
@@ -515,6 +582,25 @@ void G_RunMissile( gentity_t *ent );
 
 gentity_t *fire_plasma (gentity_t *self, vec3_t start, vec3_t aimdir);
 gentity_t *fire_grenade (gentity_t *self, vec3_t start, vec3_t aimdir);
+gentity_t *fire_semtex (gentity_t *self, vec3_t start, vec3_t velocity);
+gentity_t *fire_throwingknife (gentity_t *self, vec3_t start, vec3_t velocity);
+gentity_t *fire_equipment (gentity_t *self, int weapon, vec3_t start, vec3_t velocity);
+gentity_t *G_ThrowOffhand (gentity_t *self, int weapon, vec3_t start, const vec3_t forward);
+void G_MoveCarriedMissiles( gentity_t *from, gentity_t *to );
+
+//
+// g_insertion.c: MW2's Tactical Insertion
+//
+qboolean G_IsInsertion( const gentity_t *ent );
+gentity_t *G_InsertionOwner( const gentity_t *ti );
+gentity_t *G_FindInsertion( gentity_t *player );
+void G_InsertionSample( gentity_t *player );
+gentity_t *G_PlantInsertion( gentity_t *player );
+void G_FreeInsertion( gentity_t *player );
+qboolean G_InsertionSpawn( gentity_t *player, vec3_t origin, vec3_t angles );
+int G_InsertionHint( gentity_t *player, const gentity_t *ti );
+gentity_t *G_FindInsertionHint( gentity_t *player, float *score );
+qboolean G_UseInsertion( gentity_t *player, gentity_t *ti );
 gentity_t *fire_rocket (gentity_t *self, vec3_t start, vec3_t dir);
 gentity_t *fire_bfg (gentity_t *self, vec3_t start, vec3_t dir);
 gentity_t *fire_grapple (gentity_t *self, vec3_t start, vec3_t dir);
@@ -586,6 +672,8 @@ qboolean G_FilterPacket (char *from);
 // g_weapon.c
 //
 void FireWeapon( gentity_t *ent );
+// a bullet's or a pellet's damage trace: the boxes, then the bullet-only hit volumes (BG_PlayerHitVolumes)
+void G_ShotTrace( trace_t *tr, const vec3_t start, const vec3_t end, int passent );
 #ifdef MISSIONPACK
 void G_StartKamikaze( gentity_t *ent );
 #endif
@@ -747,6 +835,8 @@ extern	vmCvar_t	g_proxMineTimeout;
 extern	vmCvar_t	g_localTeamPref;
 
 void	trap_Print( const char *text );
+void trap_ReplayReset( qboolean enabled );
+int trap_ReplayStart( int clientNum, int fromTime, int toTime, int beginTime );
 void	trap_Error( const char *text ) Q_NO_RETURN;
 int		trap_Milliseconds( void );
 int	trap_RealTime( qtime_t *qtime );
@@ -950,4 +1040,3 @@ void	trap_BotResetWeaponState(int weaponstate);
 int		trap_GeneticParentsAndChildSelection(int numranks, float *ranks, int *parent1, int *parent2, int *child);
 
 void	trap_SnapVector( float *v );
-

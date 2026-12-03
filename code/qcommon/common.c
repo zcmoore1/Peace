@@ -32,7 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 int demo_protocols[] =
-{ 67, 66, 0 };
+{ 0 }; // Current Peace protocol only; old playerstate layouts cannot be decoded safely.
 
 #define MAX_NUM_ARGVS	50
 
@@ -205,11 +205,13 @@ void QDECL Com_Printf( const char *fmt, ... ) {
 			time( &aclock );
 			newtime = localtime( &aclock );
 
-			logfile = FS_FOpenFileWrite_HomeData( "qconsole.log" );
-			
+			// APPEND, not truncate. Truncating means relaunching to try again
+			// destroys the log of the crash you were trying to diagnose.
+			logfile = FS_FOpenFileAppend_HomeData( "qconsole.log" );
+
 			if(logfile)
 			{
-				Com_Printf( "logfile opened on %s\n", asctime( newtime ) );
+				Com_Printf( "\n===== session started %s", asctime( newtime ) );
 			
 				if ( com_logfile->integer > 1 )
 				{
@@ -2757,7 +2759,14 @@ void Com_Init( char *commandLine ) {
 #endif
 	com_blood = Cvar_Get ("com_blood", "1", CVAR_ARCHIVE);
 
-	com_logfile = Cvar_Get ("logfile", "0", CVAR_TEMP );
+	// Default 2, not 0. 2 forces an unbuffered write per line so the log
+	// survives a hard crash - 1 buffers and loses exactly the lines that
+	// explain it. Defaulted here rather than left to autoexec so anything that
+	// dies BEFORE the configs run is still captured.
+	// Startup cinematics (id logo + intro). Off for Peace - see Com_Init.
+	Cvar_Get( "com_playIntro", "0", CVAR_ARCHIVE );
+
+	com_logfile = Cvar_Get ("logfile", "2", CVAR_TEMP );
 
 	com_timescale = Cvar_Get ("timescale", "1", CVAR_CHEAT | CVAR_SYSTEMINFO );
 	com_fixedtime = Cvar_Get ("fixedtime", "0", CVAR_CHEAT);
@@ -2829,7 +2838,11 @@ void Com_Init( char *commandLine ) {
 	// add + commands from command line
 	if ( !Com_AddStartupCommands() ) {
 		// if the user didn't give any commands, run default action
-		if ( !com_dedicated->integer ) {
+		if ( !com_dedicated->integer && Cvar_VariableIntegerValue( "com_playIntro" ) ) {
+			// Off by default in Peace. The id logo played unconditionally - no
+			// cvar gated it, only the intro had com_introplayed - so there was
+			// no way to silence it from a config. It is also the wrong logo for
+			// a total conversion. Set com_playIntro 1 to get both back.
 #ifdef CINEMATICS_LOGO
 			Cbuf_AddText ("cinematic " CINEMATICS_LOGO "\n");
 #endif
@@ -3163,6 +3176,11 @@ void Com_Frame( void ) {
 	IN_Frame();
 
 	lastTime = com_frameTime;
+#ifndef DEDICATED
+	// the snapshots last frame's SV_Frame made for the local client are read
+	// now, ahead of this frame's server packets (see below)
+	NET_ReleaseLoopPackets( NS_CLIENT );
+#endif
 	com_frameTime = Com_EventLoop();
 	
 	msec = com_frameTime - lastTime;
@@ -3184,6 +3202,21 @@ void Com_Frame( void ) {
 	if ( com_speeds->integer ) {
 		timeBeforeServer = Sys_Milliseconds ();
 	}
+
+#ifndef DEDICATED
+	// A host reads its own server's snapshots a frame late, as MW2's does.
+	// MW2 runs its server in a thread of its own: its SV_Frame (0x627610)
+	// only adds msec to the residual and, at 50ms, signals the thread
+	// (0x627695) and returns without waiting for it. The thread (0x627040)
+	// then reads the clients' packets (0x458160), runs the game frame
+	// (0x415cd0) and sends the snapshots (0x4517b0), while the main thread
+	// goes straight on to its second event loop (0x47dfc6) and the client
+	// frame (0x47dfe1). So the host reads each snapshot in the next frame's
+	// event loop (0x47dd80), and predicts from a base one frame older.
+	// Hold what SV_Frame sends the local client until then; everything else
+	// in the loopback, and every other packet, keeps its timing.
+	NET_HoldLoopPackets( NS_CLIENT );
+#endif
 
 	SV_Frame( msec );
 
@@ -3207,7 +3240,8 @@ void Com_Frame( void ) {
 	//
 	//
 	// run event loop a second time to get server to client packets
-	// without a frame of latency
+	// without a frame of latency: the server's answers to the packets the
+	// first loop gave it. This frame's snapshots wait for the next frame.
 	//
 	if ( com_speeds->integer ) {
 		timeBeforeEvents = Sys_Milliseconds ();

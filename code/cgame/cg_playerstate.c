@@ -55,6 +55,7 @@ void CG_CheckAmmo( void ) {
 		case WP_GRENADE_LAUNCHER:
 		case WP_RAILGUN:
 		case WP_SHOTGUN:
+		case WP_MASTERKEY:
 #ifdef MISSIONPACK
 		case WP_PROX_LAUNCHER:
 #endif
@@ -197,9 +198,17 @@ void CG_Respawn( void ) {
 
 	// display weapons available
 	cg.weaponSelectTime = cg.time;
+	// A new life inherits no Y lockout from the last one's empty gun. MW2's
+	// is written only by its out-of-ammo change (0x5A0865), which a dead
+	// player never reaches (0x5A07E7), and no MW2 life starts within 750ms
+	// of a death, so this changes nothing MW2 could show.
+	cg.weaponForcedSelectTime = 0;
 
 	// select the weapon the server says we are using
 	cg.weaponSelect = cg.snap->ps.weapon;
+	cg.weaponSelectSlot = cg.snap->ps.stats[STAT_ACTIVE_SLOT];
+	cg.weaponSelectAlternate = !!(cg.snap->ps.slotFlags[cg.weaponSelectSlot] & BG_GUN_ALTERNATE);
+	cg.weaponSelectGeneration = cg.snap->ps.slotFlags[cg.weaponSelectSlot] & BG_GUN_GENERATION;
 }
 
 extern char *eventnames[];
@@ -233,7 +242,10 @@ void CG_CheckPlayerstateEvents( playerState_t *ps, playerState_t *ops ) {
 			event = ps->events[ i & (MAX_PS_EVENTS-1) ];
 			cent->currentState.event = event;
 			cent->currentState.eventParm = ps->eventParms[ i & (MAX_PS_EVENTS-1) ];
+			cg.eventPlayerState = ps;
+			cg.eventPlayerSequence = i;
 			CG_EntityEvent( cent, cent->lerpOrigin );
+			cg.eventPlayerState = NULL;
 
 			cg.predictableEvents[ i & (MAX_PREDICTED_EVENTS-1) ] = event;
 
@@ -266,7 +278,10 @@ void CG_CheckChangedPredictableEvents( playerState_t *ps ) {
 				event = ps->events[ i & (MAX_PS_EVENTS-1) ];
 				cent->currentState.event = event;
 				cent->currentState.eventParm = ps->eventParms[ i & (MAX_PS_EVENTS-1) ];
+				cg.eventPlayerState = ps;
+				cg.eventPlayerSequence = i;
 				CG_EntityEvent( cent, cent->lerpOrigin );
+				cg.eventPlayerState = NULL;
 
 				cg.predictableEvents[ i & (MAX_PREDICTED_EVENTS-1) ] = event;
 
@@ -517,7 +532,7 @@ void CG_TransitionPlayerState( playerState_t *ps, playerState_t *ops ) {
 		cg.mapRestart = qfalse;
 	}
 
-	if ( cg.snap->ps.pm_type != PM_INTERMISSION 
+	if ( !CG_Killcam_Active() && cg.snap->ps.pm_type != PM_INTERMISSION
 		&& ps->persistant[PERS_TEAM] != TEAM_SPECTATOR ) {
 		CG_CheckLocalSounds( ps, ops );
 	}
@@ -528,10 +543,8 @@ void CG_TransitionPlayerState( playerState_t *ps, playerState_t *ops ) {
 	// run events
 	CG_CheckPlayerstateEvents( ps, ops );
 
-	// smooth the ducking viewheight change
-	if ( ps->viewheight != ops->viewheight ) {
-		cg.duckChange = ps->viewheight - ops->viewheight;
-		cg.duckTime = cg.time;
-	}
+	// The eye needs no smoothing here: pmove moves it along MW2's curve every
+	// command (PM_ViewHeightAdjust), and an unpredicted view lerps it between
+	// snapshots (CG_InterpolatePlayerState).
 }
 

@@ -51,6 +51,10 @@ void CG_PositionEntityOnTag( refEntity_t *entity, const refEntity_t *parent,
 	// had to cast away the const to avoid compiler problems...
 	MatrixMultiply( lerped.axis, ((refEntity_t *)parent)->axis, entity->axis );
 	entity->backlerp = parent->backlerp;
+	// a parent's scale reaches everything on its tags (cg_players.c)
+	if ( parent->nonNormalizedAxes ) {
+		entity->nonNormalizedAxes = qtrue;
+	}
 }
 
 
@@ -82,6 +86,9 @@ void CG_PositionRotatedEntityOnTag( refEntity_t *entity, const refEntity_t *pare
 	// had to cast away the const to avoid compiler problems...
 	MatrixMultiply( entity->axis, lerped.axis, tempAxis );
 	MatrixMultiply( tempAxis, ((refEntity_t *)parent)->axis, entity->axis );
+	if ( parent->nonNormalizedAxes ) {
+		entity->nonNormalizedAxes = qtrue;
+	}
 }
 
 
@@ -232,6 +239,8 @@ static void CG_Item( centity_t *cent ) {
 	float			frac;
 	float			scale;
 	weaponInfo_t	*wi;
+	qboolean        droppedGun;
+	float           physicsZ;
 
 	es = &cent->currentState;
 	if ( es->modelindex >= bg_numItems ) {
@@ -244,6 +253,8 @@ static void CG_Item( centity_t *cent ) {
 	}
 
 	item = &bg_itemlist[ es->modelindex ];
+	droppedGun = item->giType == IT_WEAPON && es->modelindex2 != 0;
+	physicsZ = cent->lerpOrigin[2];
 	if ( cg_simpleItems.integer && item->giType != IT_TEAM ) {
 		memset( &ent, 0, sizeof( ent ) );
 		ent.reType = RT_SPRITE;
@@ -260,12 +271,14 @@ static void CG_Item( centity_t *cent ) {
 
 	// items bob up and down continuously
 	scale = 0.005 + cent->currentState.number * 0.00001;
-	cent->lerpOrigin[2] += 4 + cos( ( cg.time + 1000 ) *  scale ) * 4;
+	if (!droppedGun) cent->lerpOrigin[2] += 4 + cos( ( cg.time + 1000 ) * scale ) * 4;
 
 	memset (&ent, 0, sizeof(ent));
 
 	// autorotate at one of two speeds
-	if ( item->giType == IT_HEALTH ) {
+	if (droppedGun) {
+		AnglesToAxis(cent->lerpAngles, ent.axis);
+	} else if ( item->giType == IT_HEALTH ) {
 		VectorCopy( cg.autoAnglesFast, cent->lerpAngles );
 		AxisCopy( cg.autoAxisFast, ent.axis );
 	} else {
@@ -292,7 +305,14 @@ static void CG_Item( centity_t *cent ) {
 			wi->weaponMidpoint[1] * ent.axis[1][2] +
 			wi->weaponMidpoint[2] * ent.axis[2][2];
 
-		cent->lerpOrigin[2] += 8;	// an extra height boost
+		if (droppedGun) {
+			vec3_t mins, maxs;
+			float bottom = 0;
+			int k;
+			trap_R_ModelBounds(cg_items[es->modelindex].models[0], mins, maxs);
+			for (k = 0; k < 3; k++) bottom += MIN(mins[k] * ent.axis[k][2], maxs[k] * ent.axis[k][2]);
+			cent->lerpOrigin[2] = physicsZ - ITEM_RADIUS - bottom;
+		} else cent->lerpOrigin[2] += 8;
 	}
 	
 	if( item->giType == IT_WEAPON && item->giTag == WP_RAILGUN ) {
@@ -309,7 +329,7 @@ static void CG_Item( centity_t *cent ) {
 
 	// if just respawned, slowly scale up
 	msec = cg.time - cent->miscTime;
-	if ( msec >= 0 && msec < ITEM_SCALEUP_TIME ) {
+	if ( !droppedGun && msec >= 0 && msec < ITEM_SCALEUP_TIME ) {
 		frac = (float)msec / ITEM_SCALEUP_TIME;
 		VectorScale( ent.axis[0], frac, ent.axis[0] );
 		VectorScale( ent.axis[1], frac, ent.axis[1] );
@@ -327,7 +347,7 @@ static void CG_Item( centity_t *cent ) {
 	}
 
 	// increase the size of the weapons when they are presented as items
-	if ( item->giType == IT_WEAPON ) {
+	if ( item->giType == IT_WEAPON && !droppedGun ) {
 		VectorScale( ent.axis[0], 1.5, ent.axis[0] );
 		VectorScale( ent.axis[1], 1.5, ent.axis[1] );
 		VectorScale( ent.axis[2], 1.5, ent.axis[2] );
@@ -408,6 +428,23 @@ static void CG_Item( centity_t *cent ) {
 
 /*
 ===============
+CG_InsertionFriendly
+
+Whether a Tactical Insertion is the viewer's or their team's, for its glow:
+what its entity state carries, the owner (clientNum) and their team
+(generic1). Picture only (MW2 shows friendlies the green flare and enemies the
+red); the server alone decides who may pick it up or smash it.
+===============
+*/
+qboolean CG_InsertionFriendly( const entityState_t *s1 ) {
+	if ( !cg.snap ) return qfalse;
+	if ( cgs.gametype >= GT_TEAM )
+		return s1->generic1 == cg.snap->ps.persistant[PERS_TEAM];
+	return s1->clientNum == cg.snap->ps.clientNum;
+}
+
+/*
+===============
 CG_Missile
 ===============
 */
@@ -421,10 +458,17 @@ static void CG_Missile( centity_t *cent ) {
 	if ( s1->weapon >= WP_NUM_WEAPONS ) {
 		s1->weapon = 0;
 	}
+	// A missile can outlast every sight of its thrower's weapon: a knife or a
+	// Semtex already lying in the map when this client connects or restarts
+	// video. Register it on first sight, as a held weapon is.
+	CG_RegisterWeapon( s1->weapon );
 	weapon = &cg_weapons[s1->weapon];
 
-	// calculate the axis
-	VectorCopy( s1->angles, cent->lerpAngles);
+	// calculate the axis (the throwing knife's is its apos, lerped with its
+	// origin by CG_CalcEntityLerpPositions)
+	if ( s1->weapon != WP_THROWING_KNIFE ) {
+		VectorCopy( s1->angles, cent->lerpAngles);
+	}
 
 	// add trails
 	if ( weapon->missileTrailFunc ) 
@@ -510,6 +554,26 @@ static void CG_Missile( centity_t *cent ) {
 		}
 	}
 
+	if (s1->weapon == WP_SEMTEX && s1->pos.trType == TR_STATIONARY)
+		AnglesToAxis(cent->lerpAngles, ent.axis);
+	if (s1->weapon == WP_TACTICAL_INSERTION) {
+		// Planted upright, facing its owner's yaw, and glowing: green to its
+		// owner and their team, red to everyone else (MW2's flare_ambient fx).
+		vec3_t glow;
+		AnglesToAxis(cent->lerpAngles, ent.axis);
+		VectorCopy(cent->lerpOrigin, glow);
+		glow[2] += CG_INSERTION_GLOW_HEIGHT;
+		if (CG_InsertionFriendly(s1))
+			trap_R_AddLightToScene(glow, CG_INSERTION_GLOW, 0.2f, 1.0f, 0.2f);
+		else
+			trap_R_AddLightToScene(glow, CG_INSERTION_GLOW, 1.0f, 0.15f, 0.1f);
+	}
+	if (s1->weapon == WP_THROWING_KNIFE) {
+		// end over end in flight, buried along the throw once stopped, and
+		// turned with whoever carries it: a carried knife's pos and apos are
+		// TR_INTERPOLATE, so both lerp between snapshots as its carrier does
+		AnglesToAxis(cent->lerpAngles, ent.axis);
+	}
 	// add to refresh list, possibly with quad glow
 	CG_AddRefEntityWithPowerups( &ent, s1, TEAM_FREE );
 }

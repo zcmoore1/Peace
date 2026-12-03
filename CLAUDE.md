@@ -1250,7 +1250,17 @@ source for MW2 behaviour; the owner rejects it.
   `TestSFOutOfAShot`). That run only
   finishes what you saw: it withholds whatever in your commands would begin
   something new, never detaches into an action it began itself, and follows
-  prediction again when it comes to rest or prediction starts a real action. A
+  prediction again when it comes to rest or prediction starts a real action
+  (prediction anywhere but at rest: a throwing knife is in hand and READY on
+  its press command). It withholds a press, never a button: it runs that
+  command again without the press buttons, then writes the run's record of
+  the buttons from the command as it came (`CG_WeapPicture_KeepHeld`, as
+  `PM_KeepHeldThroughFreeze` after a frozen command), so a button held
+  through a withheld press is held on the next command, never a fresh press;
+  and a sprint that command begins without those buttons (MW2's
+  sprint-ending buttons, which kept it from starting in prediction) is the
+  run's own, so the picture goes back to prediction. Never leave a button
+  record written from the stripped command. A
   correction that only removes a swap is followed at once, so a lone knife is
   never a fake knife. When the gun a corrected prediction is putting down is
   not the one you were shown (the skree: the next gun drawn, then the old
@@ -2035,7 +2045,21 @@ back a knife or a frag with the gun going down behind it cuts that drop in
 (`TestCorrectionCutAfterQuick`), no drop
 without a correction is cut (`TestDropsFlow`), and the G19's fitted model is
 prediction's mode, through a played-through SF and on a real SF's click
-(`TestSFOutOfAShot`, `TestSFModel`).
+(`TestSFOutOfAShot`, `TestSFModel`). Every frame of every run checks that the
+picture never runs alone while prediction is not at rest, never sprints
+unless prediction does, and records the buttons as prediction does
+(`Record`). A press the picture withholds, with a button held through it, is
+driven directly at 8, 16 and 33ms (`TestWithheldPressKeepsHeld`: the M300's
+fake reload aimed, the knife withheld while the lethal, tactical or knife
+button or the spent trigger stays down, or on Y's own command; then aim let
+go and sprint: the picture is the plain fake reload's, frame for frame; and a
+spent pull's trigger held with sprint through the fake reload, whose withheld
+shot at the reload's end would let the sprint through,
+`TestWithheldShotKeepsSprintBlocked`) and in real play
+(`HeldThroughWithheld`: after a knife or a Semtex cancelled with the lethal
+button kept down, your own host and 100ms of ping, then sprint or Y); a
+throwing knife pulled through a fake reload is drawn on its press command
+(`TestOffhandHandsBack`). `FAKERELOAD_HELD=check` runs these alone.
 `FAKERELOAD_PROBE=1` prints every tap timing; `FAKERELOAD_SVFPS` changes the
 server rate; `FAKERELOAD_BULLETS=1` prints the fake bullet over every phase
 (`FAKERELOAD_CLFRAME`, `FAKERELOAD_ONLINEGAME=0` for 50ms snapshots online,

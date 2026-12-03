@@ -2298,7 +2298,8 @@ static float AirStep(int forward, int up, int flags, float vx) {
  move.tracemask=MASK_PLAYERSOLID; ps.speed=BG_PLAYER_SPEED; ps.gravity=800; ps.pm_type=PM_NORMAL;
  ps.origin[2]=4000; ps.velocity[0]=vx; ps.groundEntityNum=ENTITYNUM_NONE;
  ps.pm_flags|=flags|(up ? PMF_JUMP_HELD : 0);
- move.cmd.forwardmove=forward; move.cmd.rightmove=0; move.cmd.upmove=up; move.cmd.buttons=0;
+ /* aim is decided before the move from the command's button (MW2 0x574A20) */
+ move.cmd.forwardmove=forward; move.cmd.rightmove=0; move.cmd.upmove=up; move.cmd.buttons=(flags&PMF_ADS) ? BUTTON_ADS : 0;
  move.cmd.serverTime=ps.commandTime+AIR_STEP_MS; Pmove(&move);
  move.cmd.forwardmove=move.cmd.upmove=0;
  return ps.velocity[0];
@@ -2332,7 +2333,7 @@ static void TestAirControl(void) {
 }
 /* Why a sprint trick mid-jump throws the jump off (MW2's own effect): aimed
  * in, the air push is cut; a sprint press cancels an unscoped gun's aim, so
- * from the next command the air pushes at the full base speed. */
+ * from that command on the air pushes at the full base speed. */
 static void TestSprintCancelsAirAim(void) {
  float v;
  Ready(WP_MACHINEGUN,WP_SHOTGUN);
@@ -2345,10 +2346,11 @@ static void TestSprintCancelsAirAim(void) {
  /* aimed, 76 is under stopspeed: the push is the floor's, 4 in 40ms */
  v=ps.velocity[0]; move.cmd.serverTime=ps.commandTime+AIR_STEP_MS; Pmove(&move);
  CHECK((ps.pm_flags&PMF_ADS) && ps.velocity[0]-v==rintf(pm_stopspeed*AIR_STEP_MS*.001f));
+ /* the press drops the aim before the move (MW2 0x574A20): that command
+  * already pushes at the full base speed, 7.6 in 40ms, rounded onto a whole speed */
  move.cmd.buttons=BUTTON_ADS|BUTTON_SPRINT;
- move.cmd.serverTime=ps.commandTime+AIR_STEP_MS; Pmove(&move);
- CHECK(!(ps.pm_flags&(PMF_ADS|PMF_SPRINTING)));
- /* the full base speed's push, 7.6 in 40ms, rounded onto a whole speed */
+ v=ps.velocity[0]; move.cmd.serverTime=ps.commandTime+AIR_STEP_MS; Pmove(&move);
+ CHECK(!(ps.pm_flags&(PMF_ADS|PMF_SPRINTING)) && ps.velocity[0]-v==rintf(BG_PLAYER_SPEED*AIR_STEP_MS*.001f));
  v=ps.velocity[0]; move.cmd.serverTime=ps.commandTime+AIR_STEP_MS; Pmove(&move);
  CHECK(ps.velocity[0]-v==rintf(BG_PLAYER_SPEED*AIR_STEP_MS*.001f));
  move.cmd.forwardmove=0; move.cmd.buttons=0;
@@ -2490,12 +2492,11 @@ static void FlatMove(int forward, int right, int up, int buttons, int msec) {
 }
 static float FlatSpeed(void) { return sqrt(ps.velocity[0]*ps.velocity[0]+ps.velocity[1]*ps.velocity[1]); }
 typedef struct { float steady, t90, t99, dist1; } runStats_t;
-/* Run from rest for 2s; aim is taken standing still first, so the run is
- * aimed from its first command (MW2 decides aim before the move, Peace after). */
+/* Run from rest for 2s, the sprint or the aim pressed on the run's first
+ * command: MW2 decides both before the move, so that command moves with them. */
 static runStats_t FlatRun(int primary, int forward, int right, int up, int buttons) {
  runStats_t r={0,0,0,0}; float x0,y0,v[250]; int t,n;
  FlatReady(primary,primary==WP_MACHINEGUN ? WP_SHOTGUN : WP_MACHINEGUN);
- if(buttons&BUTTON_ADS) { for(t=0;t<5;t++) FlatMove(0,0,up,buttons,8); CHECK(ps.pm_flags&PMF_ADS); }
  if(buttons&BUTTON_CROUCH) for(t=0;t<5;t++) FlatMove(0,0,up,buttons&~BUTTON_SPRINT,8);
  x0=ps.origin[0]; y0=ps.origin[1];
  for(n=0;n<250;n++) {
@@ -2522,8 +2523,8 @@ static void FlatStop(int buttons, float *ms, float *dist) {
 }
 /* MW2's walk through the real Pmove against MW2's own arithmetic at 8ms (the
  * decoded rules in float32 with the round-to-nearest snap: wf16's mw2sim.py,
- * its published results), to one command: MW2 decides the sprint before the
- * move and Peace after it, so Peace's sprint pays off a command later. */
+ * its published results), command for command: the sprint and the aim are
+ * decided before the move, as MW2's PmoveSingle does (0x574A20-0x574A26). */
 static void TestWalkMatchesMW2(void) {
  static const struct { int primary, forward, right, up, buttons; float steady, t90, t99, dist1; } runs[] = {
   { WP_M40A3, 127, 0, 0, 0, 190, 160, 184, 175.1f },			/* walk */
@@ -2539,8 +2540,8 @@ static void TestWalkMatchesMW2(void) {
   r=FlatRun(runs[i].primary,runs[i].forward,runs[i].right,runs[i].up,runs[i].buttons);
   /* the crouch's 123.5 is a tie that float32 rounding sends either way */
   CHECK(fabs(r.steady-runs[i].steady)<=(i==5 ? 1 : 0));
-  CHECK(fabs(r.t90-runs[i].t90)<=8 && fabs(r.t99-runs[i].t99)<=8);
-  CHECK(fabs(r.dist1-runs[i].dist1)<=runs[i].steady*.008f);
+  CHECK(r.t90==runs[i].t90 && r.t99==runs[i].t99);
+  CHECK(fabs(r.dist1-runs[i].dist1)<=.05f);	/* the published one decimal */
  }
  /* stops: 320ms over 25.2 from a walk, 392ms over 41.7 from a sprint */
  FlatStop(0,&ms,&dist); CHECK(ms==320 && fabs(dist-25.2f)<.1f);
@@ -2597,8 +2598,9 @@ static void TestClassSpeeds(void) {
 }
 /* MW2's sprint strafe: rightmove 127 becomes 84 while sprinting, before the
  * jump check, on this Pmove step's copy. W+D sprints 33.5 degrees off forward at
- * the full sprint, a 132ms command (two Pmove substeps) scales it once, and
- * a jump out of it keeps the bend for its take-off Pmove step only. */
+ * the full sprint, and a 132ms command (two Pmove substeps) scales it once. A
+ * jump ends the sprint before its take-off (the jump is in MW2's end mask,
+ * 0xCF35, read before the move), so no take-off reads the bend. */
 static void TestSprintStrafe(void) {
  const float bend=atan2(84,127)*180/M_PI;
  int msec,t;

@@ -635,8 +635,11 @@ static qboolean PM_CheckJump( void ) {
 
 	pml.groundPlane = qfalse;		// jumping away
 	pml.walking = qfalse;
-	pml.jumped = qtrue;
 	pm->ps->pm_flags |= PMF_JUMP_HELD;
+	// MW2's Jump_Start (0x56D9E6) clears sprintButtonUpRequired: the jump has
+	// ended the sprint (PM_CheckSprint, before the move), and its held button
+	// sprints again as soon as jump is let go, in the air as well.
+	pm->ps->weapFlags &= ~PWF_SPRINT_RELEASE;
 
 	pm->ps->groundEntityNum = ENTITYNUM_NONE;
 	// MW2's Jump_Start: a jump while a landing still slows you is lower, its
@@ -2503,7 +2506,8 @@ static void PM_CheckDuck( void ) {
 	}
 
 	if ( ( ps->pm_flags & PMF_SPRINTING ) && ( ps->pm_flags & ( PMF_PRONE | PMF_DUCKED ) ) ) {
-		// MW2 0x570B7B; normally the sprint's first command has done it
+		// MW2 0x570B7B: the sprint's first command out of a crouch or prone
+		// (PM_CheckSprint, just before)
 		PM_StanceForceStand();
 		return;
 	}
@@ -6214,7 +6218,7 @@ static void PM_TorsoAnimation( void ) {
 ==============
 PM_CheckSprint
 
-Sets or clears PMF_SPRINTING each tick, as MW2's PM_UpdateSprint:
+Sets or clears PMF_SPRINTING every Pmove step, as MW2's PM_UpdateSprint:
   - a press of BUTTON_SPRINT starts a sprint, unless the button is still
     down from a sprint it started or ended (MW2's sprintButtonUpRequired)
   - a sprint latches: it goes on with the button let go or held, and a
@@ -6223,14 +6227,18 @@ Sets or clears PMF_SPRINTING each tick, as MW2's PM_UpdateSprint:
     ladder, a quick action, the trigger, aiming, a reload or use/reload
     button, the knife or equipment buttons, holding jump, too little
     forward, deep water, running out of sprint time; a crouch or prone bit
-    ends one but does not keep one from starting, which stands the player up
-    (with room) on its first command
+    ends one but does not keep one from starting, which needs room to stand
+    (PM_CheckDuck stands the player up right after, MW2's 0x570B7B)
   - MW2's sprint time: BG_SPRINT_TIME of it, used while sprinting and
     refilled 1:1 while not; a start needs more than BG_SPRINT_MIN_TIME left
   - on the ground or in the air alike (MW2)
 
-ADS is cleared immediately on sprint entry. PM_Weapon orders the timed sprint
-posture against reload notes so the same-frame completion rules still apply.
+It runs before the stance and the move, as MW2's PmoveSingle runs
+PM_UpdateSprint (0x574A26), so it reads what the last command left (the
+ladder, the stance, the jump, the weapon) with this command's buttons and
+moves, and this command already moves with what it decides. ADS is cleared
+on sprint entry. PM_Weapon orders the timed sprint posture against reload
+notes so the same-frame completion rules still apply.
 ==============
 */
 static void PM_CheckSprint( void ) {
@@ -6239,8 +6247,11 @@ static void PM_CheckSprint( void ) {
 	qboolean quick = ( pm->ps->weaponAction & WA_TYPE_MASK ) || BG_IsActionWeapon( pm->ps->weapon );
 	qboolean blocked, ended, wantSprint;
 
-	// The sprint time: the command just moved was sprinted or rested. Spent, the
-	// sprint ends like any other and its held button waits to come up.
+	// The sprint time: the last command was sprinted or rested, counted in this
+	// command's time, as MW2 measures its sprint from the start command's
+	// serverTime (0x56EEFA-0x56EF09): a sprint started with L left moves
+	// ceil(L / msec) commands. Spent, the sprint ends like any other and its
+	// held button waits to come up.
 	if ( sprinting ) {
 		pm->ps->sprintUsed += pml.msec;
 		if ( pm->ps->sprintUsed > BG_SPRINT_TIME ) pm->ps->sprintUsed = BG_SPRINT_TIME;
@@ -6284,21 +6295,16 @@ static void PM_CheckSprint( void ) {
 		}
 		pm->ps->weapFlags |= PWF_SPRINT_RELEASE;
 	}
-	// A jump ends a sprint but never makes its button come up first: MW2's
-	// Jump_Start clears sprintButtonUpRequired, so a held button sprints again
-	// as soon as jump is let go, in the air as well.
-	if ( pml.jumped ) {
-		pm->ps->weapFlags &= ~PWF_SPRINT_RELEASE;
-	}
 
 	// A quick action, knife or equipment, ends a sprint and keeps one from
 	// starting - except that MW2's start gate skips that test in the air after
 	// a jump. Such a sprint lasts one command (PM_UpdateWeaponAction ends it, as
 	// MW2's end gate does the next), and its held button then waits to come up.
 	// Out of a crouch or prone it needs room to stand (MW2's PM_CanStand,
-	// 0x56EDE0) and stands up on the spot (PM_StanceForceStand): the client's
-	// stance is reset before its next command, which would otherwise ask for
-	// the stance again and end the sprint.
+	// 0x56EDE0); PM_CheckDuck, next, stands the player up on the spot
+	// (PM_StanceForceStand, before the move): the client's stance is reset
+	// before its next command, which would otherwise ask for the stance again
+	// and end the sprint.
 	if ( sprinting ) {
 		wantSprint = !ended && !quick;
 	} else {
@@ -6308,9 +6314,6 @@ static void PM_CheckSprint( void ) {
 		             ( !( pm->ps->pm_flags & ( PMF_DUCKED | PMF_PRONE ) ) || PM_StanceFits( DEFAULT_HEIGHT ) );
 		if ( wantSprint ) {
 			pm->ps->weapFlags |= PWF_SPRINT_RELEASE;
-			if ( pm->ps->pm_flags & ( PMF_DUCKED | PMF_PRONE ) ) {
-				PM_StanceForceStand();
-			}
 		}
 	}
 
@@ -6385,8 +6388,8 @@ static void PM_CheckADS( void ) {
 	// MW2's prone aim (PM_UpdateAimDownSightFlag 0x4BDDC0): lying down with an
 	// unscoped gun, an aim held since the command before does not start while
 	// crawling, and an aim stops the crawl (PMF_PRONEMOVE_OVERRIDDEN, read by
-	// the next command). A scoped gun aims and crawls. MW2 decides this before
-	// the move; Peace, as for every aim, after it.
+	// the next command). A scoped gun aims and crawls. As MW2's, it reads the
+	// stance the last command left: PM_CheckDuck comes after.
 	if ( canADS && ( pm->ps->pm_flags & PMF_PRONE ) && !PM_UsingSniperScope() ) {
 		if ( BG_PREVCMD_ADS( pm->ps ) && ( pml.forwardmove || pml.rightmove ) ) {
 			canADS = qfalse;
@@ -7612,6 +7615,19 @@ void PmoveSingle (pmove_t *pmove) {
 	PM_SetWaterLevel();
 	pml.previous_waterlevel = pmove->waterlevel;
 
+	// MW2's order (PmoveSingle 0x574A20-0x574A39): the sprint and the aim are
+	// decided before the stance and the move, from what the last command left
+	// (the ladder, the stance, the jump, the weapon), the water just sampled,
+	// and this command's buttons and moves, so this command already moves with
+	// them. MW2 decides the aim (0x4BDDC0) first; Peace decides the sprint
+	// first and gets MW2's flags: the sprint reads only the aim button (MW2's
+	// 0xCC35 and 0xCF35 hold 0x800, which MW2's aim needs), and MW2's aim never
+	// tests the sprint (PM_IsAdsAllowed, 0x5755A0) where BG_CanAimDownSights
+	// does, so the aim decided first would refuse an aim pressed out of a
+	// sprint for a command.
+	PM_CheckSprint();
+	PM_CheckADS();
+
 	// set mins, maxs, and viewheight
 	PM_CheckDuck ();
 
@@ -7665,10 +7681,6 @@ void PmoveSingle (pmove_t *pmove) {
 	if ( !(pm->ps->stats[STAT_LADDER] & LADDER_ATTACHED) ) PM_GroundTrace();
 	// Clamp on the command that grabs the ladder too; delta_angles prevents mouse wind-up.
 	PM_UpdateViewAngles( pm->ps, &pm->cmd );
-
-	// sprint and ADS: evaluate before weapon so weapon logic sees current flags
-	PM_CheckSprint();
-	PM_CheckADS();
 
 	// weapons
 	PM_Weapon();

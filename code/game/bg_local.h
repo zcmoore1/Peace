@@ -61,7 +61,6 @@ typedef struct {
 	int			previous_waterlevel;
 
 	vec3_t		ladderNormal;
-	qboolean	jumped;			// a jump left the ground this Pmove step
 
 	// This Pmove step's copy of the command's rightmove, which MW2's sprint strafe
 	// scales in PM_WalkMove (MW2 writes it into the command; Pmove's substeps

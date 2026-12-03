@@ -1215,13 +1215,62 @@ static void TestSprintStance(void) {
 		Cmd(8, t ? BUTTON_PRONE : BUTTON_CROUCH, 127, 0);
 		CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && ps.viewHeightTarget == BG_EYE_CROUCH);
 	}
-	/* Test 51: crouch and sprint pressed on one command from standing: Peace
-	 * stands and sprints, the reset sent (MW2 ends crouched: its sprint is
-	 * decided before the move, MW2_DIFFERENCES "When sprint and aim are
-	 * decided") */
+	/* Test 51: crouch and sprint pressed on one command from standing, MW2's
+	 * order (PmoveSingle 0x574A26 then 0x574A39): the sprint starts standing
+	 * (0xCC35 has no stance bit, no room asked), PM_CheckDuck then crouches
+	 * (its sprint branch needs the ducked flag, 0x570B7B), and the crouch the
+	 * client still asks for on the next command ends the sprint (0xCF35):
+	 * crouched, no sprint, nothing said. */
 	Floor(); Spawn(0, 0, STAND_Z, 0); Settle(8);
 	Cmd(8, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
-	CHECK((ps.pm_flags & PMF_SPRINTING) && !(ps.pm_flags & PMF_DUCKED) && Raised(EV_STANCE_FORCE_STAND, BG_STANCE_PARM_FORCED) == 1);
+	CHECK((ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && ps.viewHeightTarget == BG_EYE_CROUCH && StanceEvents() == 0);
+	Cmd(8, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
+	CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && (ps.weapFlags & PWF_SPRINT_RELEASE) && StanceEvents() == 0);
+}
+
+/* MW2 decides the sprint before the stance and the move (PmoveSingle: the
+ * sprint 0x574A26, PM_CheckDuck 0x574A39, the walk 0x574B38), so the command
+ * a sprint starts on moves with it, from rest one push of the walk's
+ * acceleration for the stance the command moves in, at 8, 16 and 33ms
+ * commands. Test 51 at every rate: crouch and sprint pressed on one command
+ * from standing start the sprint standing (the start gate, 0x56ED10's 0xCC35,
+ * has no stance bit and asks no room), then PM_CheckDuck crouches (its sprint
+ * branch, 0x570B7B, needs the ducked flag): that command moves crouched and
+ * sprinting, and the crouch the client still asks for ends the sprint on the
+ * next (0xCF35), crouched, nothing said. Out of a crouch or prone, the client
+ * still asking for it, PM_CheckDuck's branch stands the player up before the
+ * move (EV_STANCE_FORCE_STAND): that command moves standing at the sprint
+ * (the leg's first command takes the target's scale, BG_StanceScale). */
+static void TestSprintStanceOrder(void) {
+	int i, k;
+	for (i = 0; i < ARRAY_LEN(msecs); i++) {
+		const int m = msecs[i];
+		const float dt = m * .001f;
+		float sprint;
+		Floor(); Spawn(0, 0, STAND_Z, 0); Settle(m);
+		sprint = BG_PLAYER_SPEED * BG_SPRINT_SPEED_SCALE * BG_MoveClassScale(&ps);
+		CHECK(FlatSpeed() == 0);
+		Cmd(m, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
+		CHECK((ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && ps.viewHeightTarget == BG_EYE_CROUCH);
+		CHECK(StanceEvents() == 0 && move.maxs[2] == CROUCH_HEIGHT);
+		CHECK(FlatSpeed() == rintf(pm_duckaccelerate * dt * sprint * BG_CROUCH_SPEED_SCALE));
+		Cmd(m, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
+		CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && (ps.weapFlags & PWF_SPRINT_RELEASE) && StanceEvents() == 0);
+		for (k = 0; k < 2; k++) {
+			const int stance = k ? BUTTON_PRONE : BUTTON_CROUCH;
+			Floor(); Spawn(0, 0, STAND_Z, 0); Settle(m);
+			if (k) GoProne(m); else GoCrouch(m);
+			CHECK(FlatSpeed() == 0 && !(ps.pm_flags & PMF_SPRINTING));
+			Cmd(m, stance | BUTTON_SPRINT, 127, 0);
+			CHECK((ps.pm_flags & PMF_SPRINTING) && !(ps.pm_flags & (PMF_DUCKED | PMF_PRONE)));
+			CHECK(ps.viewHeightTarget == BG_EYE_STAND && move.maxs[2] == DEFAULT_HEIGHT);
+			CHECK(Raised(EV_STANCE_FORCE_STAND, BG_STANCE_PARM_FORCED) == 1 && StanceEvents() == 1);
+			CHECK(FlatSpeed() == rintf(pm_accelerate * dt * sprint));
+			/* the client's stance is reset: the sprint runs on standing */
+			Cmd(m, BUTTON_SPRINT, 127, 0);
+			CHECK((ps.pm_flags & PMF_SPRINTING) && StanceEvents() == 0);
+		}
+	}
 }
 
 /* Test 34: no jump crouched or prone, the press spent; one on the first command standing. */
@@ -1566,6 +1615,7 @@ int main(void) {
 	TestProneEntryAim();
 	TestProneSlowdown();
 	TestSprintStance();
+	TestSprintStanceOrder();
 	TestStanceJump();
 	TestStanceLadder();
 	TestTalkKeepsStance();

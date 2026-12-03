@@ -598,15 +598,15 @@ source for MW2 behaviour; the owner rejects it.
   `BG_CanAimDownSights` is the shared physical rule (no empty hand, no quick
   action, ladder, sprint, reload, raise or drop); `PM_CheckADS` adds the
   buttons (aim held, and no sprint held with an unscoped gun) and runs before
-  `PM_Weapon`. An instant transition, such as a NAC from an aimed SPAS to the
-  M300, can therefore select a scoped gun while the outgoing aim flag is still
-  live, and that frame shows the scope. The next movement update sees the
-  raise and revokes permission; cgame clears aim when `PMF_ADS` is off and
-  `BG_CanAimDownSights` refuses. Letting go of aim, or holding sprint, blends
-  out normally. No handoff event, frame counter, NAC detector or weapon
-  exception may manufacture a visible flash. Multiple movement updates before
-  a render may pass through this overlap unseen. It reads only fields that
-  already travel: no protocol or game version change.
+  the move, so before `PM_Weapon`. An instant transition, such as a NAC from an
+  aimed SPAS to the M300, can therefore select a scoped gun while the outgoing
+  aim flag is still live, and that frame shows the scope. The next movement
+  update sees the raise and revokes permission; cgame clears aim when `PMF_ADS`
+  is off and `BG_CanAimDownSights` refuses. Letting go of aim, or holding
+  sprint, blends out normally. No handoff event, frame counter, NAC detector or
+  weapon exception may manufacture a visible flash. Multiple movement updates
+  before a render may pass through this overlap unseen. It reads only fields
+  that already travel: no protocol or game version change.
 - **Movement modifiers are per-command values.** `PM_WalkScale`,
   `PM_AirScale` and `PM_CmdScale` must not write sprint/ADS/crouch/class
   multipliers into `ps.speed`, and nothing writes the command: prediction
@@ -634,7 +634,8 @@ source for MW2 behaviour; the owner rejects it.
   multiply; the aimed gun's `adsMoveSpeedScale`
   (`BG_WeaponAdsMoveScale`: SPAS 2, the rest 1); and the class speed last
   (`BG_MoveClassScale`). While sprinting the walk truncates `pml.rightmove` to
-  0.667 of itself before the jump check, so a take-off's air move reads it too.
+  0.667 of itself before the jump check (MW2's order); a jump press ends the
+  sprint before the move (MW2's 0xCF35), so no take-off is sprinting.
   The air is the base speed alone, x0.4 aimed: no class, sprint, crouch or gun.
   Friction 5.5, walk accel 9 standing, 12 crouched and 19 prone, 1.0 on slick
   ground or under knockback; noclip keeps Quake 3's 10 and 9 under their own names. The
@@ -649,8 +650,13 @@ source for MW2 behaviour; the owner rejects it.
   Pitch is clamped at 85 up and 85 down (`BG_VIEW_PITCH_UP/DOWN`, constants
   so prediction always agrees; the playlist's 70 is one line each). MW2's flash
   `moveSpeedScale` 1.2 is not ported: MW2 keeps the gun in `ps->weapon` through
-  an offhand and Peace does not. Sprint and aim are still decided after the
-  move (MW2 decides them before it): one command late. Tests read every number
+  an offhand and Peace does not. Sprint and aim are decided before the stance
+  and the move, as MW2's PmoveSingle (0x574A20-0x574A26): the command that
+  presses or ends either already moves with it (`move_order_test.c`). The
+  sprint check runs before the aim check (MW2's runs after; its
+  `PM_IsAdsAllowed` has no sprint test and `BG_CanAimDownSights` has, so this
+  order gives MW2's flags). GAME_VERSION -26, protocol 95 unchanged: modules
+  of different builds would predict different moves. Tests read every number
   from the code (`BG_PLAYER_SPEED` and the scale constants), never a literal.
 - **The body is MW2's.** 70 tall standing with the eye at 60, 50 crouched with
   the eye at 40, 30 prone with the eye at 11, 30 wide, above the feet. Peace
@@ -986,14 +992,20 @@ source for MW2 behaviour; the owner rejects it.
   `BG_SPRINT_FORWARD_MINIMUM` (105, MW2's `player_sprintForwardMinimum`),
   a held crouch or prone bit, deep water (MW2 has no swimming). The stance
   bits end a sprint but do not keep one from starting (MW2's two masks): a
-  sprint begun from a crouch or prone needs room to stand and stands the
-  player up on its first command with `EV_STANCE_FORCE_STAND`, so the client's
-  stance is reset before its next command. `PWF_SPRINT_RELEASE` is set while
-  the button stays down from the sprint it started or ended, and only letting
-  go clears it: MW2's previous-buttons test and `sprintButtonUpRequired` in one
+  sprint begun from a crouch or prone needs room to stand, and `PM_CheckDuck`
+  (MW2's 0x570B7B) stands the player up on its first command, before that
+  command's move, with `EV_STANCE_FORCE_STAND`, so the client's stance is reset
+  before its next command. A crouch and a sprint pressed on one command from
+  standing end crouched, as MW2's: the sprint starts standing, the crouch
+  follows, and the crouch still asked for ends the sprint on the next command.
+  The sprint is decided before the move from the ladder, stance and jump the
+  last command left, so a ladder ends it on the command after the grab, and the
+  command that leaves a ladder starts none. `PWF_SPRINT_RELEASE` is set while
+  the button stays down from the sprint it started or ended, and only letting go
+  clears it: MW2's previous-buttons test and `sprintButtonUpRequired` in one
   bit (a quick action sets it in `PM_UpdateWeaponAction`). So a sprint ended
   under its button waits for it to come up - except after a jump: MW2's
-  `Jump_Start` clears the wait (`pml.jumped`), so a held button sprints again
+  `Jump_Start` clears the wait (`PM_CheckJump`), so a held button sprints again
   as soon as jump is let go. MW2 has no ground test: a sprint goes on and can
   start in the air (once jump is let go). Its speed (x1.5) applies only on
   the ground (`PM_WalkScale`, as MW2 scales its walk and not its air move), so
@@ -1002,11 +1014,12 @@ source for MW2 behaviour; the owner rejects it.
   sprint time: `BG_SPRINT_TIME` (4s) in `ps.sprintUsed`, used while sprinting
   and refilled 1:1 while not; spent, the sprint ends like any other, and a
   start needs more than `BG_SPRINT_MIN_TIME` (1s) left. Peace has no Marathon
-  or Extreme Conditioning perk yet. In the air after a jump (`jumpLand` -1)
-  MW2's start gate skips the quick-action test: that sprint starts and
-  `PM_UpdateWeaponAction` ends it the same command, so its button waits. The
-  same end is re-applied after `PM_Weapon` for commands that never reach it
-  (a use-item press, a ladder holster), so no sprint flag survives a command.
+  or Extreme Conditioning perk yet. In the air after a jump (`jumpLand` -1, the
+  last command's jump, as MW2's PMF_JUMPING) MW2's start gate skips the
+  quick-action test: that sprint starts and `PM_UpdateWeaponAction` ends it the
+  same command, so its button waits. The same end is re-applied after
+  `PM_Weapon` for commands that never reach it (a use-item press, a ladder
+  holster), so no sprint flag survives a command.
 - **The camera bob is MW2's.** `BG_ViewBobCycle`, `BG_VerticalViewBob` and
   `BG_HorizontalViewBob` are MW2's view bob (BG_GetPlayerViewOrigin): the eye
   moves on z and along the view's right by an amplitude set by stance, sprint
@@ -1100,19 +1113,20 @@ source for MW2 behaviour; the owner rejects it.
   holding forward never slows a sprint jump, and pulling back always brakes it
   at base speed per second. Sprint itself never touches the air, but a held
   sprint button cancels an unscoped gun's aim every command, airborne too, so
-  a sprint press mid-jump while aimed restores full air control: MW2's "a
-  sprint trick throws off your jump". It emerges from the two rules; never add
-  it as a case.
+  a sprint press mid-jump while aimed restores full air control from that
+  command (the aim is decided before the move): MW2's "a sprint trick throws off
+  your jump". It emerges from the two rules; never add it as a case.
 - **Holding sprint stops aim, except through a scope.** `PM_CheckADS` refuses
   aim while `BUTTON_SPRINT` is held unless `BG_WeaponScopeOverlay`: MW2's sprint
   key is also its hold-breath key, so a scoped gun aims with it held. This
   needs the latch above; with a hold-to-sprint button it would stop aim after
   every shot or reload until sprint was let go. The sprint's weapon states do
   not refuse aim (MW2's `PM_IsAdsAllowed` never tests them): the aim button ends
-  the sprint first and aims that same command, while the sprint-out still holds
-  the trigger. As MW2's `CL_KeyMove`, `CL_CmdButtons` sends no sprint bit while
-  `+back` is held (a tap then waits for back to be let go), so backpedalling
-  with sprint held still aims.
+  the sprint first and aims that same command (`PM_CheckSprint` before
+  `PM_CheckADS`, both before the move), whose move is already aimed, while the
+  sprint-out still holds the trigger. As MW2's `CL_KeyMove`, `CL_CmdButtons`
+  sends no sprint bit while `+back` is held (a tap then waits for back to be let
+  go), so backpedalling with sprint held still aims.
 - **Never ADS through a reload.** `PM_CheckADS` blocks `WEAPON_RELOADING` on
   purpose. The ZOOMload trick is a client/server desync — the reload animation
   starts client-side from the use/reload bit and the server never agrees one is
@@ -1417,7 +1431,10 @@ source for MW2 behaviour; the owner rejects it.
   SF is `WEAPON_BOLTING`). GAME_VERSION -24 (protocol 94 then unchanged): the SF
   left its own state, `WEAPON_SELECTING`, for `WEAPON_BOLTING` on its own
   segment, so a weaponstate value's meaning changed and a game module and a
-  cgame from different builds would disagree.
+  cgame from different builds would disagree. GAME_VERSION -26 (protocol 95
+  unchanged) is MW2's order: the sprint and the aim decided before the move,
+  so a game module and a cgame from different builds would predict different
+  moves for the same commands.
 - `weaponAction` — a separate 11-bit predicted/networked field: action type (2),
   fired latch (1), previous action buttons (3), cancel return acknowledgement,
   swap edge latch, post-throw recovery, `WA_LEFT_EMPTY`, and `WA_ATTACK_HELD`
@@ -1845,12 +1862,13 @@ shooter's and a watcher's screen) and its damage by range through the real
 modulo selection, same-update YY firing, reload/pull-out cancellation, tap/hold
 actions, the sprint latch and its ending conditions, aim with sprint held, MW2
 air control (stick-only push, aim scale, stopspeed floor, ladder exempt), MW2's
-walk through the real Pmove against MW2's own arithmetic at 8ms (run, rifle
-class, sprint, strafe, backpedal, crouch and aim: steady speed, 90%/99% times,
-a second's distance, the stops), every class's run, sprint, crouch, aim and
-half stick (the secondary and a pickup keeping the spawn class), the sprint
-strafe (a 132ms command scales once), the pitch clamp, the 70/50 body (a 70
-gap stands, 69 does not), all ten action bits through the actual network codec, and pose release. It
+walk through the real Pmove against MW2's own arithmetic at 8ms, command for
+command (run, rifle class, sprint, strafe, backpedal, crouch and aim: steady
+speed, 90%/99% times, a second's distance, the stops), every class's run,
+sprint, crouch, aim and half stick (the secondary and a pickup keeping the spawn
+class), the sprint strafe (a 132ms command scales once), the pitch clamp, the
+70/50 body (a 70 gap stands, 69 does not), all ten action bits through the
+actual network codec, and pose release. It
 also builds `knife_missile_test.c` (the throwing knife's real launch, impact,
 carry and rest code), `knife_corpse_test.c` (the real `CopyToBodyQue`,
 `BodySink`, `G_FreeEntity` and use code with a carried knife) and
@@ -1937,6 +1955,30 @@ keep it independent of the full client and VM lifecycle so MSVC can link it.
 It also checks that an entity or pose running past the VM's memory is refused
 with ERR_DROP (`VM_ExplicitArgBlock`) before the renderer sees it.
 Loadouts UI and class definitions are documented in `dev/LOADOUTS.md`.
+
+`run-loadouts` also builds `move_order_test.c`: MW2's order, the sprint and
+the aim decided before the stance and the move (PmoveSingle 0x574A20,
+0x574A26), through the real `Pmove` at 8, 16 and 33ms commands, every speed
+MW2's walk arithmetic on the code's own constants. The command that starts a
+sprint or an aim moves with it, from rest and from a steady walk; the command
+that ends one moves without it: the aim pressed out of a sprint (aimed on that
+command), a fresh sprint press, the sprint's time run out (ceil(BG_SPRINT_TIME
+/ msec) commands from the press), the aim let go, and the sprint button held
+on an unscoped gun's aim. In the air a sprint press drops the aim before that
+command's air move; off a sprint the jump ends it before the take-off, which
+clears the button's wait. The first command after a freeze lifts moves with
+what it decides; a 132ms command chopped into two Pmove steps ends where two
+66ms commands do; and from the state after any command of a script that runs
+all of these (crouch and sprint on one command, a sprint out of the crouch, a
+jump and its landing included), written and read through the real codec, the
+commands after it replay to the server's states exactly. The stance half is
+`stance_test.c`'s `TestSprintStanceOrder` (crouch and sprint on one command
+end crouched; out of a crouch or prone, `EV_STANCE_FORCE_STAND` and a standing
+sprint's first push), the ladder's `ladder_test.c`'s `TestLadderEndsSprint`
+(the grab's command still sprints, the next ends it, the command that leaves
+starts none, and a grab by that command's own ladder check comes after a
+sprint begun on it) and `TestJumpSprint`, at 8, 16 and 33ms.
+`action_wire_test.c` round-trips every `jumpLand` value through the codec.
 
 `dev/tests/run-stance.sh` (`STANCE_TEST_FLAGS=-DMISSIONPACK`; `.cmd` for the
 pmove half) runs MW2's stance and prone. `stance_test.c` drives the real

@@ -1,0 +1,166 @@
+name: Map tools and maps
+# Every push to dev or a maps branch that touches the map tools, the assets or
+# the code they read runs this, on GitHub's machines; so does a pull request
+# that does, and a manual run from the Actions tab (workflow_dispatch) on any
+# branch. It checks the generated mapping files, compiles every map in
+# mapping/src with the q3map2 of NetRadiant-custom 20260114 (the release the
+# owner maps with) and checks each one (mapping/tools/peacemap.py ci), then
+# loads the S&D starter on Peace's own dedicated server.
+on:
+  push:
+    branches: [dev, 'claude/quake3-mod-maps-*']
+    paths:
+      - 'mapping/**'
+      - 'assets/baseq3/**'
+      # The rules the checks mirror are g_snd.c, g_spawn.c, g_client.c and
+      # g_items.c; mapcheck runs bg_pmove.c with bg_public.h's box. The rest of
+      # code/game counts too: make_entities.py --check reads every
+      # code/game/*.c for the spawn keys it documents, and the server test
+      # loads the whole game module.
+      - 'code/game/**'
+      # mapcheck's collision (cm_*) and shared code, and the dedicated server
+      # the S&D test runs
+      - 'code/qcommon/**'
+      - 'code/server/**'
+      - 'code/botlib/**'
+      - 'code/sys/**'
+      - 'code/null/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      # lines the entity definitions cite outside the game code
+      - 'code/renderergl1/tr_bsp.c'
+      - 'code/renderergl2/tr_bsp.c'
+      - 'code/renderergl2/tr_init.c'
+      - 'code/cgame/cg_ents.c'
+      - '.github/workflows/maps.yml'
+  pull_request:
+    paths:
+      - 'mapping/**'
+      - 'assets/baseq3/**'
+      - 'code/game/**'
+      - 'code/qcommon/**'
+      - 'code/server/**'
+      - 'code/botlib/**'
+      - 'code/sys/**'
+      - 'code/null/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'code/renderergl1/tr_bsp.c'
+      - 'code/renderergl2/tr_bsp.c'
+      - 'code/renderergl2/tr_init.c'
+      - 'code/cgame/cg_ents.c'
+      - '.github/workflows/maps.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # NetRadiant-custom's release 20260114 is the commit its tag names (a
+  # lightweight tag): git ls-remote https://github.com/Garux/netradiant-custom
+  # 'refs/tags/*' lists it. It is fetched by that hash, so a moved tag changes
+  # nothing here; mapping/tools/peacemap.py's NRC_TAG names the same release.
+  NRC_REPO: https://github.com/Garux/netradiant-custom.git
+  NRC_TAG: '20260114'
+  NRC_COMMIT: 68ecbed64b7be78741878c730279b5471d978c7c
+jobs:
+  maps:
+    name: Map tools, the bundled maps and the S&D server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      # What peacemap.py reads instead of its local config: the q3map2 built
+      # below, the game folder CMake makes and a homepath for the test's copy
+      Q3MAP2: ${{ github.workspace }}/out/q3map2/q3map2.x86_64
+      PEACE_GAME: ${{ github.workspace }}/out/build/maps-server/Release
+      PEACE_HOMEPATH: ${{ github.workspace }}/out/homepath
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The generated mapping files are up to date
+        run: |
+          python3 mapping/tools/make_textures.py --check
+          python3 mapping/radiant/make_entities.py --check
+          python3 mapping/tools/mapgen.py --check
+          python3 mapping/tools/make_levelshot.py --check
+
+      # Only what q3map2 compiles and links against: no Qt, no GL, which only
+      # the editor needs. Ubuntu 24.04's gcc 13 cannot build q3map2; upstream's
+      # own build uses gcc-14. The libraries stay needed when the build is
+      # cached: q3map2 loads them at run time.
+      - name: Install q3map2's compiler and libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y install --no-install-recommends gcc-14 g++-14 make pkgconf git libxml2-dev libglib2.0-dev libpng-dev libjpeg-dev zlib1g-dev libassimp-dev
+
+      # Keyed by the commit: a new pin builds afresh. A saved entry is never
+      # replaced, so change the key's tail to rebuild the same commit.
+      - name: Restore q3map2 (NetRadiant-custom ${{ env.NRC_TAG }})
+        id: q3map2
+        uses: actions/cache/restore@v4
+        with:
+          path: out/q3map2
+          key: q3map2-${{ env.NRC_COMMIT }}-ubuntu-24.04-gcc-14
+
+      # Upstream's Linux build (its .github/workflows/build.yml: CC=gcc-14
+      # CXX=g++-14 CXXFLAGS=-Wno-deprecated-copy), as peacemap.py editor
+      # --build runs it, but only the q3map2 target. Its object files wait
+      # for dependencies-check, which also looks for Qt and GL headers, so
+      # that check is off; the link still fails on anything q3map2 lacks.
+      - name: Build q3map2 from NetRadiant-custom ${{ env.NRC_TAG }}
+        if: steps.q3map2.outputs.cache-hit != 'true'
+        run: |
+          src="$RUNNER_TEMP/netradiant-custom"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 "$NRC_REPO" "$NRC_COMMIT"
+          git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          make -C "$src" -j"$(nproc)" CC=gcc-14 CXX=g++-14 CXXFLAGS=-Wno-deprecated-copy DOWNLOAD_GAMEPACKS=no BUILD=release DEPENDENCIES_CHECK=off binaries-q3map2
+          mkdir -p out/q3map2
+          cp "$src/install/q3map2.x86_64" "$Q3MAP2"
+
+      - name: q3map2 runs and is the release's
+        run: |
+          help=$("$Q3MAP2" -help 2>&1)
+          printf '%s\n' "$help" | sed -n '1,4p'
+          grep -q -- "-git-${NRC_COMMIT:0:7}" <<<"$help" || { echo "q3map2 is not built from ${NRC_COMMIT}"; exit 1; }
+
+      # Saved as soon as it is built and checked, so a map that fails below
+      # does not cost the next run the build
+      - name: Save q3map2 for the next run
+        if: steps.q3map2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out/q3map2
+          key: ${{ steps.q3map2.outputs.cache-primary-key }}
+
+      - name: Compile and check every map in mapping/src
+        run: python3 mapping/tools/peacemap.py ci
+
+      # The dedicated server and the native game module only: no client,
+      # renderers, cgame, ui or QVMs. peace_assets copies assets/baseq3 beside
+      # them, as the owner's build does.
+      - name: Build Peace's dedicated server and game module
+        run: |
+          cmake -S . -B out/build/maps-server -DCMAKE_BUILD_TYPE=Release -DBUILD_CLIENT=OFF -DBUILD_SERVER=ON -DBUILD_GAME_LIBRARIES=ON -DBUILD_GAME_QVMS=OFF
+          cmake --build out/build/maps-server --parallel "$(nproc)" --target ioq3ded qagame_baseq3 peace_assets
+
+      # S&D (g_gametype 8) on the starter, with two training dummies, for
+      # fifteen seconds; peacemap scans the server log for map-load and S&D
+      # problems (a dropped map, no or a freed bomb site, an item freed in
+      # solid, a crash). It passes a map that only warns (a dummy that never
+      # entered, an entity the game frees); the starter is held to none.
+      - name: The S&D server accepts peace_sd_starter
+        run: |
+          python3 mapping/tools/peacemap.py test mapping/src/peace_sd_starter.map --gametype sd --dedicated | tee "$RUNNER_TEMP/sd-test.log"
+          grep -q '^test: PASS (0 warnings)' "$RUNNER_TEMP/sd-test.log"
+
+      - name: Keep the compiled maps of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maps
+          path: |
+            mapping/src/*.bsp
+            mapping/src/*.lin
+          if-no-files-found: ignore

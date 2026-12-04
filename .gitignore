@@ -76,3 +76,9 @@ __pycache__/
 
 # Visual Studio IDE cache - Browse.VC.db alone is over GitHub's 100MB limit
 .vs/
+
+# Map tool state (mapping/tools/peacemap.py): the Peace-only stage Radiant and
+# q3map2 read, the local config, and NetRadiant-custom fetched by 'editor'
+mapping/.stage/
+mapping/.nrc/
+mapping/peacemap.local.json

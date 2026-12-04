@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!--
+  Peace's Build menu for NetRadiant-custom: a TEMPLATE.
+
+  mapping/tools/peacemap.py renders it into
+  <NRC>/gamepacks/peace.game/default_build_menu.xml, replacing the two
+  placeholders below (the words PYTHON and PEACEMAP between at-signs) with
+    PYTHON      the absolute path of the Python that runs peacemap
+    PEACEMAP    the absolute path of mapping/tools/peacemap.py
+  Every entry runs peacemap, which does the work the same way on Windows and
+  Linux (staging, q3map2 with Peace-only data, the checks, starting the game).
+
+  How NetRadiant-custom runs these lines (radiant/build.cpp, qe3.cpp,
+  watchbsp.cpp, libs/commandlib.cpp):
+  - [Name] is replaced by the build variable Name, once, with no escape for a
+    literal [ or ]. Each <var> is one: [peacemap] here. Radiant's own: MapFile
+    (the .map, or the .reg while a region is on), BspFile (the map's path with
+    .bsp), MonitorAddress (127.0.0.1:39000 while build monitoring is on, else
+    empty), RadiantPath, EnginePath, MapName.
+  - <cond value="[MonitorAddress]">...</cond> is kept only when monitoring is
+    on. Radiant accepts <cond> only inside a <var>, hence [connect]. Vars are
+    evaluated once per build, alphabetically, so a var may use Radiant's
+    variables but not another var.
+  - A line holding the monitor address is MONITORED: it runs on its own,
+    through /bin/sh -c on Linux and CreateProcess on Windows (no cmd.exe, so
+    no && or || there), and Radiant waits up to 5 seconds for one connection
+    to 127.0.0.1:39000; the line counts as finished when that connection
+    closes. So peacemap's compile holds ONE connection for all of its q3map2
+    stages, and a message of level 3 on it stops the rest of the build.
+  - Every other line, and every line after it in the same entry, is written
+    to qe3bsp.sh (Linux, /bin/sh) or qe3bsp.bat (Windows, cmd.exe) in
+    Radiant's settings folder and run as a script. && works in both.
+  - So paths are quoted with "double quotes", which /bin/sh, CreateProcess
+    and cmd.exe all read the same way. A path must not contain " [ or ]
+    (no build-variable escape exists), and on Windows not % (cmd.exe expands
+    it in a .bat). The renderer also escapes & < > for XML.
+  - Build, Customize saves an edited copy as <settings>/peace.game/
+    build_menu.xml, which Radiant then prefers to this file.
+  python -u keeps peacemap's lines in order with the programs it runs.
+  Names have no & (Qt reads it as a menu mnemonic).
+-->
+<project version="2.0">
+<var name="peacemap">"@PYTHON@" -u "@PEACEMAP@"</var>
+<var name="connect"><cond value="[MonitorAddress]"> --connect [MonitorAddress]</cond></var>
+<build name="Peace: compile BSP only (geometry and leaks, fast)">
+<command>[peacemap] compile "[MapFile]" --bsp-only[connect]</command>
+</build>
+<build name="Peace: compile quick (fast vis and light)">
+<command>[peacemap] compile "[MapFile]" --quick[connect]</command>
+</build>
+<build name="Peace: compile final (full vis and light)">
+<command>[peacemap] compile "[MapFile]" --final[connect]</command>
+</build>
+<separator/>
+<build name="Peace: check for Search and Destroy">
+<command>[peacemap] check "[MapFile]" --gametype sd</command>
+</build>
+<build name="Peace: check for every game type">
+<command>[peacemap] check "[MapFile]" --gametype all</command>
+</build>
+<separator/>
+<build name="Peace: test in Search and Destroy">
+<command>[peacemap] test "[BspFile]" --gametype sd</command>
+</build>
+<build name="Peace: test in Free For All">
+<command>[peacemap] test "[BspFile]" --gametype ffa</command>
+</build>
+<build name="Peace: test in Team Deathmatch">
+<command>[peacemap] test "[BspFile]" --gametype tdm</command>
+</build>
+<build name="Peace: dedicated server Search and Destroy load check">
+<command>[peacemap] test "[BspFile]" --gametype sd --dedicated</command>
+</build>
+<separator/>
+<build name="Peace: quick compile, check, test Search and Destroy">
+<command>[peacemap] compile "[MapFile]" --quick[connect]</command>
+<command>[peacemap] check "[MapFile]" --gametype sd &amp;&amp; [peacemap] test "[BspFile]" --gametype sd</command>
+</build>
+</project>

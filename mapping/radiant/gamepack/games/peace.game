@@ -1,0 +1,90 @@
+<?xml version="1.0"?>
+<!--
+  Peace game description for NetRadiant-custom (tested with 1.6.0n-git-8216133;
+  the same code paths as the 20260114 release).
+
+  mapping/tools/peacemap.py copies this folder's two parts into <NRC>/gamepacks/
+  (games/peace.game and peace.game/) and starts radiant with
+    -global-gamefile peace.game -global-gamePrompt false
+    -peace.game-EnginePath <repo>/mapping/.stage/
+  so Radiant opens straight into Peace on the Peace-only stage.
+
+  Each attribute, and where NetRadiant-custom reads it:
+  type          q3: the Quake 3 family of editor modules (preferences.cpp,
+                CGameDescription)
+  name          the game's name in the game list and the Help menu
+                (preferences.cpp, help.cpp)
+  enginepath_*  the engine path offered on a first start (mainframe.cpp,
+                EnginePath default). peacemap always passes the stage, so
+                these only matter when radiant is started by hand.
+  engine_*      the program "Run Engine After Compile" starts from the engine
+                path (watchbsp.cpp). Leave that option off: the stage holds no
+                game; the Build menu's Peace entries start the game.
+  basegame      the data folder under the engine path: Peace keeps baseq3
+                (BASEGAME in cmake/identity.cmake). The entity definitions are
+                read from peace.game/baseq3/ in the gamepack (eclass.cpp).
+  basegamename, unknowngamename  labels of the mod picker (gtkdlgs.cpp)
+  shaderpath    where *.shader files are (shaders.cpp). With no
+                scripts/shaderlist.txt every .shader there is loaded, which
+                is what Peace wants: do not ship a shaderlist.
+  archivetypes, texturetypes, modeltypes, maptypes, shaders, entityclass,
+  entityclasstype, entities, brushtypes, patchtypes
+                the editor modules to load (plugin.cpp, referencecache.cpp).
+                texturetypes: what Peace's renderers and q3map2 both read.
+                modeltypes: md3 and iqm are Peace's runtime formats; obj, ase,
+                lwo and 3ds are formats q3map2 can bake from a misc_model.
+                entityclasstype xml: only the generated entities.ent.
+  default_scale texture scale of new faces (brushmodule.cpp); 0.5 suits the
+                128-pixel dev textures (64 units per tile).
+  q3map2_type   -game for Radiant's own q3map2 calls (map.cpp)
+  no_patch      0: curves are allowed (mainframe.cpp)
+  common_shaders_name, common_shaders_dir
+                the texture browser's tool folder, textures/common/
+                (texwindow.cpp). NetRadiant-custom's filters, filter-bar
+                toggles and AutoCaulk look the tools up as
+                textures/common/<tool> (filterbar.cpp, brushmanip.cpp), the
+                names Peace's tool shaders use.
+  no_bsp_monitor  0: [MonitorAddress] is set, so the Build menu's compiles
+                stream their output (and leak lines) into Radiant
+                (watchbsp.cpp, qe3.cpp).
+  forbidden_paths  file or folder names the virtual file system skips
+                (vfspk3/vfs.cpp, InitDirectory). pak?.pk3 are retail Quake 3's
+                paks: even an engine path pointed by mistake at a game folder
+                holding them shows no retail texture or model. Peace ships no
+                file named like that.
+
+  There is deliberately no "prefix" attribute: without one Radiant adds no
+  per-user home folder (~/.q3a, Saved Games) to its search path
+  (mainframe.cpp, HomePaths_Realise), so it sees the stage and nothing else.
+-->
+<game
+  type="q3"
+  name="Peace"
+  enginepath_win32="C:/Peace/mapping/.stage/"
+  enginepath_linux="/usr/local/games/peace/mapping/.stage/"
+  enginepath_macos="/Applications/Peace/mapping/.stage/"
+  engine_win32="ioquake3.exe"
+  engine_linux="ioquake3"
+  engine_macos="ioquake3.app"
+  basegame="baseq3"
+  basegamename="Peace"
+  unknowngamename="Custom Peace modification"
+  shaderpath="scripts"
+  archivetypes="pk3"
+  texturetypes="tga jpg png"
+  modeltypes="md3 iqm obj ase lwo 3ds"
+  maptypes="mapq3"
+  shaders="quake3"
+  entityclass="quake3"
+  entityclasstype="xml"
+  entities="quake3"
+  brushtypes="quake3"
+  patchtypes="quake3"
+  default_scale="0.5"
+  q3map2_type="quake3"
+  no_patch="0"
+  common_shaders_name="Peace tools"
+  common_shaders_dir="common/"
+  no_bsp_monitor="0"
+  forbidden_paths="pak?.pk3"
+/>

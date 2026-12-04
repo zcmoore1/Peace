@@ -1,0 +1,6 @@
+Peace installs no map developer's files into the engine path.
+
+The engine path is the Peace-only stage that mapping/tools/peacemap.py builds
+from assets/baseq3, and the tool textures (textures/common) and dev textures
+(textures/peace_dev) are already in it. This folder holds only this note, so
+NetRadiant-custom finds the folder it looks for and offers nothing to copy.

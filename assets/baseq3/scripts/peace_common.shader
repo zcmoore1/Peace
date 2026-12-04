@@ -13,8 +13,10 @@
 // Peace's: code/qcommon/surfaceflags.h is the stock table, and Peace reads
 //   MASK_PLAYERSOLID = SOLID | PLAYERCLIP | BODY   (movement)
 //   MASK_SHOT        = SOLID | BODY | CORPSE       (bullets, grenades, knives)
-//   MASK_SOLID       = SOLID                       (items dropping to the floor)
-// (code/game/bg_public.h). What each parm does at compile time:
+//   MASK_SOLID       = SOLID                       (a map item settling at spawn)
+// (code/game/bg_public.h; a dropped or thrown item moves with
+// MASK_PLAYERSOLID less BODY, g_items.c, so it lands on clip too).
+// What each parm does at compile time:
 //   nodraw      SURF_NODRAW: no draw surface, nothing reaches the renderer
 //   nolightmap  SURF_NOLIGHTMAP | SURF_POINTLIGHT: no lightmap space
 //   nonsolid    clears CONTENTS_SOLID (SURF_NONSOLID only marks it)
@@ -156,6 +158,9 @@ textures/common/origin
 // door is shut the areas on either side are not sent to each other's players
 // (g_mover.c opens and closes the portal with the door). The areas must be
 // sealed from each other everywhere else, or q3map2 merges them into one.
+// Put it on every face of the brush. NetRadiant-custom's q3map2 then keeps
+// the largest face as the portal and says "areaportal brush with > 1
+// areaportal faces"; that message is expected and harmless.
 textures/common/areaportal
 {
 	qer_editorimage textures/common/areaportal.tga

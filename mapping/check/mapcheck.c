@@ -28,8 +28,8 @@
  * What it checks, for the gametypes asked (default sd):
  *  - only entities the game spawns in that gametype (g_spawn.c:411-464);
  *  - spawn points the gametype uses: the player box fits where the server
- *    puts it, it lands on a floor and stands still there; overlaps and the
- *    32-spot limit (g_client.c, g_team.c);
+ *    puts it, it lands on a floor and stands still there; spots that
+ *    block each other (g_client.c, g_team.c);
  *  - items: the drop to the floor FinishSpawningItem does (g_items.c);
  *  - S&D: peace_bombsite as g_snd.c uses it (site keys, the floor the bomb
  *    rests on, a standing spot in reach and in sight of the site, of the
@@ -118,14 +118,12 @@ cvar_t *Cvar_Get( const char *name, const char *value, int flags ) {
 #define MC_SPAWN_VARS        64    /* MAX_SPAWN_VARS, g_local.h:351 */
 #define MC_SPAWN_VARS_CHARS  4096  /* MAX_SPAWN_VARS_CHARS, g_local.h:352 */
 #define MC_KEEP_PAIRS        256   /* pairs kept per entity, to report the overflow */
-#define MC_TEAM_SPOTS        32    /* MAX_TEAM_SPAWN_POINTS, g_team.c:967 */
 #define MC_SPAWN_LIFT        9     /* origin[2] += 9: g_client.c:247,256,294,330; g_team.c:1028 */
 #define MC_SPAWN_PUTDOWN     32    /* down[2] -= 32: g_client.c:1261 */
 #define MC_LINK_EPSILON      1     /* SV_LinkEntity widens absmin/absmax by 1: sv_world.c:274 */
 #define MC_ITEM_DROP         4096  /* g_items.c:1060 */
 #define MC_BOMB_FLOOR        128   /* SND_ShowBomb's trace, g_snd.c:172 */
-#define MC_BOMB_LIFT         0.5f  /* g_snd.c:174 */
-#define MC_SITE_RADIUS       72    /* G_SpawnFloat("radius", "72"), g_snd.c:128 */
+#define MC_BOMB_LIFT         0.5f  /* g_snd.c:175 */
 #define MC_SITE_RADIUS_MIN   32    /* Com_Clamp(32, 160), g_snd.c:133 */
 #define MC_SITE_RADIUS_MAX   160
 #define MC_DEFUSE_RADIUS     72    /* SND_Near(ent, snd.bombOrigin, 72), g_snd.c:487 */
@@ -145,7 +143,7 @@ static const vec3_t itemMins = { -ITEM_RADIUS, -ITEM_RADIUS, -ITEM_RADIUS };	/* 
 static const vec3_t itemMaxs = { ITEM_RADIUS, ITEM_RADIUS, ITEM_RADIUS };
 
 /* gametypes the checker knows, and the names the "gametype" key is matched
- * against (gametypeNames, g_spawn.c:405, indexed by g_gametype) */
+ * against (gametypeNames, g_spawn.c:402, indexed by g_gametype) */
 typedef struct { const char *cli; int gametype; } mcGametype_t;
 static const mcGametype_t mcGametypes[] = {
 	{ "sd", GT_SND }, { "ffa", GT_FFA }, { "tdm", GT_TEAM }
@@ -161,7 +159,7 @@ typedef struct {
 	int label;			/* the number printed: num, or the .map's with --map */
 	int numPairs, varChars;
 	char *key[MC_KEEP_PAIRS], *value[MC_KEEP_PAIRS];
-	/* G_ParseField's view (g_spawn.c:350-385): the last key wins */
+	/* G_ParseField's view (g_spawn.c:344-381): the last key wins */
 	const char *classname, *targetname, *model;
 	vec3_t origin, angles;
 	int spawnflags;
@@ -367,7 +365,7 @@ static qboolean SpawnedIn( const mcEnt_t *e, int gametype ) {
 	return qtrue;
 }
 
-/* G_CallSpawn matches classnames exactly (strcmp, g_spawn.c:280,287) */
+/* G_CallSpawn matches classnames exactly (strcmp, g_spawn.c:280,288) */
 static qboolean Is( const mcEnt_t *e, const char *classname ) {
 	return !strcmp( e->classname, classname );
 }
@@ -431,15 +429,16 @@ static void SetMovers( int gi ) {
 	}
 }
 
-static int MoverMask( int gi ) {
-	int i, mask = 0, bit = 0;
+/* Whether two gametypes keep the same solid movers (then one run of the
+ * physics serves both). */
+static qboolean SameMovers( int gi, int gj ) {
+	int i;
 	vec3_t origin;
 	for ( i = 1; i < numEnts; i++ ) {
 		if ( !MoverAtRest( &ents[i], origin ) ) continue;
-		if ( ents[i].present & ( 1 << gi ) ) mask |= 1 << ( bit & 31 );
-		bit++;
+		if ( !( ents[i].present & ( 1 << gi ) ) != !( ents[i].present & ( 1 << gj ) ) ) return qfalse;
 	}
-	return mask;
+	return qtrue;
 }
 
 /* SV_Trace: the world, then every entity, keeping the nearest hit and any
@@ -683,8 +682,9 @@ static void CheckSpawn( mcEnt_t *e, int mask ) {
 	numChecks++;
 	if ( put == 1 ) {
 		Report( MC_ERROR, e, mask, "the player box (30 x 30 x 70, origin 24 above the feet) is in solid "
-			"where the server puts it, 9 above the origin (g_client.c:1028,1253-1268): players spawn stuck - "
-			"keep 15 units clear on every side, put the origin 24 above the floor with 46 clear above it" );
+			"where the server puts it, 9 above the origin (g_client.c:256, g_team.c:1028, "
+			"g_client.c:1253-1266): players spawn stuck - keep 15 units clear on every side, put the "
+			"origin 24 above the floor with 46 clear above it" );
 		return;
 	}
 	numChecks++;
@@ -730,7 +730,7 @@ static qboolean SpotsOverlap( const mcEnt_t *a, const mcEnt_t *b ) {
 }
 
 static void CheckSpawnSets( int group ) {
-	int gi, i, j, pool, n, mask;
+	int gi, i, j, pool, mask;
 	for ( i = 1; i < numEnts; i++ ) {
 		mask = 0;
 		for ( gi = 0; gi < MC_NUM_GT; gi++ ) {
@@ -756,21 +756,6 @@ static void CheckSpawnSets( int group ) {
 					"the game skips the other (SpotWouldTelefrag, g_client.c:82-98), and if every spot "
 					"is taken it spawns onto one and kills whoever is there (G_KillBox) - keep spawn "
 					"origins at least %i units apart", ents[i].label, 2 * PLAYER_WIDTH + MC_LINK_EPSILON + 1 );
-			}
-		}
-	}
-	/* S&D draws from the first 32 free team starts only */
-	for ( gi = 0; gi < MC_NUM_GT; gi++ ) {
-		if ( !( group & ( 1 << gi ) ) || mcGametypes[gi].gametype < GT_CTF ) continue;
-		for ( pool = POOL_RED; pool <= POOL_BLUE; pool++ ) {
-			n = 0;
-			for ( i = 1; i < numEnts; i++ ) {
-				if ( !( ents[i].present & ( 1 << gi ) ) || Pool( &ents[i] ) != pool ) continue;
-				if ( ++n > MC_TEAM_SPOTS ) {
-					Report( MC_WARN, &ents[i], 1 << gi, "never used: SelectRandomTeamSpawnPoint draws from "
-						"the first %i free starts of a team only (g_team.c:967,995-1000) - remove it",
-						MC_TEAM_SPOTS );
-				}
 			}
 		}
 	}
@@ -979,7 +964,7 @@ static void CheckSites( int gi ) {
 	for ( index = 0; index < SND_MAX_SITES; index++ ) {
 		e = bySite[index];
 		if ( !e ) continue;
-		radius = (float)atof( SpawnString( e, "radius", "72" ) );
+		radius = (float)atof( SpawnString( e, "radius", "72" ) );	/* g_snd.c:128 */
 		numChecks++;
 		if ( radius < MC_SITE_RADIUS_MIN || radius > MC_SITE_RADIUS_MAX ) {
 			Report( MC_WARN, e, bit, "\"radius\" %s is clamped to %s (g_snd.c:133) - use %i to %i",
@@ -1089,6 +1074,7 @@ static void CheckLadders( void ) {
 	int i, t, attachedAt, still;
 	float yaw, z0, zAttach, maxZ, walked;
 	vec3_t start, d;
+	trace_t tr;
 	mcEnt_t *e;
 	qboolean onGround;
 
@@ -1102,11 +1088,23 @@ static void CheckLadders( void ) {
 			continue;
 		}
 		yaw = e->angles[YAW];
-		/* the walker starts as a spawned player would on a spot here */
+		/* the walker stands on the floor under the marker, whatever size the
+		 * editor draws it: feet on the first floor within 64 below */
 		numChecks++;
-		if ( PutDown( e->origin, start ) ) {
-			Report( MC_ERROR, e, 0, "ladder marker: a player put here as on a spawn point (lifted 9, then "
-				"down at most 32) is in solid or has no floor - put the origin 24 above the floor in the open" );
+		VectorCopy( e->origin, start );
+		VectorCopy( e->origin, d );
+		d[2] -= 64;
+		Trace( &tr, start, NULL, NULL, d, ENTITYNUM_NONE, MASK_PLAYERSOLID );
+		if ( tr.startsolid || tr.fraction == 1.0f ) {
+			Report( MC_ERROR, e, 0, "ladder marker: its origin is %s - put it just above the floor in front of "
+				"the ladder", tr.startsolid ? "inside solid" : "more than 64 units above any floor" );
+			continue;
+		}
+		VectorCopy( tr.endpos, start );
+		start[2] += -MINS_Z + 0.25f;
+		if ( !BoxClear( start, playerMins, playerMaxs, MASK_PLAYERSOLID ) ) {
+			Report( MC_ERROR, e, 0, "ladder marker: a standing player (30 x 30 x 70) does not fit on the floor "
+				"under it (%s) - move it into the open", Vec( start ) );
 			continue;
 		}
 		Reset( start );
@@ -1302,7 +1300,6 @@ static void Usage( void ) {
 int main( int argc, char **argv ) {
 	const char *bsp = NULL, *mapFile = NULL;
 	int i, gi, gj, checksum, done, group;
-	int moverMasks[MC_NUM_GT];
 	qboolean ladders = qfalse;
 
 	for ( i = 1; i < argc; i++ ) {
@@ -1358,7 +1355,6 @@ int main( int argc, char **argv ) {
 		}
 	}
 
-	for ( gi = 0; gi < MC_NUM_GT; gi++ ) moverMasks[gi] = MoverMask( gi );
 	for ( gi = 0; gi < MC_NUM_GT; gi++ ) if ( selected & ( 1 << gi ) ) CheckCounts( gi );
 	/* gametypes whose solid movers are the same share one run of the physics */
 	done = 0;
@@ -1366,7 +1362,7 @@ int main( int argc, char **argv ) {
 		if ( !( selected & ( 1 << gi ) ) || ( done & ( 1 << gi ) ) ) continue;
 		group = 0;
 		for ( gj = gi; gj < MC_NUM_GT; gj++ ) {
-			if ( ( selected & ( 1 << gj ) ) && moverMasks[gj] == moverMasks[gi] ) group |= 1 << gj;
+			if ( ( selected & ( 1 << gj ) ) && SameMovers( gi, gj ) ) group |= 1 << gj;
 		}
 		done |= group;
 		SetMovers( gi );

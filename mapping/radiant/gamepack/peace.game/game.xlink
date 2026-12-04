@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Peace's entry in NetRadiant-custom's Help menu (radiant/help.cpp reads
+     <gamepack>/game.xlink; a relative url is a file in the gamepack).
+     No ampersand in a name: Qt reads it as a menu mnemonic. -->
+<links>
+<item name="Peace mapping guide (Search and Destroy, ladders, tool textures)" url="docs/peace_mapping.html"/>
+</links>

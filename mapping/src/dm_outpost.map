@@ -5,247 +5,246 @@
 "message" "Outpost"
 "_ambient" "16"
 "_minlight" "24"
-"music" "music/sonic5.wav"
-	// brush
+// brush 0
 	{
-		( 544 544 0 ) ( 544 544 -32 ) ( 544 -544 -32 ) base_floor/metalfloor_wall_5 0 0 0 0.5 0.5 0 0 0
-		( -544 -544 -32 ) ( -544 544 -32 ) ( -544 544 0 ) base_floor/metalfloor_wall_5 0 0 0 0.5 0.5 0 0 0
-		( -544 544 -32 ) ( 544 544 -32 ) ( 544 544 0 ) base_floor/metalfloor_wall_5 0 0 0 0.5 0.5 0 0 0
-		( 544 -544 0 ) ( 544 -544 -32 ) ( -544 -544 -32 ) base_floor/metalfloor_wall_5 0 0 0 0.5 0.5 0 0 0
-		( 544 544 0 ) ( 544 -544 0 ) ( -544 -544 0 ) base_floor/metalfloor_wall_5 0 0 0 0.5 0.5 0 0 0
-		( -544 -544 -32 ) ( 544 -544 -32 ) ( 544 544 -32 ) base_floor/metalfloor_wall_5 0 0 0 0.5 0.5 0 0 0
+		( 544 544 0 ) ( 544 544 -32 ) ( 544 -544 -32 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 -544 -32 ) ( -544 544 -32 ) ( -544 544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 544 -32 ) ( 544 544 -32 ) ( 544 544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 544 -544 0 ) ( 544 -544 -32 ) ( -544 -544 -32 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 544 544 0 ) ( 544 -544 0 ) ( -544 -544 0 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -544 -544 -32 ) ( 544 -544 -32 ) ( 544 544 -32 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 1
 	{
-		( 544 544 480 ) ( 544 544 448 ) ( 544 -544 448 ) base_ceiling/ceiling1_3 0 0 0 0.5 0.5 0 0 0
-		( -544 -544 448 ) ( -544 544 448 ) ( -544 544 480 ) base_ceiling/ceiling1_3 0 0 0 0.5 0.5 0 0 0
-		( -544 544 448 ) ( 544 544 448 ) ( 544 544 480 ) base_ceiling/ceiling1_3 0 0 0 0.5 0.5 0 0 0
-		( 544 -544 480 ) ( 544 -544 448 ) ( -544 -544 448 ) base_ceiling/ceiling1_3 0 0 0 0.5 0.5 0 0 0
-		( 544 544 480 ) ( 544 -544 480 ) ( -544 -544 480 ) base_ceiling/ceiling1_3 0 0 0 0.5 0.5 0 0 0
-		( -544 -544 448 ) ( 544 -544 448 ) ( 544 544 448 ) base_ceiling/ceiling1_3 0 0 0 0.5 0.5 0 0 0
+		( 544 544 480 ) ( 544 544 448 ) ( 544 -544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 -544 448 ) ( -544 544 448 ) ( -544 544 480 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 544 448 ) ( 544 544 448 ) ( 544 544 480 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 544 -544 480 ) ( 544 -544 448 ) ( -544 -544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 544 544 480 ) ( 544 -544 480 ) ( -544 -544 480 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 -544 448 ) ( 544 -544 448 ) ( 544 544 448 ) peace_dev/ceiling 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 2
 	{
-		( -512 544 448 ) ( -512 544 0 ) ( -512 -544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -544 -544 0 ) ( -544 544 0 ) ( -544 544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -544 544 0 ) ( -512 544 0 ) ( -512 544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 -544 448 ) ( -512 -544 0 ) ( -544 -544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 544 448 ) ( -512 -544 448 ) ( -544 -544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -544 -544 0 ) ( -512 -544 0 ) ( -512 544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
+		( -512 544 448 ) ( -512 544 0 ) ( -512 -544 0 ) peace_dev/wall 0 0 0 0.5 0.5 0 0 0
+		( -544 -544 0 ) ( -544 544 0 ) ( -544 544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 544 0 ) ( -512 544 0 ) ( -512 544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 -544 448 ) ( -512 -544 0 ) ( -544 -544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 544 448 ) ( -512 -544 448 ) ( -544 -544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -544 -544 0 ) ( -512 -544 0 ) ( -512 544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 3
 	{
-		( 544 544 448 ) ( 544 544 0 ) ( 544 -544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 -544 0 ) ( 512 544 0 ) ( 512 544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 544 0 ) ( 544 544 0 ) ( 544 544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 544 -544 448 ) ( 544 -544 0 ) ( 512 -544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 544 544 448 ) ( 544 -544 448 ) ( 512 -544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 -544 0 ) ( 544 -544 0 ) ( 544 544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
+		( 544 544 448 ) ( 544 544 0 ) ( 544 -544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 512 -544 0 ) ( 512 544 0 ) ( 512 544 448 ) peace_dev/wall 0 0 0 0.5 0.5 0 0 0
+		( 512 544 0 ) ( 544 544 0 ) ( 544 544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 544 -544 448 ) ( 544 -544 0 ) ( 512 -544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 544 544 448 ) ( 544 -544 448 ) ( 512 -544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 512 -544 0 ) ( 544 -544 0 ) ( 544 544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 4
 	{
-		( 512 -512 448 ) ( 512 -512 0 ) ( 512 -544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 -544 0 ) ( -512 -512 0 ) ( -512 -512 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 -512 0 ) ( 512 -512 0 ) ( 512 -512 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 -544 448 ) ( 512 -544 0 ) ( -512 -544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 -512 448 ) ( 512 -544 448 ) ( -512 -544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 -544 0 ) ( 512 -544 0 ) ( 512 -512 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
+		( 512 -512 448 ) ( 512 -512 0 ) ( 512 -544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 -544 0 ) ( -512 -512 0 ) ( -512 -512 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 -512 0 ) ( 512 -512 0 ) ( 512 -512 448 ) peace_dev/wall 0 0 0 0.5 0.5 0 0 0
+		( 512 -544 448 ) ( 512 -544 0 ) ( -512 -544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 512 -512 448 ) ( 512 -544 448 ) ( -512 -544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 -544 0 ) ( 512 -544 0 ) ( 512 -512 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 5
 	{
-		( 512 544 448 ) ( 512 544 0 ) ( 512 512 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 512 0 ) ( -512 544 0 ) ( -512 544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 544 0 ) ( 512 544 0 ) ( 512 544 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 512 448 ) ( 512 512 0 ) ( -512 512 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( 512 544 448 ) ( 512 512 448 ) ( -512 512 448 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
-		( -512 512 0 ) ( 512 512 0 ) ( 512 544 0 ) base_wall/metaltech07 0 0 0 0.5 0.5 0 0 0
+		( 512 544 448 ) ( 512 544 0 ) ( 512 512 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 512 0 ) ( -512 544 0 ) ( -512 544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 544 0 ) ( 512 544 0 ) ( 512 544 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 512 512 448 ) ( 512 512 0 ) ( -512 512 0 ) peace_dev/wall 0 0 0 0.5 0.5 0 0 0
+		( 512 544 448 ) ( 512 512 448 ) ( -512 512 448 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( -512 512 0 ) ( 512 512 0 ) ( 512 544 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 6
 	{
-		( 192 192 96 ) ( 192 192 0 ) ( 192 -192 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -192 -192 0 ) ( -192 192 0 ) ( -192 192 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -192 192 0 ) ( 192 192 0 ) ( 192 192 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 192 -192 96 ) ( 192 -192 0 ) ( -192 -192 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 192 192 96 ) ( 192 -192 96 ) ( -192 -192 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -192 -192 0 ) ( 192 -192 0 ) ( 192 192 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 192 192 96 ) ( 192 192 0 ) ( 192 -192 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -192 -192 0 ) ( -192 192 0 ) ( -192 192 96 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -192 192 0 ) ( 192 192 0 ) ( 192 192 96 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( 192 -192 96 ) ( 192 -192 0 ) ( -192 -192 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( 192 192 96 ) ( 192 -192 96 ) ( -192 -192 96 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -192 -192 0 ) ( 192 -192 0 ) ( 192 192 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 7
 	{
-		( 184 184 98 ) ( 184 184 96 ) ( 184 -184 96 ) base_floor/clangfloor_b 0 0 0 0.5 0.5 0 0 0
-		( -184 -184 96 ) ( -184 184 96 ) ( -184 184 98 ) base_floor/clangfloor_b 0 0 0 0.5 0.5 0 0 0
-		( -184 184 96 ) ( 184 184 96 ) ( 184 184 98 ) base_floor/clangfloor_b 0 0 0 0.5 0.5 0 0 0
-		( 184 -184 98 ) ( 184 -184 96 ) ( -184 -184 96 ) base_floor/clangfloor_b 0 0 0 0.5 0.5 0 0 0
-		( 184 184 98 ) ( 184 -184 98 ) ( -184 -184 98 ) base_floor/clangfloor_b 0 0 0 0.5 0.5 0 0 0
-		( -184 -184 96 ) ( 184 -184 96 ) ( 184 184 96 ) base_floor/clangfloor_b 0 0 0 0.5 0.5 0 0 0
+		( 184 184 98 ) ( 184 184 96 ) ( 184 -184 96 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( -184 -184 96 ) ( -184 184 96 ) ( -184 184 98 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( -184 184 96 ) ( 184 184 96 ) ( 184 184 98 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 184 -184 98 ) ( 184 -184 96 ) ( -184 -184 96 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 184 184 98 ) ( 184 -184 98 ) ( -184 -184 98 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -184 -184 96 ) ( 184 -184 96 ) ( 184 184 96 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 8
 	{
-		( 96 -312 16 ) ( 96 -312 0 ) ( 96 -336 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -336 0 ) ( -96 -312 0 ) ( -96 -312 16 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -312 0 ) ( 96 -312 0 ) ( 96 -312 16 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -336 16 ) ( 96 -336 0 ) ( -96 -336 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -312 16 ) ( 96 -336 16 ) ( -96 -336 16 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -336 0 ) ( 96 -336 0 ) ( 96 -312 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -312 16 ) ( 96 -312 0 ) ( 96 -336 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -336 0 ) ( -96 -312 0 ) ( -96 -312 16 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -312 0 ) ( 96 -312 0 ) ( 96 -312 16 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -336 16 ) ( 96 -336 0 ) ( -96 -336 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -312 16 ) ( 96 -336 16 ) ( -96 -336 16 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 -336 0 ) ( 96 -336 0 ) ( 96 -312 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 9
 	{
-		( 96 336 16 ) ( 96 336 0 ) ( 96 312 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 312 0 ) ( -96 336 0 ) ( -96 336 16 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 336 0 ) ( 96 336 0 ) ( 96 336 16 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 312 16 ) ( 96 312 0 ) ( -96 312 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 336 16 ) ( 96 312 16 ) ( -96 312 16 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 312 0 ) ( 96 312 0 ) ( 96 336 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 336 16 ) ( 96 336 0 ) ( 96 312 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 312 0 ) ( -96 336 0 ) ( -96 336 16 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 336 0 ) ( 96 336 0 ) ( 96 336 16 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 312 16 ) ( 96 312 0 ) ( -96 312 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 336 16 ) ( 96 312 16 ) ( -96 312 16 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 312 0 ) ( 96 312 0 ) ( 96 336 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 10
 	{
-		( 96 -288 32 ) ( 96 -288 0 ) ( 96 -312 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -312 0 ) ( -96 -288 0 ) ( -96 -288 32 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -288 0 ) ( 96 -288 0 ) ( 96 -288 32 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -312 32 ) ( 96 -312 0 ) ( -96 -312 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -288 32 ) ( 96 -312 32 ) ( -96 -312 32 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -312 0 ) ( 96 -312 0 ) ( 96 -288 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -288 32 ) ( 96 -288 0 ) ( 96 -312 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -312 0 ) ( -96 -288 0 ) ( -96 -288 32 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -288 0 ) ( 96 -288 0 ) ( 96 -288 32 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -312 32 ) ( 96 -312 0 ) ( -96 -312 0 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 -288 32 ) ( 96 -312 32 ) ( -96 -312 32 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 -312 0 ) ( 96 -312 0 ) ( 96 -288 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 11
 	{
-		( 96 312 32 ) ( 96 312 0 ) ( 96 288 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 288 0 ) ( -96 312 0 ) ( -96 312 32 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 312 0 ) ( 96 312 0 ) ( 96 312 32 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 288 32 ) ( 96 288 0 ) ( -96 288 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 312 32 ) ( 96 288 32 ) ( -96 288 32 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 288 0 ) ( 96 288 0 ) ( 96 312 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 312 32 ) ( 96 312 0 ) ( 96 288 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 288 0 ) ( -96 312 0 ) ( -96 312 32 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 312 0 ) ( 96 312 0 ) ( 96 312 32 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 288 32 ) ( 96 288 0 ) ( -96 288 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 312 32 ) ( 96 288 32 ) ( -96 288 32 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 288 0 ) ( 96 288 0 ) ( 96 312 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 12
 	{
-		( 96 -264 48 ) ( 96 -264 0 ) ( 96 -288 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -288 0 ) ( -96 -264 0 ) ( -96 -264 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -264 0 ) ( 96 -264 0 ) ( 96 -264 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -288 48 ) ( 96 -288 0 ) ( -96 -288 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -264 48 ) ( 96 -288 48 ) ( -96 -288 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -288 0 ) ( 96 -288 0 ) ( 96 -264 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -264 48 ) ( 96 -264 0 ) ( 96 -288 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -288 0 ) ( -96 -264 0 ) ( -96 -264 48 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -264 0 ) ( 96 -264 0 ) ( 96 -264 48 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -288 48 ) ( 96 -288 0 ) ( -96 -288 0 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 -264 48 ) ( 96 -288 48 ) ( -96 -288 48 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 -288 0 ) ( 96 -288 0 ) ( 96 -264 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 13
 	{
-		( 96 288 48 ) ( 96 288 0 ) ( 96 264 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 264 0 ) ( -96 288 0 ) ( -96 288 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 288 0 ) ( 96 288 0 ) ( 96 288 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 264 48 ) ( 96 264 0 ) ( -96 264 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 288 48 ) ( 96 264 48 ) ( -96 264 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 264 0 ) ( 96 264 0 ) ( 96 288 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 288 48 ) ( 96 288 0 ) ( 96 264 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 264 0 ) ( -96 288 0 ) ( -96 288 48 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 288 0 ) ( 96 288 0 ) ( 96 288 48 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 264 48 ) ( 96 264 0 ) ( -96 264 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 288 48 ) ( 96 264 48 ) ( -96 264 48 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 264 0 ) ( 96 264 0 ) ( 96 288 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 14
 	{
-		( 96 -240 64 ) ( 96 -240 0 ) ( 96 -264 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -264 0 ) ( -96 -240 0 ) ( -96 -240 64 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -240 0 ) ( 96 -240 0 ) ( 96 -240 64 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -264 64 ) ( 96 -264 0 ) ( -96 -264 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -240 64 ) ( 96 -264 64 ) ( -96 -264 64 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -264 0 ) ( 96 -264 0 ) ( 96 -240 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -240 64 ) ( 96 -240 0 ) ( 96 -264 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -264 0 ) ( -96 -240 0 ) ( -96 -240 64 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -240 0 ) ( 96 -240 0 ) ( 96 -240 64 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -264 64 ) ( 96 -264 0 ) ( -96 -264 0 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 -240 64 ) ( 96 -264 64 ) ( -96 -264 64 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 -264 0 ) ( 96 -264 0 ) ( 96 -240 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 15
 	{
-		( 96 264 64 ) ( 96 264 0 ) ( 96 240 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 240 0 ) ( -96 264 0 ) ( -96 264 64 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 264 0 ) ( 96 264 0 ) ( 96 264 64 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 240 64 ) ( 96 240 0 ) ( -96 240 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 264 64 ) ( 96 240 64 ) ( -96 240 64 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 240 0 ) ( 96 240 0 ) ( 96 264 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 264 64 ) ( 96 264 0 ) ( 96 240 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 240 0 ) ( -96 264 0 ) ( -96 264 64 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 264 0 ) ( 96 264 0 ) ( 96 264 64 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 240 64 ) ( 96 240 0 ) ( -96 240 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 264 64 ) ( 96 240 64 ) ( -96 240 64 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 240 0 ) ( 96 240 0 ) ( 96 264 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 16
 	{
-		( 96 -216 80 ) ( 96 -216 0 ) ( 96 -240 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -240 0 ) ( -96 -216 0 ) ( -96 -216 80 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -216 0 ) ( 96 -216 0 ) ( 96 -216 80 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -240 80 ) ( 96 -240 0 ) ( -96 -240 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -216 80 ) ( 96 -240 80 ) ( -96 -240 80 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -240 0 ) ( 96 -240 0 ) ( 96 -216 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -216 80 ) ( 96 -216 0 ) ( 96 -240 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -240 0 ) ( -96 -216 0 ) ( -96 -216 80 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -216 0 ) ( 96 -216 0 ) ( 96 -216 80 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -240 80 ) ( 96 -240 0 ) ( -96 -240 0 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 -216 80 ) ( 96 -240 80 ) ( -96 -240 80 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 -240 0 ) ( 96 -240 0 ) ( 96 -216 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 17
 	{
-		( 96 240 80 ) ( 96 240 0 ) ( 96 216 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 216 0 ) ( -96 240 0 ) ( -96 240 80 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 240 0 ) ( 96 240 0 ) ( 96 240 80 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 216 80 ) ( 96 216 0 ) ( -96 216 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 240 80 ) ( 96 216 80 ) ( -96 216 80 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 216 0 ) ( 96 216 0 ) ( 96 240 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 240 80 ) ( 96 240 0 ) ( 96 216 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 216 0 ) ( -96 240 0 ) ( -96 240 80 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 240 0 ) ( 96 240 0 ) ( 96 240 80 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 216 80 ) ( 96 216 0 ) ( -96 216 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 240 80 ) ( 96 216 80 ) ( -96 216 80 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 216 0 ) ( 96 216 0 ) ( 96 240 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 18
 	{
-		( 96 -192 96 ) ( 96 -192 0 ) ( 96 -216 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -216 0 ) ( -96 -192 0 ) ( -96 -192 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -192 0 ) ( 96 -192 0 ) ( 96 -192 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -216 96 ) ( 96 -216 0 ) ( -96 -216 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -192 96 ) ( 96 -216 96 ) ( -96 -216 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -216 0 ) ( 96 -216 0 ) ( 96 -192 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -192 96 ) ( 96 -192 0 ) ( 96 -216 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -216 0 ) ( -96 -192 0 ) ( -96 -192 96 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 -192 0 ) ( 96 -192 0 ) ( 96 -192 96 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 -216 96 ) ( 96 -216 0 ) ( -96 -216 0 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 -192 96 ) ( 96 -216 96 ) ( -96 -216 96 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 -216 0 ) ( 96 -216 0 ) ( 96 -192 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 19
 	{
-		( 96 216 96 ) ( 96 216 0 ) ( 96 192 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 192 0 ) ( -96 216 0 ) ( -96 216 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 216 0 ) ( 96 216 0 ) ( 96 216 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 192 96 ) ( 96 192 0 ) ( -96 192 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 216 96 ) ( 96 192 96 ) ( -96 192 96 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 192 0 ) ( 96 192 0 ) ( 96 216 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 216 96 ) ( 96 216 0 ) ( 96 192 0 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 192 0 ) ( -96 216 0 ) ( -96 216 96 ) peace_dev/crate 0 0 0 0.5 0.5 0 0 0
+		( -96 216 0 ) ( 96 216 0 ) ( 96 216 96 ) peace_dev/trim 0 0 0 0.5 0.5 0 0 0
+		( 96 192 96 ) ( 96 192 0 ) ( -96 192 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+		( 96 216 96 ) ( 96 192 96 ) ( -96 192 96 ) peace_dev/floor 0 0 0 0.5 0.5 0 0 0
+		( -96 192 0 ) ( 96 192 0 ) ( 96 216 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
 	}
-	// brush
+// brush 20
 	{
-		( -336 96 48 ) ( -336 96 0 ) ( -336 -96 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -400 -96 0 ) ( -400 96 0 ) ( -400 96 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -400 96 0 ) ( -336 96 0 ) ( -336 96 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -336 -96 48 ) ( -336 -96 0 ) ( -400 -96 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -336 96 48 ) ( -336 -96 48 ) ( -400 -96 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -400 -96 0 ) ( -336 -96 0 ) ( -336 96 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( -336 96 48 ) ( -336 96 0 ) ( -336 -96 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -400 -96 0 ) ( -400 96 0 ) ( -400 96 48 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -400 96 0 ) ( -336 96 0 ) ( -336 96 48 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -336 -96 48 ) ( -336 -96 0 ) ( -400 -96 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -336 96 48 ) ( -336 -96 48 ) ( -400 -96 48 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -400 -96 0 ) ( -336 -96 0 ) ( -336 96 0 ) common/caulk 0 0 0 0.5 0.5 134217728 0 0
 	}
-	// brush
+// brush 21
 	{
-		( 400 96 48 ) ( 400 96 0 ) ( 400 -96 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 336 -96 0 ) ( 336 96 0 ) ( 336 96 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 336 96 0 ) ( 400 96 0 ) ( 400 96 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 400 -96 48 ) ( 400 -96 0 ) ( 336 -96 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 400 96 48 ) ( 400 -96 48 ) ( 336 -96 48 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 336 -96 0 ) ( 400 -96 0 ) ( 400 96 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 400 96 48 ) ( 400 96 0 ) ( 400 -96 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 336 -96 0 ) ( 336 96 0 ) ( 336 96 48 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 336 96 0 ) ( 400 96 0 ) ( 400 96 48 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 400 -96 48 ) ( 400 -96 0 ) ( 336 -96 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 400 96 48 ) ( 400 -96 48 ) ( 336 -96 48 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 336 -96 0 ) ( 400 -96 0 ) ( 400 96 0 ) common/caulk 0 0 0 0.5 0.5 134217728 0 0
 	}
-	// brush
+// brush 22
 	{
-		( 96 -336 56 ) ( 96 -336 0 ) ( 96 -400 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -400 0 ) ( -96 -336 0 ) ( -96 -336 56 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -336 0 ) ( 96 -336 0 ) ( 96 -336 56 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -400 56 ) ( 96 -400 0 ) ( -96 -400 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 -336 56 ) ( 96 -400 56 ) ( -96 -400 56 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 -400 0 ) ( 96 -400 0 ) ( 96 -336 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 -336 56 ) ( 96 -336 0 ) ( 96 -400 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -96 -400 0 ) ( -96 -336 0 ) ( -96 -336 56 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -96 -336 0 ) ( 96 -336 0 ) ( 96 -336 56 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 96 -400 56 ) ( 96 -400 0 ) ( -96 -400 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 96 -336 56 ) ( 96 -400 56 ) ( -96 -400 56 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -96 -400 0 ) ( 96 -400 0 ) ( 96 -336 0 ) common/caulk 0 0 0 0.5 0.5 134217728 0 0
 	}
-	// brush
+// brush 23
 	{
-		( 96 400 56 ) ( 96 400 0 ) ( 96 336 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 336 0 ) ( -96 400 0 ) ( -96 400 56 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 400 0 ) ( 96 400 0 ) ( 96 400 56 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 336 56 ) ( 96 336 0 ) ( -96 336 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 96 400 56 ) ( 96 336 56 ) ( -96 336 56 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -96 336 0 ) ( 96 336 0 ) ( 96 400 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 96 400 56 ) ( 96 400 0 ) ( 96 336 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -96 336 0 ) ( -96 400 0 ) ( -96 400 56 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -96 400 0 ) ( 96 400 0 ) ( 96 400 56 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 96 336 56 ) ( 96 336 0 ) ( -96 336 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 96 400 56 ) ( 96 336 56 ) ( -96 336 56 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -96 336 0 ) ( 96 336 0 ) ( 96 400 0 ) common/caulk 0 0 0 0.5 0.5 134217728 0 0
 	}
-	// brush
+// brush 24
 	{
-		( -356 -356 40 ) ( -356 -356 0 ) ( -356 -420 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -420 -420 0 ) ( -420 -356 0 ) ( -420 -356 40 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -420 -356 0 ) ( -356 -356 0 ) ( -356 -356 40 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -356 -420 40 ) ( -356 -420 0 ) ( -420 -420 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -356 -356 40 ) ( -356 -420 40 ) ( -420 -420 40 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( -420 -420 0 ) ( -356 -420 0 ) ( -356 -356 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( -356 -356 40 ) ( -356 -356 0 ) ( -356 -420 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -420 -420 0 ) ( -420 -356 0 ) ( -420 -356 40 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -420 -356 0 ) ( -356 -356 0 ) ( -356 -356 40 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -356 -420 40 ) ( -356 -420 0 ) ( -420 -420 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -356 -356 40 ) ( -356 -420 40 ) ( -420 -420 40 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( -420 -420 0 ) ( -356 -420 0 ) ( -356 -356 0 ) common/caulk 0 0 0 0.5 0.5 134217728 0 0
 	}
-	// brush
+// brush 25
 	{
-		( 420 420 40 ) ( 420 420 0 ) ( 420 356 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 356 356 0 ) ( 356 420 0 ) ( 356 420 40 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 356 420 0 ) ( 420 420 0 ) ( 420 420 40 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 420 356 40 ) ( 420 356 0 ) ( 356 356 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 420 420 40 ) ( 420 356 40 ) ( 356 356 40 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
-		( 356 356 0 ) ( 420 356 0 ) ( 420 420 0 ) base_wall/metaltechborder 0 0 0 0.5 0.5 0 0 0
+		( 420 420 40 ) ( 420 420 0 ) ( 420 356 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 356 356 0 ) ( 356 420 0 ) ( 356 420 40 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 356 420 0 ) ( 420 420 0 ) ( 420 420 40 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 420 356 40 ) ( 420 356 0 ) ( 356 356 0 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 420 420 40 ) ( 420 356 40 ) ( 356 356 40 ) peace_dev/crate 0 0 0 0.5 0.5 134217728 0 0
+		( 356 356 0 ) ( 420 356 0 ) ( 420 420 0 ) common/caulk 0 0 0 0.5 0.5 134217728 0 0
 	}
 }
 // entity 1
 {
 "classname" "info_player_deathmatch"
-"origin" "-420 -420 24"
-"angle" "45"
+"origin" "-300 -460 24"
+"angle" "90"
 }
 // entity 2
 {
@@ -262,8 +261,8 @@
 // entity 4
 {
 "classname" "info_player_deathmatch"
-"origin" "420 420 24"
-"angle" "225"
+"origin" "300 460 24"
+"angle" "270"
 }
 // entity 5
 {
@@ -281,7 +280,7 @@
 {
 "classname" "info_player_intermission"
 "origin" "0 -300 360"
-"angle" "70"
+"angles" "35 90 0"
 }
 // entity 8
 {
@@ -290,154 +289,129 @@
 }
 // entity 9
 {
-"classname" "ammo_rockets"
-"origin" "0 -204 112"
-}
-// entity 10
-{
 "classname" "weapon_railgun"
 "origin" "-440 0 40"
 }
-// entity 11
-{
-"classname" "ammo_slugs"
-"origin" "-440 80 40"
-}
-// entity 12
+// entity 10
 {
 "classname" "weapon_shotgun"
-"origin" "0 -380 80"
+"origin" "0 -368 80"
 }
-// entity 13
-{
-"classname" "ammo_shells"
-"origin" "80 -380 80"
-}
-// entity 14
+// entity 11
 {
 "classname" "weapon_machinegun"
-"origin" "0 380 80"
+"origin" "0 368 80"
 }
-// entity 15
-{
-"classname" "ammo_bullets"
-"origin" "-80 380 80"
-}
-// entity 16
+// entity 12
 {
 "classname" "weapon_grenadelauncher"
 "origin" "440 0 40"
 }
+// entity 13
+{
+"classname" "item_armor_combat"
+"origin" "-388 -388 64"
+}
+// entity 14
+{
+"classname" "item_health_large"
+"origin" "388 388 64"
+}
+// entity 15
+{
+"classname" "item_health"
+"origin" "368 -144 24"
+}
+// entity 16
+{
+"classname" "item_health"
+"origin" "144 368 24"
+}
 // entity 17
 {
-"classname" "ammo_grenades"
-"origin" "440 -80 40"
+"classname" "item_health"
+"origin" "-368 144 24"
 }
 // entity 18
 {
-"classname" "item_armor_combat"
-"origin" "-420 420 64"
+"classname" "item_health"
+"origin" "-144 -368 24"
 }
 // entity 19
 {
-"classname" "item_health_large"
-"origin" "420 -420 24"
+"classname" "item_armor_shard"
+"origin" "-240 -240 24"
 }
 // entity 20
 {
-"classname" "item_health"
-"origin" "-380 0 24"
+"classname" "item_armor_shard"
+"origin" "240 240 24"
 }
 // entity 21
 {
-"classname" "item_health"
-"origin" "380 0 24"
+"classname" "item_armor_shard"
+"origin" "-240 240 24"
 }
 // entity 22
 {
-"classname" "item_health"
-"origin" "0 -380 24"
+"classname" "item_armor_shard"
+"origin" "240 -240 24"
 }
 // entity 23
-{
-"classname" "item_health"
-"origin" "0 380 24"
-}
-// entity 24
-{
-"classname" "item_armor_shard"
-"origin" "-200 -200 24"
-}
-// entity 25
-{
-"classname" "item_armor_shard"
-"origin" "200 200 24"
-}
-// entity 26
-{
-"classname" "item_armor_shard"
-"origin" "-200 200 24"
-}
-// entity 27
-{
-"classname" "item_armor_shard"
-"origin" "200 -200 24"
-}
-// entity 28
 {
 "classname" "light"
 "origin" "-320 -320 400"
 "light" "300"
 }
-// entity 29
+// entity 24
 {
 "classname" "light"
 "origin" "-320 0 400"
 "light" "300"
 }
-// entity 30
+// entity 25
 {
 "classname" "light"
 "origin" "-320 320 400"
 "light" "300"
 }
-// entity 31
+// entity 26
 {
 "classname" "light"
 "origin" "0 -320 400"
 "light" "300"
 }
-// entity 32
+// entity 27
 {
 "classname" "light"
 "origin" "0 0 400"
 "light" "300"
 }
-// entity 33
+// entity 28
 {
 "classname" "light"
 "origin" "0 320 400"
 "light" "300"
 }
-// entity 34
+// entity 29
 {
 "classname" "light"
 "origin" "320 -320 400"
 "light" "300"
 }
-// entity 35
+// entity 30
 {
 "classname" "light"
 "origin" "320 0 400"
 "light" "300"
 }
-// entity 36
+// entity 31
 {
 "classname" "light"
 "origin" "320 320 400"
 "light" "300"
 }
-// entity 37
+// entity 32
 {
 "classname" "light"
 "origin" "0 0 256"

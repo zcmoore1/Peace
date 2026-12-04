@@ -1,0 +1,5 @@
+{
+	map		"dm_outpost"
+	longname	"Outpost"
+	type		"ffa tourney team"
+}

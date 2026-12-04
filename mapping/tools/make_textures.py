@@ -272,8 +272,8 @@ def ring(cx, cy, r_in, r_out):
 # Tool shader editor images (textures/common)
 # ---------------------------------------------------------------------------
 
-# name: (colour, label lines drawn large, note drawn small). The colours follow
-# the usual editor conventions so a glance tells clip from caulk from trigger.
+# name: (colour, label lines drawn large, note drawn small). Each tool has its
+# own colour, so a glance tells clip from caulk from trigger in the editor.
 TOOLS = {
     "caulk":          ("#b45ab4", ("CAULK",), "UNSEEN FACE"),
     "nodraw":         ("#8c8c8c", ("NO", "DRAW"), "SOLID"),
@@ -559,13 +559,14 @@ def build():
 
 
 def editor_images(base):
-    """{shader name: qer_editorimage} for every shader in the Peace scripts,
-    read with a tiny brace-matching scanner (comments stripped)."""
-    found = {}
+    """({shader name: qer_editorimage or None}, [missing scripts]) for the
+    Peace scripts, read with a tiny brace-matching scanner (comments
+    stripped)."""
+    found, missing = {}, []
     for rel in SCRIPTS:
         path = base / rel
         if not path.exists():
-            found["<missing %s>" % rel] = None
+            missing.append(rel)
             continue
         tokens = []
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -585,7 +586,7 @@ def editor_images(base):
                 found[name] = tokens[i + 1]
                 i += 1
             i += 1
-    return found
+    return found, missing
 
 
 def check(base, images):
@@ -596,12 +597,15 @@ def check(base, images):
             problems.append("missing %s" % rel)
         elif path.read_bytes() != data:
             problems.append("stale %s (run make_textures.py)" % rel)
-    shaders = editor_images(base)
+    shaders, missing = editor_images(base)
+    problems += ["missing %s" % rel for rel in missing]
     for name, image in shaders.items():
         if image is None:
             problems.append("shader %s has no qer_editorimage" % name)
-        elif image not in images:
-            problems.append("shader %s: qer_editorimage %s is not generated here"
+        elif image not in images and not (base / image).exists():
+            # A hand-made image beside the generated ones is fine; a missing
+            # one is not.
+            problems.append("shader %s: qer_editorimage %s does not exist"
                             % (name, image))
     for rel in images:
         if rel[:-4] not in shaders:

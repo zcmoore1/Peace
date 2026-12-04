@@ -2885,6 +2885,15 @@ static void TestG19Selector(void) {
  CHECK(decoded.slot[0]==WP_G19 && decoded.attachments[0]==BG_ATTACHMENT_SWITCH);
  cl.attachments[1]=BG_ATTACHMENT_SWITCH; CHECK(!BG_ValidateClass(&cl)); cl.attachments[1]=0;
 
+ cl.attachments[1]=BG_ATTACHMENT_TACTICAL_KNIFE; CHECK(!BG_ValidateClass(&cl)); cl.attachments[1]=0;
+ cl.attachments[0]=BG_ATTACHMENT_TACTICAL_KNIFE;
+ CHECK(BG_SerializeClass(&cl,serialized,sizeof(serialized)) && BG_ParseClass(serialized,&decoded));
+ CHECK(decoded.attachments[0]==BG_ATTACHMENT_TACTICAL_KNIFE);
+ cl.attachments[0]|=BG_ATTACHMENT_SWITCH; CHECK(!BG_ValidateClass(&cl));
+ cl.perk[0]=PERK_SECOND_NATURE;
+ CHECK(BG_SerializeClass(&cl,serialized,sizeof(serialized)) && BG_ParseClass(serialized,&decoded));
+ CHECK(decoded.attachments[0]==cl.attachments[0]);
+
  Ready(WP_G19,WP_SHOTGUN);
  move.cmd.buttons=BUTTON_SELECTFIRE|BUTTON_ATTACK; Run(550);
  CHECK(!BG_HasSelector(&ps, ps.weapon) && ps.weaponstate==WEAPON_READY && fired[WP_G19]==1);
@@ -2925,9 +2934,9 @@ static void TestG19Selector(void) {
  }
  // A dropped fitted gun keeps its mode; unloaded or foreign attachment masks cannot grant auto.
  memset(&item,0,sizeof(item)); item.eType=ET_ITEM; item.modelindex=BG_FindItemForWeapon(WP_G19)-bg_itemlist;
- item.modelindex2=1; item.generic1=BG_ATTACHMENT_SWITCH; item.otherEntityNum2=BG_GUN_AUTO;
+ item.modelindex2=1; item.generic1=cl.attachments[0]; item.otherEntityNum2=BG_GUN_AUTO;
  CHECK(BG_WeaponItem(&item,&gun) && (gun.flags&BG_GUN_AUTO));
- BG_PutSlot(&ps,1,&gun); CHECK(ps.slotFlags[1]&BG_GUN_AUTO);
+ BG_PutSlot(&ps,1,&gun); CHECK(ps.slotFlags[1]&BG_GUN_AUTO); CHECK(ps.slotAttachments[1]==cl.attachments[0]);
  item.generic1=0; CHECK(BG_WeaponItem(&item,&gun) && !(gun.flags&BG_GUN_AUTO));
  gun.flags|=BG_GUN_AUTO; BG_PutSlot(&ps,1,&gun); CHECK(!(ps.slotFlags[1]&BG_GUN_AUTO));
 }

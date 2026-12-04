@@ -69,6 +69,7 @@ int  FakeReloadPicture(playerState_t *ps, int now, int msec);
 int  FakeReloadIsReloadClip(int clip);
 void FakeReloadMove(int weapon, int *drop, int *draw, int *ret, float *time, float *weight, float *dropLength);
 void FakeReloadPictureReset(void);
+float FakeReloadKnifeWeight(void);
 int  FakeReloadNoteTime(int weapon, int seq, int kind);
 void CG_WeapPicture_Reset(void);
 int  CL_TimeDeltaGap(int delta, int newest, int prev, int realtime);
@@ -1242,6 +1243,48 @@ static void TestDropsFlow(int gun, int msec) {
 		if (pred.weaponstate == WEAPON_DROPPING) break;
 	}
 	CHECK(i < 40 && pred.weapon == gun && clAt[i].moveDrop && clAt[i].moveWeight > 0 && clAt[i].moveWeight < 1);
+}
+
+/* Drive the real slot commands and sprint through prediction, including
+ * several inputs between renders. Only a released sprint holster returns
+ * through the rest of the turn. Re-evaluating a frame never advances it. */
+static void TestTacticalKnife(int msec) {
+ enum { BUTTON_UP, STICK_UP, HOLD_SPRINT, NO_SPRINT, SWAP_AWAY, BARE_GUN };
+ int way, i;
+ for(way=BUTTON_UP;way<=BARE_GUN;way++) {
+  playerState_t ps;
+  pmove_t pm, model;
+  bg_class_t cl=*BG_Class(0);
+  float peak=0, weight;
+  int first=(380+msec-1)/msec, release=first+2, back=release+1;
+  memset(&ps,0,sizeof(ps));
+  cl.slot[0]=WP_G19; cl.slot[1]=WP_MACHINEGUN;
+  cl.attachments[0]=way==BARE_GUN ? 0 : BG_ATTACHMENT_TACTICAL_KNIFE;
+  BG_ApplyClass(&ps,&cl);
+  ps.stats[STAT_HEALTH]=100; ps.weapon=WP_G19; ps.weaponstate=WEAPON_READY; ps.weaponAnimTime=-1;
+  ps.commandTime=1000; ps.viewheight=DEFAULT_VIEWHEIGHT; ps.origin[2]=24.125f; ps.groundEntityNum=ENTITYNUM_WORLD;
+  memset(&model,0,sizeof(model)); FakeReloadModel(&model);
+  CG_WeapPicture_Reset(); numCmds=0; CG_WeapPicture_Update(&ps,&model,0,-1,GetCmd);
+  for(i=0;i<back+1000/msec;i++) {
+   usercmd_t *cmd=&cmds[i]; memset(cmd,0,sizeof(*cmd));
+   cmd->serverTime=ps.commandTime+msec;
+   cmd->forwardmove=(way==STICK_UP && i>=release) ? 0 : 127;
+   if(way!=NO_SPRINT && (i<release || way==HOLD_SPRINT || way==STICK_UP)) cmd->buttons=BUTTON_SPRINT;
+   cmd->weapon=BG_SlotCommand(&ps,i>=first && (i<back || way==SWAP_AWAY) ? SLOT_SECONDARY : SLOT_PRIMARY);
+   pm=model; pm.ps=&ps; pm.cmd=*cmd; FakeReloadPmove(&pm);
+   if(i==first) CHECK(ps.weaponstate==WEAPON_DROPPING && (!!(ps.pm_flags&PMF_SPRINTING)==(way!=NO_SPRINT)));
+   if(i==back && way!=SWAP_AWAY) CHECK(ps.weapon==WP_G19 && ps.weaponstate==WEAPON_READY);
+   numCmds=i+1;
+   if(i>=first && i<back) continue; /* both Ys can fall between pictures */
+   CG_WeapPicture_Update(&ps,&model,0,i,GetCmd);
+   weight=FakeReloadKnifeWeight();
+   CG_WeapPicture_Update(&ps,&model,0,i,GetCmd); CHECK(FakeReloadKnifeWeight()==weight);
+   if(weight>peak) peak=weight;
+  }
+  CHECK(FakeReloadKnifeWeight()==0);
+  if(way==BUTTON_UP || way==STICK_UP) CHECK(peak>.88f);
+  else CHECK(peak<=.36f);
+ }
 }
 
 /* The SF (the G19's select-fire switch) is worked as a bolt (WEAPON_BOLTING,
@@ -2532,6 +2575,7 @@ int main(void) {
 		static const int lengths[] = { 8, 16, 33 };
 		int l, keep = GUN;
 		for (l = 0; l < 3; l++) {
+			TestTacticalKnife(lengths[l]);
 			TestSFOutOfAShot(lengths[l]); TestSFModel(lengths[l]);
 			TestCorrectionCut(WP_SHOTGUN, 0, lengths[l]); TestCorrectionCut(WP_M40A3, 0, lengths[l]);
 			TestCorrectionCut(WP_SHOTGUN, 1, lengths[l]);

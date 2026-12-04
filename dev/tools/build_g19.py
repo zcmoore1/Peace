@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 
 import build_m40a3 as art
+import build_throwingknife as knife_art
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'assets/source/g19/weapon.json'
@@ -25,13 +26,61 @@ NODES = [
     ('tag_flash', 0, (10, 0, .8)),
     ('selector', 0, LEVER),
 ]
+# Knife variants extend the gun skeleton. The elbow carries the forearm and
+# glove, and the blade pivots inside the glove independently of the pistol.
+ELBOW = (-5.3, 10.5, -5.9)
+GRIP = (-2.2, .95, -4.15)
+KNIFE_NODES = NODES + [
+    ('support_arm', 0, ELBOW),
+    ('knife', len(NODES), art.sub(GRIP, ELBOW)),
+]
+KNIFE_HEADING = math.radians(54)
 COLORS = {
     'metal': (.19, .21, .22), 'steel': (.44, .47, .48),
     'rubber': (.065, .078, .07), 'stock': (.14, .17, .14), 'fabric': (.17, .19, .16),
 }
 
 
-def geometry(hands=True, fitted=False):
+def tactical_knife(m):
+    arm, blade = len(NODES), len(NODES) + 1
+    wrist = (-2.9, 2.25, -4.42)
+    m.rod('fabric', (-9, 16, -7), ELBOW, 1.65, 1.38, sides=12)
+    m.rod('fabric', ELBOW, wrist, 1.45, .86, joint=arm, sides=12)
+    m.rod('stock', (-3.25, 3.2, -4.55), wrist, 1.04, .94, joint=arm)
+    m.rod('rubber', wrist, GRIP, .93, .90, joint=arm)
+    # The fingers wrap across the handle, with the pinky on the blade side.
+    c, s = math.cos(KNIFE_HEADING), math.sin(KNIFE_HEADING)
+    def grip_point(x, y, z):
+        return art.add(GRIP, (c*x - s*y, s*x + c*y, z))
+    for i, x in enumerate((-.95, -.32, .32, .93)):
+        r = .29 if i == 3 else .35
+        m.rod('rubber', grip_point(x, .65, .25), grip_point(x, -.68, .18), r, joint=arm)
+        m.rod('rubber', grip_point(x, -.68, .18), grip_point(x, -.54, -.46), r, r*.80, joint=arm)
+    m.rod('rubber', grip_point(-1.25, .52, .55), grip_point(-.72, -.38, .60), .39, .32, joint=arm)
+    # Reuse Peace's faceted blade and grip. Its original handle center is x=-3.5.
+    materials = {'coat':'metal', 'edge':'steel', 'tang':'steel', 'grip':'rubber',
+                 'rib':'stock', 'pin':'steel'}
+    # Cant the flat so its bevel reads against the sleeve at hip and ADS.
+    roll = math.radians(38)
+    for material, (vertices, triangles) in knife_art.knife().parts.items():
+        points = [grip_point((x+3.5)*.84, .84*(y*math.cos(roll)-z*math.sin(roll)),
+                             .84*(y*math.sin(roll)+z*math.cos(roll))) for (x,y,z), _ in vertices]
+        for triangle in triangles:
+            m.face(materials[material], blade, [points[i] for i in triangle])
+
+
+def knife_pose(turn):
+    # Five neighboring poses define a closed path. A single quaternion blend
+    # from 0 to 360 would take the shortest path and leave the blade still.
+    lift = math.sin(math.pi * turn) ** 2
+    half = math.pi * turn
+    blade_rotation = (math.sin(KNIFE_HEADING)*math.sin(half),
+                      -math.cos(KNIFE_HEADING)*math.sin(half), 0, math.cos(half))
+    return [art.channels(ELBOW, (-12*lift, 0, 32*lift)),
+            (*art.sub(GRIP, ELBOW), *blade_rotation, 1, 1, 1)]
+
+
+def geometry(hands=True, fitted=False, knife=False):
     m = art.Mesh(GUN)
     # A beveled slide, open muzzle, undercut polymer frame and angled grip.
     m.loft('metal', [(-3, 0, 0.8, 0.65, 0.65), (-2.6, 0, 0.8, 0.82, 0.78), (8.9, 0, 0.8, 0.82, 0.78), (9.5, 0, 0.8, 0.65, 0.65)], joint=1, sides=8)
@@ -53,10 +102,16 @@ def geometry(hands=True, fitted=False):
         m.rod('rubber', (-3, -0.3, -3), (-1, -0.1, -1.3), 1.0, 0.9, sides=12)
         for z in (-1.9, -2.55, -3.2):
             m.rod('rubber', (-2, -0.95, z), (0.4, -0.7, z), 0.32, sides=10)
-        # The support thumb is its own joint so the sights stay still during a flip.
-        m.rod('fabric', (-8, 4, -10), (-2, 2, -3), 1.3, 0.9, sides=12)
-        m.rod('rubber', (-2, 2, -3), (-1.2, 1.15, -1.6), 0.9, 0.72, sides=10)
-        m.rod('rubber', THUMB, (-1.4, 1.05, -1.45), 0.36, 0.28, joint=3, sides=10)
+        if knife:
+            tactical_knife(m)
+            if fitted:
+                # The pistol hand operates the selector in the supported grip.
+                m.rod('rubber', THUMB, (-1.4, 1.05, -1.45), .36, .28, joint=3, sides=10)
+        else:
+            # The support thumb is its own joint so the sights stay still during a flip.
+            m.rod('fabric', (-8, 4, -10), (-2, 2, -3), 1.3, 0.9, sides=12)
+            m.rod('rubber', (-2, 2, -3), (-1.2, 1.15, -1.6), 0.9, 0.72, sides=10)
+            m.rod('rubber', THUMB, (-1.4, 1.05, -1.45), 0.36, 0.28, joint=3, sides=10)
     if fitted:
         m.rod('steel', LEVER, (-3.7, 1.03, 0.35), 0.22, 0.27, joint=5, sides=8)
     return m
@@ -151,15 +206,25 @@ def build():
         'select_auto': data['switch_ms'], 'select_semi': data['switch_ms'],
     }
     outputs = {}
-    for variant in ('view', 'semi', 'auto'):
+    for variant in ('view', 'semi', 'auto', 'knife', 'knife_semi', 'knife_auto'):
+        knife = variant.startswith('knife')
+        auto = variant.endswith('auto')
+        fitted = auto or variant.endswith('semi')
         animations = []
         for name, duration in clips.items():
             count = max(2, round(duration * 60 / 1000))
             loop = name in ('idle', 'sprint_loop')
             intervals = count if loop else count - 1
-            frames = [pose(name, i / intervals, data, variant == 'auto') for i in range(count)]
+            frames = [pose(name, i / intervals, data, auto) for i in range(count)]
+            if knife:
+                frames = [frame + knife_pose(0) for frame in frames]
             animations.append((name, frames, 1000 * count / duration, loop))
-        model, config = art.iqm(geometry(fitted=variant != 'view'), animations, NODES, 'peace/g19_', SOURCE)
+        if knife:
+            knife_first = sum(len(clip[1]) for clip in animations)
+            grips = [pose('idle', 0, data, auto) + knife_pose(i / 4) for i in range(5)]
+            animations.append(('knife_grip', grips, 1, False))
+        model, config = art.iqm(geometry(fitted=fitted, knife=knife), animations,
+                                KNIFE_NODES if knife else NODES, 'peace/g19_', SOURCE)
         outputs[MODELS + variant + '.iqm'] = model
         if variant == 'view':
             outputs[MODELS + 'view.cfg'] = config
@@ -176,6 +241,9 @@ def build():
                'click_ms', 'switch_ms')
     header = f'/* Generated from {SOURCE}. */\n'
     header += ''.join(f'#define G19_{key.upper()} {data[key]}\n' for key in defines)
+    header += (f'#define G19_KNIFE_FIRST_POSE {knife_first}\n'
+               f'#define G19_KNIFE_ARM_JOINT {len(NODES)}\n'
+               f'#define G19_KNIFE_BLADE_JOINT {len(NODES)+1}\n')
     outputs.update({
         MODELS + 'world.md3': art.md3(geometry(False), 'peace/g19_', GUN, (10, 0, .8), 'Peace original G19'),
         MODELS + 'view.sights': (

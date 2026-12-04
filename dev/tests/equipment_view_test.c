@@ -539,6 +539,14 @@ static void TestSelectorModel(void) {
   CHECK(rendered[0].hModel==(real ? VIEW_AUTO : VIEW_SEMI));
   CHECK(CG_WeapPicture_Auto(&picture,&cg.predictedPlayerState)==real);
  }
+ for(real=0;real<3;real++) {
+  picture.slotAttachments[0]=BG_ATTACHMENT_TACTICAL_KNIFE | (real ? BG_ATTACHMENT_SWITCH : 0);
+  picture.slotFlags[0]=(real==2) ? BG_GUN_AUTO : 0;
+  cg.predictedPlayerState=picture;
+  cg_weapons[WP_G19].knifeModel[real]=8+real;
+  cg.time+=8; draws=0; CG_AddViewWeapon(&picture);
+  CHECK(draws==1 && rendered[0].hModel==8+real);
+ }
  memset(&cg.predictedPlayerState,0,sizeof(cg.predictedPlayerState));
 }
 int main(void) {

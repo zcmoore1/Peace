@@ -50,6 +50,59 @@ static int			replayShot = -1;
 #define PICTURE_ITEMS	64
 static struct { int serverTime; const entityState_t *item; } replayItems[PICTURE_ITEMS];
 
+// The G19's offhand blends between grip poses on the same commands that move
+// the gun. A sprint holster starts turning the knife, releasing sprint opens
+// the wrist, and taking the gun back blends around to the original grip.
+typedef enum { KNIFE_REST, KNIFE_CARRY, KNIFE_RELEASE, KNIFE_CATCH } knifeGrip_t;
+static knifeGrip_t knifeGrip;
+static qboolean knifeSprintButton;
+
+static void CG_ResetKnifeGrip(void) {
+	knifeGrip = KNIFE_REST;
+	cg.knifeTurnWeight = 0;
+}
+
+static void CG_UpdateKnifeGrip(const playerState_t *before, const playerState_t *after,
+	const usercmd_t *cmd) {
+	int slot = after->stats[STAT_ACTIVE_SLOT];
+	float goal, step;
+	if (after->weapon != WP_G19 || before->weapon != WP_G19 || slot < 0 || slot >= SLOT_COUNT ||
+		slot != before->stats[STAT_ACTIVE_SLOT] || !(after->slotAttachments[slot] & BG_ATTACHMENT_TACTICAL_KNIFE) ||
+		((before->slotFlags[slot] ^ after->slotFlags[slot]) & BG_GUN_GENERATION) ||
+		after->pm_type != PM_NORMAL || after->stats[STAT_HEALTH] <= 0 ||
+		(after->weaponAction & WA_TYPE_MASK) || (after->stats[STAT_LADDER] & (LADDER_ATTACHED | LADDER_HOLSTER)) ||
+		after->weaponstate == WEAPON_LADDER) {
+		CG_ResetKnifeGrip();
+		return;
+	}
+
+	if (after->weaponstate == WEAPON_DROPPING && before->weaponstate != WEAPON_DROPPING &&
+		(before->pm_flags & PMF_SPRINTING) && knifeGrip != KNIFE_CATCH) {
+		knifeGrip = KNIFE_CARRY;
+		knifeSprintButton = (cmd->buttons & BUTTON_SPRINT) != 0;
+	}
+	if (knifeGrip == KNIFE_CARRY && before->weaponstate == WEAPON_DROPPING &&
+		((knifeSprintButton && !(cmd->buttons & BUTTON_SPRINT)) ||
+		 cmd->forwardmove <= BG_SPRINT_FORWARD_MINIMUM)) {
+		knifeGrip = KNIFE_RELEASE;
+	}
+	if ((knifeGrip == KNIFE_CARRY || knifeGrip == KNIFE_RELEASE) && after->weaponstate != WEAPON_DROPPING) {
+		knifeGrip = knifeGrip == KNIFE_RELEASE && before->weaponstate == WEAPON_DROPPING &&
+			after->weaponstate == WEAPON_READY ? KNIFE_CATCH : KNIFE_REST;
+	}
+
+	switch (knifeGrip) {
+	case KNIFE_CARRY:   goal = .18f; break;
+	case KNIFE_RELEASE: goal = .36f; break;
+	case KNIFE_CATCH:   goal = 1.0f; break;
+	default:            goal = 0.0f; break;
+	}
+	step = (after->commandTime - before->commandTime) / (float)BG_WeaponSprintOutTime(WP_G19);
+	if (cg.knifeTurnWeight < goal) cg.knifeTurnWeight = MIN(goal, cg.knifeTurnWeight + step);
+	else cg.knifeTurnWeight = MAX(goal, cg.knifeTurnWeight - step);
+	if (cg.knifeTurnWeight == 1.0f) CG_ResetKnifeGrip(); // 360 and 0 are the same grip
+}
+
 static qboolean CG_WeapPicture_GunAction( const playerState_t *ps ) {
 	if ( ps->weapon <= WP_NONE || ps->weapon >= WP_NUM_WEAPONS || BG_IsActionWeapon( ps->weapon ) ) {
 		return qfalse;
@@ -122,6 +175,7 @@ static void CG_WeapPicture_FollowCorrection( const playerState_t *shown, const p
 }
 
 void CG_WeapPicture_Reset( void ) {
+	CG_ResetKnifeGrip();
 	picValid = picDetached = qfalse;
 	picShot = replayShot = -1;
 }
@@ -186,6 +240,7 @@ static void CG_WeapPicture_Advance( const pmove_t *model, int first, int last,
 		move.pickupItem = CG_WeapPicture_Item( move.cmd.serverTime );
 		before = pic;
 		Pmove( &move );
+		if ( !picDetached ) CG_UpdateKnifeGrip( &before, &pic, &cmd );
 		if ( picDetached && ( CG_WeapPicture_BeganAction( &before, &pic ) ||
 			CG_WeapPicture_BeganQuick( &before, &pic ) ) ) {
 			// Finish, never begin: the same command without what began it.
@@ -219,13 +274,14 @@ and masks prediction used; commands [first, last] are the client's own.
 void CG_WeapPicture_Update( const playerState_t *predicted, const pmove_t *model,
 	int first, int last, qboolean (*getCmd)( int, usercmd_t * ) ) {
 	playerState_t start;
-	int startShot;
+	int startShot, slot = predicted->stats[STAT_ACTIVE_SLOT];
 
 	if ( !picValid || predicted->pm_type != PM_NORMAL || predicted->stats[STAT_HEALTH] <= 0 ||
 		pic.clientNum != predicted->clientNum ||
 		pic.persistant[PERS_SPAWN_COUNT] != predicted->persistant[PERS_SPAWN_COUNT] ||
 		( pic.eFlags & EF_TELEPORT_BIT ) != ( predicted->eFlags & EF_TELEPORT_BIT ) ) {
 		picValid = qtrue;
+		CG_ResetKnifeGrip();
 		picShot = -1;
 		CG_WeapPicture_Follow( predicted );
 		return;
@@ -236,6 +292,14 @@ void CG_WeapPicture_Update( const playerState_t *predicted, const pmove_t *model
 	picBegan = qfalse;
 	CG_WeapPicture_Advance( model, first, last, getCmd );
 
+	if (knifeGrip != KNIFE_REST || cg.knifeTurnWeight > 0.0f) {
+		// A correction can replace the gun even on a frame with no new command.
+		if (pic.weapon != predicted->weapon || slot < 0 || slot >= SLOT_COUNT ||
+			pic.stats[STAT_ACTIVE_SLOT] != slot || pic.slotAttachments[slot] != predicted->slotAttachments[slot] ||
+			((pic.slotFlags[slot] ^ predicted->slotFlags[slot]) & BG_GUN_GENERATION) ||
+			(pic.weaponstate == WEAPON_DROPPING) != (predicted->weaponstate == WEAPON_DROPPING))
+			CG_ResetKnifeGrip();
+	}
 	if ( !picDetached ) {
 		if ( CG_WeapPicture_Same( &pic, predicted ) ) {
 			CG_WeapPicture_Follow( predicted );
@@ -245,6 +309,7 @@ void CG_WeapPicture_Update( const playerState_t *predicted, const pmove_t *model
 			pic = start;
 			picShot = startShot;
 			picDetached = qtrue;
+			CG_ResetKnifeGrip();
 			picDetachTime = predicted->commandTime;
 			picBegan = qfalse;
 			CG_WeapPicture_Advance( model, first, last, getCmd );

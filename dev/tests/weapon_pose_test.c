@@ -1980,6 +1980,31 @@ static void TestCutIn(weapAnimDef_t *def) {
   CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORWARD && move->weight>0 && move->weight<1);
  }
 }
+/* Independent check on the shipped IQM: follow the blade orientation through
+ * the full turn, including the quaternion sign change at the catch. */
+static void TestTacticalKnifePoses(void) {
+ playerState_t ps; modelPose_t pose; int i, joint;
+ double angle=0, previous=0;
+ LoadAuthoredPoses("assets/baseq3/models/weapons2/g19/knife_semi.iqm");
+ CG_WeapAnim_RegisterClips(WP_G19,4,"assets/baseq3/models/weapons2/g19/view.cfg");
+ Ready(&ps,WP_G19); nativePose=qtrue;
+ for(i=0;i<=64;i++) {
+  const float *q;
+  cg.knifeTurnWeight=i/64.0f;
+  Picture(&ps,8,&pose);
+  CHECK(pose.numJoints==G19_KNIFE_BLADE_JOINT+1);
+  for(joint=0;joint<G19_KNIFE_ARM_JOINT;joint++)
+   CHECK(!memcmp(&pose.joints[joint],&cg.weaponPose.joints[joint],sizeof(pose.joints[joint])));
+  q=pose.joints[G19_KNIFE_BLADE_JOINT].rotate;
+  angle=2*atan2(q[0]*sin(DEG2RAD(54))-q[1]*cos(DEG2RAD(54)),q[3]);
+  if(angle<previous-.01) angle+=2*M_PI;
+  if(i) CHECK(angle>previous && angle-previous<.11);
+  previous=angle;
+ }
+ CHECK(fabs(angle-2*M_PI)<.001);
+ cg.knifeTurnWeight=0; nativePose=qfalse;
+}
+
 int main(void) {
  playerState_t ps;
  const int states[]={WEAPON_READY,WEAPON_FIRING,WEAPON_BOLTING};
@@ -2038,5 +2063,6 @@ int main(void) {
  TestDryFirePicture(WP_M40A3);
  TestModeSwitchPicture();
  TestSFPicture();
+ TestTacticalKnifePoses();
  printf("PASS: %d weapon presentation ownership checks\n",checks); return 0;
 }

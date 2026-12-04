@@ -23,6 +23,7 @@ Each layer has:
 */
 
 #include "cg_local.h"
+#include "../game/bg_g19_data.h"
 
 // ---------------------------------------------------------------------------
 // Clip indices used by the viewmodel config.
@@ -1099,11 +1100,31 @@ qboolean CG_WeapAnim_LadderStowed( const playerState_t *ps ) {
 		  ps->weapon == cg_weapAnimWeapon );
 }
 
+// Blend neighboring authored grips on the two offhand joints only. Keeping
+// the output apart from cg.weaponPose also keeps the overlay out of the
+// next frame's base-action crossfade. Both stereo eyes use the same weight.
+static void CG_WeapAnim_KnifeGrip(refEntity_t *entity, float weight) {
+	static modelPose_t result;
+	modelPose_t grip;
+	float pose = weight * 4.0f;
+	int first = (int)pose;
+	if (!entity->pose || entity->pose->numJoints <= G19_KNIFE_BLADE_JOINT ||
+		weight <= 0.0f || weight >= 1.0f) return;
+	if (!trap_R_BuildModelPose(entity->hModel, G19_KNIFE_FIRST_POSE + first + 1,
+		G19_KNIFE_FIRST_POSE + first, 1.0f - (pose - first), &grip)) return;
+	result = *entity->pose;
+	result.joints[G19_KNIFE_ARM_JOINT] = grip.joints[G19_KNIFE_ARM_JOINT];
+	result.joints[G19_KNIFE_BLADE_JOINT] = grip.joints[G19_KNIFE_BLADE_JOINT];
+	entity->pose = &result;
+}
+
 qboolean CG_WeapAnim_Apply( playerState_t *ps, refEntity_t *entity, int msec ) {
 	if ( ps->weapon <= WP_NONE || ps->weapon >= WP_NUM_WEAPONS ) return qfalse;
 	// native or QVM alike: a QVM's pose pointer is translated, and bounds
 	// checked, at the engine's boundary (CL_AddRefEntityFromVM)
 	entity->pose = CG_WeapAnim_BuildPose( ps, entity->hModel, msec ) ? &cg.weaponPose : NULL;
+	if (ps->weapon == WP_G19 && cg.knifeTurnWeight > 0.0f)
+		CG_WeapAnim_KnifeGrip(entity, cg.knifeTurnWeight);
 	return CG_WeapAnim_SampleLayers(&bg_weapAnimDefs[ps->weapon], entity);
 }
 

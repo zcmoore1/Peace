@@ -42,3 +42,5 @@ void FakeReloadMove(int weapon, int *drop, int *draw, int *ret, float *time, flo
 }
 /* Every run starts with no picture of its own (CG_WeapAnim_Reset). */
 void FakeReloadPictureReset(void) { CG_WeapAnim_Reset(); }
+
+float FakeReloadKnifeWeight(void) { return cg.knifeTurnWeight; }

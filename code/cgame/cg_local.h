@@ -423,6 +423,7 @@ typedef struct weaponInfo_s {
 
 	qhandle_t		handsModel;			// MD3 parent; quick-action hands also draw their mesh
 	qhandle_t		weaponModel;
+	qhandle_t       knifeModel[3];     // G19 with knife alone, with selector in semi, or in auto
 	qhandle_t		selectorModel[2];  // fitted semi/auto resting poses, same skeleton and clips
 	qhandle_t		viewModel;			// optional IQM with the arms and the gun in one skeleton; when
 										// set it IS the first-person view, drawn instead of hands+gun
@@ -676,6 +677,7 @@ typedef struct {
 	// while cg.time is below it, WeaponCycleAllowed 0x59D5CD).
 	int			weaponForcedSelectTime;
 	int			reloadStartTime;		// cg.time when WEAPON_RELOADING began, 0 when not reloading
+	float           knifeTurnWeight;     // current first-person offhand blend, 0..1
 	modelPose_t	weaponPose;			// blended skeletal pose for the viewmodel, built each frame by cg_anim.c
 	int			weaponAnimation;
 	int			weaponAnimationTime;

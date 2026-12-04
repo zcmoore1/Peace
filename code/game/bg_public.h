@@ -719,6 +719,7 @@ typedef enum {
 #define BG_IS_SLOT_COMMAND(s) ((s) >= BG_SLOT_COMMAND && (s) < BG_SLOT_COMMAND + 4 * SLOT_COUNT)
 #define BG_ATTACHMENT_REDDOT 1
 #define BG_ATTACHMENT_SWITCH 2
+#define BG_ATTACHMENT_TACTICAL_KNIFE 4
 qboolean BG_HasSelector(const playerState_t *ps, int weapon);
 #define BG_MAX_CLASS_ATTACHMENTS 2
 #define BG_ATTACHMENTS_LEGACY 256 // version-2 class encoding of cg_sight fallback

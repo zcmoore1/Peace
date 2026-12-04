@@ -17,7 +17,8 @@ static bg_class_t bg_classes[ARRAY_LEN(presets)];
 static qboolean classesReady;
 
 static const struct { int mask; const char *name; } attachmentTypes[] = {
-	{ 0, "None" }, { BG_ATTACHMENT_REDDOT, "Red dot" }, { BG_ATTACHMENT_SWITCH, "Select Fire" }
+	{ 0, "None" }, { BG_ATTACHMENT_REDDOT, "Red dot" }, { BG_ATTACHMENT_SWITCH, "Select Fire" },
+	{ BG_ATTACHMENT_TACTICAL_KNIFE, "Tactical Knife" }
 };
 int BG_AttachmentTypeCount( void ) { return ARRAY_LEN(attachmentTypes); }
 int BG_AttachmentType( int index ) {
@@ -229,7 +230,7 @@ static const struct { int weapon; const char *name; int attachments; int moveCla
 	{WP_BFG, "BFG", BG_ATTACHMENT_REDDOT, MOVECLASS_NONE, 1.0f},
 	{WP_M40A3, "M300 Praetorian", 0, MOVECLASS_SNIPER, 1.0f},
 	{WP_M16, "M16 + Masterkey", 0, MOVECLASS_RIFLE, 1.0f},
-	{WP_G19, "G19", BG_ATTACHMENT_SWITCH, MOVECLASS_PISTOL, 1.0f}
+	{WP_G19, "G19", BG_ATTACHMENT_SWITCH | BG_ATTACHMENT_TACTICAL_KNIFE, MOVECLASS_PISTOL, 1.0f}
 };
 
 int BG_WeaponAttachmentMask(int weapon) {

@@ -21,8 +21,12 @@ centity_t cg_entities[MAX_GENTITIES];
 vmCvar_t cg_fov, cg_zoomFov, cg_viewsize, cg_cameraOrbit, cg_cameraOrbitDelay, cg_thirdPersonAngle,
  cg_thirdPersonRange, cg_cameraMode, cg_errorDecay, cg_sight, cg_drawGun;
 
+#include "../../code/client/cl_gamepadaim.h"	/* the client's real pad turn (CL_AimTurn) */
+#include "aim_clock_model.h"	/* MW2's aim fraction, written out from the exe */
+
 void FakeReloadPmove( pmove_t *move );	/* fake_reload_pmove.c: the real Pmove over a floor */
 int ViewTestSightIn( int weapon );	/* view_sights.c: a sight file's aim-in time */
+float ViewTestAimTime( int weapon, qboolean in );	/* view_sights.c: the time the clock runs a way on */
 
 static int checks;
 static snapshot_t snap;
@@ -264,6 +268,96 @@ static void TestAim(void) {
 	NEAR(cg.refdef.fov_x, 65, .001);
 }
 
+/* Muscle Memory's aim, MW2's Sleight of Hand Pro (PM_UpdateAimDownSightLerp
+ * 0x4A85AF-0x4A85D1: the step's milliseconds times perk_quickDrawSpeedScale,
+ * before aim in or aim out is picked), through the real view at 8, 16 and
+ * 33ms frames, with no perk, Muscle Memory and another perk. Every frame of an
+ * aim in and its way back out, the aim clock is MW2's fraction to the bit
+ * (aim_clock_model.h) and within rounding of frames * msec * scale / time;
+ * the FOV and the mouse follow it (CG_ViewFov's lerp); the game pad's turn
+ * leans from its hip rate to its ADS rate by it (the real CL_AimTurn, given
+ * the clock as cgame hands it to the client, trap_SetUserCmdValue's third
+ * argument); and a shot's view kick (the real CG_KickFire) takes its ADS row
+ * from the frame the clock is full, the frame MW2's fraction is (its
+ * ceil(in / (msec * scale)), a frame later only where that is whole and the
+ * float sum falls an ulp short), and the hip row again from the first frame of
+ * the way out. */
+static void TestMuscleMemory(void) {
+	/* every gun with a sight file, as cgame registers it, and one with none */
+	static const struct { int weapon; const char *path; } guns[] = {
+		{ WP_SHOTGUN, "models/weapons2/spas12/view.sights" },
+		{ WP_M40A3, "models/weapons2/m40a3/view.sights" },
+		{ WP_M16, "models/weapons2/m16/view.sights" },
+		{ WP_MASTERKEY, "models/weapons2/m16/masterkey.sights" },
+		{ WP_G19, "models/weapons2/g19/view.sights" },
+		{ WP_MACHINEGUN, NULL }
+	};
+	static const int rates[] = { 8, 16, 33 };
+	const int muscle = 1 << (PERK_MUSCLE_MEMORY - 1);
+	const int perkSets[] = { 0, 1 << (PERK_MUSCLE_MEMORY - 1), 1 << (PERK_LIGHTWEIGHT - 1) };
+	const unsigned int seed = 0x89abcdefu;
+	playerState_t *ps = &cg.predictedPlayerState;
+	aimTuning_t pad;
+	pmove_t move;
+	int g, r, p, way, n, msec, full, kicks, kicked[2] = { 0, 0 };
+	for (g = 0; g < ARRAY_LEN(guns); g++) {
+		CG_Sights_Register(guns[g].weapon, guns[g].path);
+		CHECK(!!guns[g].path == (ViewTestAimTime(guns[g].weapon, qtrue) != CG_SIGHTS_DEFAULT_IN_TIME ||
+			ViewTestAimTime(guns[g].weapon, qfalse) != CG_SIGHTS_DEFAULT_OUT_TIME));	/* its own times */
+	}
+	for (g = 0; g < ARRAY_LEN(guns); g++) for (r = 0; r < ARRAY_LEN(rates); r++) for (p = 0; p < ARRAY_LEN(perkSets); p++) {
+		float scale = (perkSets[p] & muscle) ? BG_QUICKDRAW_SPEED_SCALE : 1.0f;
+		float hip = CG_FOV_DEFAULT, zoom = CG_Sights_ZoomFov(guns[g].weapon);
+		vec3_t adsKick, hipKick;
+		unsigned int s;
+		msec = rates[r];
+		Reset(1920, 1080); cg_fov.value = hip;
+		ps->perks = perkSets[p];
+		AimWith(guns[g].weapon, &move);
+		/* the shot's two possible draws from one seed: they differ for the M300 and
+		 * the rifle; a gun with no MW2 row (the Masterkey, the G19) kicks nothing */
+		s = seed; kicks = BG_WeaponFireRecoil(ps, 1.0f, adsKick, &s);
+		s = seed; CHECK(BG_WeaponFireRecoil(ps, 0.0f, hipKick, &s) == kicks);
+		if (!kicks) { VectorClear(adsKick); VectorClear(hipKick); }
+		memset(&pad, 0, sizeof(pad));
+		pad.yaw = 1; pad.yawAds = 0; pad.sensitivity = 1;	/* the turn is the hip share left */
+		for (way = 0; way < 2; way++) {
+			float in = ViewTestAimTime(guns[g].weapon, qtrue), out = ViewTestAimTime(guns[g].weapon, qfalse);
+			float time = way ? out : in, mw2 = way ? 1.0f : 0.0f;
+			double q = time / ((double)msec * scale);
+			full = Mw2AimFrames(!way, in, out, msec, scale);
+			CHECK(full == (int)ceil(q - 1e-6) || (fabs(q - floor(q + .5)) < 1e-6 && full == (int)floor(q + .5) + 1));
+			if (way) cg.predictedPlayerState.pm_flags &= ~PMF_ADS;	/* let go */
+			for (n = 1; n <= full; n++) {
+				double f = n * msec * scale / time, fov;
+				aimState_t turn = { 0, 0 };
+				float dy, dp;
+				if (f > 1) f = 1;
+				if (way) f = 1 - f;
+				Hold(msec);
+				mw2 = Mw2AimStep(mw2, !way, in, out, msec, scale);
+				CHECK(cg.adsFrac == mw2);	/* MW2's fraction, bit for bit */
+				NEAR(cg.adsFrac, f, 1e-4);
+				/* through on MW2's frame: never early, never late */
+				CHECK((cg.adsFrac == (way ? 0.0f : 1.0f)) == (n == full));
+				f = cg.adsFrac;
+				fov = hip + f * f * (3 - 2 * f) * ((zoom < hip ? zoom : hip) - hip);
+				NEAR(cg.refdef.fov_x, Mw2FovX(fov, 1920.0 / 1080), .01);
+				NEAR(cg.zoomSensitivity, Mw2Sensitivity(fov), .001);
+				CL_AimTurn(&pad, &turn, 1.0f, 0.0f, cg.adsFrac, msec * 0.001f, &dy, &dp);
+				NEAR(dy / (msec * 0.001f), 1 - f, 1e-4);
+				cg_kickSeed = seed; VectorClear(cg.kickAVel);
+				CG_KickFire();
+				/* the ADS row from MW2's full frame on, the hip row from the way out's first */
+				CHECK(VectorCompare(cg.kickAVel, !way && n == full ? adsKick : hipKick));
+				if (!VectorCompare(adsKick, hipKick)) kicked[way]++;
+			}
+			CHECK(cg.adsFrac == (way ? 0.0f : 1.0f));
+		}
+	}
+	CHECK(kicked[0] && kicked[1]);	/* the kick's choice was seen */
+}
+
 /* A sight file says its zoom in degrees; the old scale keyword is gone. */
 static void TestSightConfig(void) {
 	static const char *bad[] = {
@@ -393,7 +487,8 @@ int main(void) {
 	TestProjection();
 	TestRange();
 	TestAim();
+	TestMuscleMemory();
 	TestEye();
-	printf("PASS: MW2's FOV (4:3 horizontal, Hor+, 65-80, aimed lerp, sensitivity) and the eye (%d checks).\n", checks);
+	printf("PASS: MW2's FOV (4:3 horizontal, Hor+, 65-80, aimed lerp, sensitivity), Muscle Memory's aim and the eye (%d checks).\n", checks);
 	return 0;
 }

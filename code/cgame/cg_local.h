@@ -82,6 +82,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // A gun with no sight file aims at MW2's commonest adsZoomFov: every rifle
 // and LMG, the Machinegun's twin m4_mp among them.
 #define	CG_SIGHTS_DEFAULT_ZOOM_FOV	50
+// Peace's aim times, in ms, for a gun with no sight file or a file with no
+// `timing` line (MW2's are each weapon's adsTransInTime and adsTransOutTime).
+#define	CG_SIGHTS_DEFAULT_IN_TIME	150.0f
+#define	CG_SIGHTS_DEFAULT_OUT_TIME	120.0f
 
 // The player models are Quake 3 placeholders, authored for Quake 3's box:
 // 56 tall, feet at MINS_Z. cg_players.c scales the whole picture about the
@@ -587,6 +591,7 @@ typedef struct {
 	float		zoomSensitivity;
 
 	// Player aim progress: 0 = hipfire, 1 = fully aimed, shared across weapons.
+	// MW2's fraction as its lerp moves it (BG_AdsLerp, in CG_Sights_Update).
 	float		adsFrac;
 	int			adsTime, adsClientNum;
 	int			adsTeleportBit;

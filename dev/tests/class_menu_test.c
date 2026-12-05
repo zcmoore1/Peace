@@ -202,10 +202,10 @@ int main(void) {
  Activate(&classEdit.tactical); Activate(Option(&classPicker,WP_FLASH)); Screen(&classEdit.menu,2);
  CHECK(classEdit.draft.tactical==WP_FLASH && classEdit.draft.tacticalCount==2);
 
- ChoosePerk(0,PERK_QUICK_RELOAD);
+ ChoosePerk(0,PERK_MUSCLE_MEMORY);
  Activate(&classEdit.perk[1]);
- CHECK(Option(&classPicker,PERK_QUICK_RELOAD)->generic.flags&QMF_GRAYED);
- Click(Option(&classPicker,PERK_QUICK_RELOAD)); CHECK(uis.menusp==3 && classEdit.draft.perk[1]==PERK_NONE);
+ CHECK(Option(&classPicker,PERK_MUSCLE_MEMORY)->generic.flags&QMF_GRAYED);
+ Click(Option(&classPicker,PERK_MUSCLE_MEMORY)); CHECK(uis.menusp==3 && classEdit.draft.perk[1]==PERK_NONE);
  Activate(Option(&classPicker,PERK_SECOND_NATURE)); CHECK(UI_ClassAttachmentLimit()==2);
  Activate(&classEdit.attachment[0]); Screen(&classPicker.menu,3);
  Activate(Option(&classPicker,BG_ATTACHMENT_REDDOT)); CHECK(classEdit.draft.attachments[0]==BG_ATTACHMENT_REDDOT);
@@ -227,7 +227,7 @@ int main(void) {
  CHECK(!strcmp(active,vars[Find("peace_loadout")].value));
  cl=ReadClass("peace_class_0"); CHECK(!strcmp(cl.name,"Trickshot"));
  CHECK(cl.slot[0]==WP_M40A3 && cl.slot[1]==WP_SHOTGUN && cl.lethal==WP_SEMTEX && cl.lethalCount==1);
- CHECK(cl.tacticalCount==2 && cl.perk[0]==PERK_QUICK_RELOAD && cl.perk[1]==PERK_NO_FALL_DAMAGE && cl.perk[2]==PERK_LIGHTWEIGHT);
+ CHECK(cl.tacticalCount==2 && cl.perk[0]==PERK_MUSCLE_MEMORY && cl.perk[1]==PERK_NO_FALL_DAMAGE && cl.perk[2]==PERK_LIGHTWEIGHT);
  Activate(&classSelect.rows[BG_ClassCount()]); CHECK(UI_ClassSelected()==BG_ClassCount());
  CHECK(!strcmp(vars[Find("peace_loadout")].value,vars[Find("peace_class_0")].value));
  OpenEditor(0); CHECK(!UI_ClassDirty());
@@ -242,7 +242,7 @@ int main(void) {
   * one with three frags and one flash opens with MW2's one and two */
  { char old[BG_CLASS_STRING_SIZE];
    Com_sprintf(old,sizeof(old),"2|%i|%i|%i|3|%i|1|%i|0|0|0|0|Old grenades",WP_M40A3,WP_SHOTGUN,
-    WP_FRAG,WP_FLASH,PERK_QUICK_RELOAD);
+    WP_FRAG,WP_FLASH,PERK_MUSCLE_MEMORY);
    trap_Cvar_Set("peace_class_2",old); OpenEditor(2);
    CHECK(!strcmp(classEdit.draft.name,"Old grenades") && classEdit.draft.slot[0]==WP_M40A3);
    CHECK(classEdit.draft.lethal==WP_FRAG && classEdit.draft.lethalCount==1);
@@ -250,12 +250,12 @@ int main(void) {
    Key(K_ESCAPE); }
  { char old[BG_CLASS_STRING_SIZE];
    Com_sprintf(old,sizeof(old),"2|%i|%i|%i|3|%i|2|%i|0|0|0|%i|Old knives",WP_M40A3,WP_SHOTGUN,
-    WP_THROWING_KNIFE,WP_FLASH,PERK_QUICK_RELOAD,BG_ATTACHMENT_REDDOT);
+    WP_THROWING_KNIFE,WP_FLASH,PERK_MUSCLE_MEMORY,BG_ATTACHMENT_REDDOT);
    trap_Cvar_Set("peace_class_3",old); OpenEditor(3);
    CHECK(!strcmp(classEdit.draft.name,"Old knives") && classEdit.draft.slot[0]==WP_M40A3 &&
     classEdit.draft.slot[1]==WP_SHOTGUN && classEdit.draft.attachments[1]==BG_ATTACHMENT_REDDOT);
    CHECK(classEdit.draft.lethal==WP_THROWING_KNIFE && classEdit.draft.lethalCount==1);
-   CHECK(classEdit.draft.tactical==WP_FLASH && classEdit.draft.tacticalCount==2 && classEdit.draft.perk[0]==PERK_QUICK_RELOAD);
+   CHECK(classEdit.draft.tactical==WP_FLASH && classEdit.draft.tacticalCount==2 && classEdit.draft.perk[0]==PERK_MUSCLE_MEMORY);
    CHECK(!UI_ClassDirty()); Key(K_ESCAPE); }
  { char saved[BG_CLASS_STRING_SIZE];	/* a saved TI class opens as one, and saves back the same */
    Com_sprintf(saved,sizeof(saved),"2|%i|%i|%i|1|%i|2|0|0|0|0|0|Insertion",WP_SHOTGUN,WP_MACHINEGUN,

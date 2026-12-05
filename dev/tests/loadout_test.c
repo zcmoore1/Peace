@@ -1067,7 +1067,7 @@ static void TestThrowingKnife(void) {
     BG_ClassEquipmentCount(WP_NONE)==0);
    for(i=0;i<BG_ClassCount();i++) CHECK(BG_Class(i)->lethalCount==1 && BG_Class(i)->tacticalCount==2);
    cl.slot[0]=WP_M40A3; cl.slot[1]=WP_SHOTGUN; cl.tactical=WP_FLASH; cl.tacticalCount=2;
-   cl.perk[0]=PERK_QUICK_RELOAD; cl.attachments[0]=0; cl.attachments[1]=BG_ATTACHMENT_REDDOT;
+   cl.perk[0]=PERK_MUSCLE_MEMORY; cl.attachments[0]=0; cl.attachments[1]=BG_ATTACHMENT_REDDOT;
    strcpy(cl.name,"Counted class");
    for(e=0;e<3;e++) {
     cl.lethal=lethals[e]; cl.lethalCount=1; CHECK(BG_ValidateClass(&cl));

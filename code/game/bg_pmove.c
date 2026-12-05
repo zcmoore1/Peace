@@ -245,6 +245,39 @@ float BG_HorizontalViewBob( const playerState_t *ps, float cycle, float speed, f
 
 /*
 ==================
+BG_AdsLerp
+
+MW2's aim fraction (fWeaponPosFrac), as PM_UpdateAimDownSightLerp (0x4A8370)
+moves it, in MW2's arithmetic: the step's milliseconds as a float
+(0x4A8393-0x4A839E), times the aim speed of the player's perks
+(BG_AdsSpeedScale: Sleight of Hand Pro, 0x4A85AF-0x4A85D1) before aim in or
+aim out is picked (0x4A85F2), then that step times one over the aim-in time
+added while aiming, or times one over the aim-out time taken off otherwise
+(fOOPosAnimLength, kept as floats, 0x57AD10 and 0x57AD2F; 0x4A85F6-0x4A863A),
+held to 0..1 (0x4A8658). One reversible linear clock: let go or pressed again
+midway, it turns there at the new direction's rate. Peace has no gameplay
+fraction: cgame runs this as its aim clock (CG_Sights_Update), on the viewed
+player's state and the sight's times, and nothing in pmove or the server
+reads it.
+==================
+*/
+float BG_AdsLerp( const playerState_t *ps, float fraction, qboolean aiming, int msec,
+	float inTime, float outTime ) {
+	float step = (float)msec * BG_AdsSpeedScale( ps );
+
+	if ( aiming ) {
+		fraction += ( 1.0f / inTime ) * step;
+	} else {
+		fraction -= ( 1.0f / outTime ) * step;
+	}
+	if ( fraction < 0.0f ) {
+		return 0.0f;
+	}
+	return fraction > 1.0f ? 1.0f : fraction;
+}
+
+/*
+==================
 BG_JumpVelocity
 
 MW2's Jump_Start: the take-off speed that rises BG_JUMP_HEIGHT under this

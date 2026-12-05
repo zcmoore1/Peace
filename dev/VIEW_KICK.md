@@ -14,7 +14,9 @@ is unchanged.
    `CG_FireWeapon` 4fb2d7) calls `CG_KickFire`. That runs the view part of
    MW2's `BG_WeaponFireRecoil` (0x4a5fe0) on the predicted state:
    - It uses the ADS view kick when the aim clock `cg.adsFrac` is exactly 1,
-     and the hip view kick otherwise.
+     and the hip view kick otherwise. With Muscle Memory (MW2's Sleight of
+     Hand Pro) the clock runs 1.5 times as fast, so the ADS kick comes sooner,
+     as MW2's fraction does (`BG_AdsLerp`).
    - Pitch and yaw are each `min + r * (max - min)`, pitch drawn first.
    - `r` comes from MW2's random (0x44c590) on the client-only
      `cg_kickSeed`, which starts at MW2's client seed 0x89abcdef.

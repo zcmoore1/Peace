@@ -6,24 +6,24 @@ This is a snapshot: work after `3a99c10` may close items. In that case update th
 
 ## Summary
 
-235 differences are listed. 97 now match MW2. 138 are open.
+236 differences are listed. 98 now match MW2. 138 are open.
 
 | Kind | Open | Unsettled (in open) | Now matches MW2 |
 |---|---:|---:|---:|
-| Not modelled: MW2 does it, Peace does not | 55 | 0 | 72 |
+| Not modelled: MW2 does it, Peace does not | 55 | 0 | 73 |
 | Placeholder: Peace's values or art, not MW2's | 40 | 0 | 14 |
 | Peace-only: Peace has it, MW2 does not | 17 | 0 | 1 |
 | Owner choice: a deliberate departure | 14 | 2 | 4 |
 | Unverified: MW2's side not fully read | 12 | 12 | 3 |
 | Bug | 0 | 0 | 3 |
-| **Total** | **138** | **14** | **97** |
+| **Total** | **138** | **14** | **98** |
 
 "Unsettled" means MW2's behaviour, or whether Peace matches it, has not been traced to the end. Those items are marked *(unsettled)*.
 
 | Area | Open | Now matches MW2 |
 |---|---:|---:|
 | Movement and camera | 11 | 24 |
-| Weapons and gunplay | 45 | 33 |
+| Weapons and gunplay | 45 | 34 |
 | Equipment | 18 | 16 |
 | Use and pickups | 8 | 2 |
 | Netcode and killcam | 9 | 11 |
@@ -196,8 +196,35 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
 
 **ADS**
 
-- **ADS transition time and zoom.** MW2 uses each weapon's adsTransIn/OutTime and adsZoomFov: `m4_mp` 250/250 at 50, `spas12_mp` 200/200 at 55, `cheytac_mp` 400/600 at 15, `rpg_mp` 500/500 at 55. The view goes to lerp(`cg_fov`, min(`cg_fov`, adsZoomFov), f), with f the ADS fraction remapped by adsZoomInFrac/adsZoomOutFrac (0.5/0.4 on `m4_mp` and `spas12_mp`, 0/0 on `cheytac_mp`), so a rifle's FOV moves only over the last half of its aim-in. Peace now uses MW2's lerp and MW2's zoom FOVs from the sight files' `zoomfov` (SPAS 55, M300 15, and 50 for a gun with no sight file, which is the Machinegun's `m4_mp`). Still Peace's: the times (the default 150/120 and the Masterkey's 180/150 at 64.8; the M16 rifle's 250/250 at 50 are `m16_shotgun_mp`'s since wf33, and the SPAS's 200/200 and the M300's 400/600 `spas12_mp`'s and `cheytac_mp`'s since wf43), f is the whole smoothstep aim blend with no zoom-fraction remap, the rocket launcher aims at the default 50 rather than `rpg_mp`'s 55, and Quake 3's `+zoom` (`cg_zoomfov` 22.5) remains. *Placeholder.* MW2: weapons/mp/*_mp; CG_GetViewFov 0x40D3C0; the remap 0x4A9140 (WeaponDef+0x300/+0x304; which flag picks in or out is INFERRED). Peace: `assets/baseq3/models/weapons2/spas12/view.sights`; `code/cgame/cg_sights.c` (`CG_Sights_ZoomFov`, `CG_Sights_Update`); `code/cgame/cg_view.c` (`CG_ViewFov`).
-- **Gameplay ADS fraction.** MW2 runs `fWeaponPosFrac` in pmove: the knife is refused at any frac > 0 with an overlay, the ADS kick needs frac == 1, centring switches at frac > 0.5, spread blends with it, the crouch bob lerps by it, and the walk lying down is slowed for the aim while it is above 0 (PM_CmdScale_Walk 0x572DC0, used at 0x572EDB and 0x572F71: standing or crouched its walking flag does it instead), so a crawl stays slowed through the aim's way out (the M300's 600ms). Peace has no gameplay fraction: binary `PMF_ADS` stands in for the pmove rules (the aim the last command left, for the prone walk, `PM_WalkAimed`: slowed for one command after the aim ends, and unslowed on the command it begins, as MW2's), and cgame's `cg.adsFrac` drives the kick. *Not modelled.* MW2: iw4x.exe knife check 0x577670, 0x4A5FE0, 0x596790 (re/melee_report.txt C8). Peace: `CLAUDE.md:611-618`; `dev/FAKE_RELOAD.md:347-349`; `dev/VIEW_KICK.md:16`; `code/game/bg_pmove.c:3505`.
+- **ADS transition time and zoom.** MW2 uses each weapon's adsTransIn/OutTime and adsZoomFov:
+  `m4_mp` 250/250 at 50, `spas12_mp` 200/200 at 55, `cheytac_mp` 400/600 at 15, `rpg_mp` 500/500
+  at 55. The view goes to lerp(`cg_fov`, min(`cg_fov`, adsZoomFov), f), with f the ADS fraction
+  remapped by adsZoomInFrac/adsZoomOutFrac (0.5/0.4 on `m4_mp` and `spas12_mp`, 0/0 on
+  `cheytac_mp`), so a rifle's FOV moves only over the last half of its aim-in. Peace now uses MW2's
+  lerp and MW2's zoom FOVs from the sight files' `zoomfov` (SPAS 55, M300 15, and 50 for a gun with
+  no sight file, which is the Machinegun's `m4_mp`). Still Peace's: the times (the default 150/120
+  and the Masterkey's 180/150 at 64.8; the M16 rifle's 250/250 at 50 are `m16_shotgun_mp`'s since
+  wf33, and the SPAS's 200/200 and the M300's 400/600 `spas12_mp`'s and `cheytac_mp`'s since wf43),
+  f is the whole smoothstep aim blend with no zoom-fraction remap, the rocket launcher aims at the
+  default 50 rather than `rpg_mp`'s 55, and Quake 3's `+zoom` (`cg_zoomfov` 22.5) remains. With
+  Muscle Memory both times are divided by 1.5, as by MW2's Sleight of Hand Pro ("Sleight of Hand
+  Pro's aim" below). *Placeholder.* MW2: weapons/mp/*_mp; CG_GetViewFov 0x40D3C0; the remap 0x4A9140
+  (WeaponDef+0x300/+0x304; which flag picks in or out is INFERRED). Peace:
+  `assets/baseq3/models/weapons2/spas12/view.sights`; `code/cgame/cg_sights.c` (`CG_Sights_ZoomFov`,
+  `CG_Sights_Update`); `code/cgame/cg_view.c` (`CG_ViewFov`).
+- **Gameplay ADS fraction.** MW2 runs `fWeaponPosFrac` in pmove: the knife is refused at any frac >
+  0 with an overlay, the ADS kick needs frac == 1, centring switches at frac > 0.5, spread blends
+  with it, the crouch bob lerps by it, and the walk lying down is slowed for the aim while it is
+  above 0 (PM_CmdScale_Walk 0x572DC0, used at 0x572EDB and 0x572F71: standing or crouched its
+  walking flag does it instead), so a crawl stays slowed through the aim's way out (the M300's
+  600ms). Peace has no gameplay fraction: binary `PMF_ADS` stands in for the pmove rules (the aim
+  the last command left, for the prone walk, `PM_WalkAimed`: slowed for one command after the aim
+  ends, and unslowed on the command it begins, as MW2's), and cgame's `cg.adsFrac` drives the kick.
+  MW2's Sleight of Hand Pro speeds that fraction, so in MW2 it also shortens the knife's wait for
+  the scope, the slowed crawl on the way out and the spread's blend; Peace's Muscle Memory speeds
+  only cgame's clock, so it changes none of these. *Not modelled.* MW2: iw4x.exe knife check
+  0x577670, 0x4A5FE0, 0x596790 (re/melee_report.txt C8). Peace: `CLAUDE.md:611-618`;
+  `dev/FAKE_RELOAD.md:347-349`; `dev/VIEW_KICK.md:16`; `code/game/bg_pmove.c:3505`.
 - **Scope with sprint held.** MW2 vetoes ADS while sprint is held (with `EV_RESET_ADS`) unless the weapon has an overlay and BREATH is held on the same command (`+breath_sprint` presses both). Peace treats the sprint button alone as hold-breath, so a scoped gun aims with sprint held. *Owner choice.* MW2: iw4x.exe 0x4BDDC0, 0x5A5950 (re/res_re_ads-rule.txt C2, C16). Peace: `CLAUDE.md:597-601`; `code/game/bg_pmove.c:3984`.
 - **Other ADS gates.** MW2 has `noAdsWhenMagEmpty`, `player_scopeExitOnDamage`, no aiming with akimbo, and turret/vehicle gates (its prone-movement ADS rule is now Peace's: `dev/STANCE.md`); the modelled guns have `noAdsWhenMagEmpty` 0. Peace has none of these gates. *Not modelled.* MW2: PM_IsAdsAllowed 0x5755A0, 0x4A8370 (re/res_re_ads-rule.txt C5, C8, C13). Peace: `code/game/bg_pmove.c:3976-3986`.
 - **ADS view bob, idle sway and hold breath.** MW2 has ADS view-bob angles (`adsViewBobMult`, SPAS 0.25), the scoped weapon's bob angles, idle sway for overlay weapons, and hold breath (`player_breath_*`, `+holdbreath`/`+breath_sprint`) to steady a scope. Peace has none: the scope is steady and there is no breath mechanic. *Not modelled.* MW2: iw4x.exe 0x57D350, 0x57D4C0, 0x57D680 (re/bob_report.txt; re/bob_verify.txt B27-B28). Peace: `code/game/bg_pmove.c:201-225` (bob only).
@@ -218,7 +245,37 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
 - **SPAS-12 times as `spas12_mp`'s** (wf43; the owner's "Map the m300 to the intervention timers too" with the SPAS). The shot 469 (fireTime) and the pump 467 (rechamberTime) in one fire clip, the shell chambered 449 into the pump (rechamberBoltTime); the reload a 1000 start that loads its own shell at 600 (reloadStartTime, reloadStartAddTime, `reloadStartAdd` 1), 666 a shell after it (reloadTime, its reloadAddTime 1000 armed no later than the pass's end, 0x575C9F-0x575CBB) and a 1000 end; sprint 300/300 (carry 699), aim 200/200, and a first raise of 1075 over the plain pullout. So a 2-shell reload is the start's shell and one pass, the trigger stops the start only past 400ms, an owed pump settles 449 into a reload (before the start's shell), and the Fayde fires at 51% of a plain refire, MW2's measured 51% (`dev/FAYDE.md`). It was 283/417/533 (the shell at 250, none in the start) from SMD frame counts at an inferred 60fps, a 633ms fire clip (open 150, close 500), sprint 200/250, aim 150/120 and a 1708 first raise with a pump check. The authored clips are stretched uniformly to the new times until they are re-made (owner's call); the end's close note (488) is still Peace's ("The reload end's close note" above). MW2: weapons/mp/spas12_mp. Peace: `code/game/bg_pmove.c` (`SPAS_*`, `bgnotes_spas_*`, `bg_weaponReloads`, the sprint and first-raise rows); `assets/baseq3/models/weapons2/spas12/view.cfg`, `view.sights`; `assets/source/spas12/sprint.json`, `first_raise.json`; `dev/tools/import_spas.py` (`CLIP_SECONDS`).
 - **The M300 times as `cheytac_mp`'s** (wf43, the owner's "Map the m300 to the intervention timers too"). The shot 50 (fireTime) and the bolt 865 (rechamberTime), the round chambered 600 into it (rechamberBoltTime); one magazine reload of 2267 (reloadTime, `segmentedReload` 0) with the magazine in at 1799 (reloadAddTime, `reloadAmmoAdd` 0 fills it), which the trigger never stops; drop 1200, raise 1000, first raise 1000 over the plain pullout, quick drop and raise 250, sprint 300/699/300 and aim 400/600, all from `weapon.json`. An owed bolt settles 600 into the reload: MW2 arms the delay in RELOADING as in RELOAD_START (0x575C50), so the settle now reads the reload's first segment, a magazine's one segment where there is no start (`PM_ReloadSettleCrossed`, `PM_ReloadFirstSeq`). It was a per-round reload of 500/450/500 (a round at 300), a 950ms fire clip (open 160, close 780), drop 500, raise 650, first raise 1600, sprint 220/640/260 and aim 300/200. MW2: weapons/mp/cheytac_mp. Peace: `assets/source/m40a3/weapon.json`; `dev/tools/build_m40a3.py`; `code/game/bg_m40a3_data.h`; `code/game/bg_pmove.c` (`bgnotes_m40_reload`, `bg_weaponReloads`, `PM_ReloadSettleCrossed`).
 - **The SPAS Fayde** (wf43). The MW2 SPAS Fayde fires at 51% of a plain refire. Peace's fires at 51% too (488 of 960ms at 8ms commands, the plain refire including MW2's READY command), now that the SPAS takes `spas12_mp`'s times; it fired at 52% on the inferred 633ms fire cycle. MW2: measurement cited in dev/FAYDE.md. Peace: `dev/FAYDE.md`.
-- **The M NAC and C NAC: a reload begun on the action's delay** (wf43, protocol 95; the owner's "c nac ... the exact same as m nac minus the shoot" and "Copy the rule"). MW2 asks for a reload before its hand step works the action (PM_Weapon, the reload check 0x44C4DE before the hand step 0x44C571), so a reload begun on the command a pump's or bolt's delay runs out (C), on a gun that owed it, finds it still owed: `PM_SetWeaponReloadAddAmmoDelay` arms the owed delay (0x575CD9-0x575D43), and the reload's own delayed action runs on that command because the delay ran out on it (FinishReloadStart 0x5783A9, FinishReload 0x578518 -> 0x576850). It pays the action there (`BG_ClearRechamber` 0x5768C5, the event 0x5768D8) and re-arms the reload's delay as its first round's time less the raw `rechamberBoltTime` (0x57691C-0x57697B; the Masterkey's 0 subtracts nothing), or with no round in a start keeps the owed delay (0x5768EF-0x576900). A Y first seen on the command that delay runs out (D) begins a drop that the latched delay finishes on that command (0x576044 zeroes weaponDelay, not the latch; 0x57928C): an instant swap, the action paid and the round lost. The client never has X's bit, so with the trigger pressed on the first command it fires on (the action's end, or the command after it where the close note crossed on the end's command too) it fires a shot the server never fires (the owner's M NAC); without it the same swap (his C NAC); `+reload` on C is the same on the server. Peace began the reload after step 4 had paid the action, owing nothing, so it had no such delay command: the window was the reload's ordinary first round. Now `PM_BeginReload` takes the delay when the command's delay ran out on a gun that owed its action as the command began (`pml.delayedAction`, `pml.actionOwed`; paying it there if the held trigger's lock ended the action first), `PWF_RELOAD_TOOK_DELAY` (the sixth `weapFlags` bit, protocol 95: MW2 nets `weaponDelay`, 0x7422F0) carries it through prediction, and the first round moves (`PM_ReloadNoteTime`) or, with none, the settle stays a delay command that pays nothing (`PM_ReloadSettleCrossed`). With MW2's data D is the SPAS's C + 151ms (C+19/10/5 at 8/16/33ms, C+10/5/3 with Sleight of Hand) and the M300's C + 1199ms (C+150/75/37), MW2's model's commands (wf42); the SPAS's 18ms tail makes the client's shot appear on your own host too. The SF owes nothing, so it has no window. MW2: iw4x.exe 0x44C380, 0x575C50, 0x576850, 0x578380, 0x5784F0, 0x576044, 0x579474 (wf42). Peace: `code/game/bg_pmove.c` (`PM_BeginReload`, `PM_ReloadNoteTime`, `PM_ReloadSettleCrossed`, `PM_Weapon`); `code/qcommon/msg.c`; `CLAUDE.md` (The reload's delayed action is MW2's); `dev/FAKE_RELOAD.md` ("The M NAC"); `dev/tests/mnac_test.c`, `fake_reload_test.c` (`MNacs`), `ladder_test.c` (`TestGrabOnTheReloadsDelay`).
+- **The M NAC and C NAC: a reload begun on the action's delay** (wf43, protocol 95; the owner's "c
+  nac ... the exact same as m nac minus the shoot" and "Copy the rule"). MW2 asks for a reload
+  before its hand step works the action (PM_Weapon, the reload check 0x44C4DE before the hand step
+  0x44C571), so a reload begun on the command a pump's or bolt's delay runs out (C), on a gun that
+  owed it, finds it still owed: `PM_SetWeaponReloadAddAmmoDelay` arms the owed delay
+  (0x575CD9-0x575D43), and the reload's own delayed action runs on that command because the delay
+  ran out on it (FinishReloadStart 0x5783A9, FinishReload 0x578518 -> 0x576850). It pays the action
+  there (`BG_ClearRechamber` 0x5768C5, the event 0x5768D8) and re-arms the reload's delay as its
+  first round's time less the raw `rechamberBoltTime` (0x57691C-0x57697B; the Masterkey's 0
+  subtracts nothing), or with no round in a start keeps the owed delay (0x5768EF-0x576900). A Y
+  first seen on the command that delay runs out (D) begins a drop that the latched delay finishes on
+  that command (0x576044 zeroes weaponDelay, not the latch; 0x57928C): an instant swap, the action
+  paid and the round lost. The client never has X's bit, so with the trigger pressed on the first
+  command it fires on (the action's end, or the command after it where the close note crossed on the
+  end's command too) it fires a shot the server never fires (the owner's M NAC); without it the same
+  swap (his C NAC); `+reload` on C is the same on the server. Peace began the reload after step 4
+  had paid the action, owing nothing, so it had no such delay command: the window was the reload's
+  ordinary first round. Now `PM_BeginReload` takes the delay when the command's delay ran out on a
+  gun that owed its action as the command began (`pml.delayedAction`, `pml.actionOwed`; paying it
+  there if the held trigger's lock ended the action first), `PWF_RELOAD_TOOK_DELAY` (the sixth
+  `weapFlags` bit, protocol 95: MW2 nets `weaponDelay`, 0x7422F0) carries it through prediction, and
+  the first round moves (`PM_ReloadNoteTime`) or, with none, the settle stays a delay command that
+  pays nothing (`PM_ReloadSettleCrossed`). With MW2's data D is the SPAS's C + 151ms (C+19/10/5 at
+  8/16/33ms, C+10/5/3 with Sleight of Hand, Peace's Muscle Memory) and the M300's C + 1199ms
+  (C+150/75/37), MW2's model's commands (wf42); the SPAS's 18ms tail makes the client's shot appear
+  on your own host too. The SF owes nothing, so it has no window. MW2: iw4x.exe 0x44C380, 0x575C50,
+  0x576850, 0x578380, 0x5784F0, 0x576044, 0x579474 (wf42). Peace: `code/game/bg_pmove.c`
+  (`PM_BeginReload`, `PM_ReloadNoteTime`, `PM_ReloadSettleCrossed`, `PM_Weapon`);
+  `code/qcommon/msg.c`; `CLAUDE.md` (The reload's delayed action is MW2's); `dev/FAKE_RELOAD.md`
+  ("The M NAC"); `dev/tests/mnac_test.c`, `fake_reload_test.c` (`MNacs`), `ladder_test.c`
+  (`TestGrabOnTheReloadsDelay`).
 - **The held trigger at an action's end that crosses its close note** (wf43). MW2's lock ends RECHAMBERING at the top of the command (`FinishRechamber`, 0x578B06-0x578B0F) and latches its delay after it (0x578B7B); `CheckForRechamber` pays only a gun still RECHAMBERING (0x575ABD-0x575ACC), so when one command crosses both the bolt and the rechamber's end with the trigger held, the READY gun still owes its rechamber and starts it again, whole (0x575B07-0x575BA9), and fires nothing. Peace ended the action in step 4c, after the notes, so the close note on that command gave the lock away and the held trigger fired again: harmless while every tail after a close note was longer than a Pmove step, but the SPAS's `spas12_mp` tail is 18ms, so at 24 command lengths from 26 to 64ms (and on a hitch) a held SPAS fired every pump. The lock now readies the action at the top (`PM_WeaponTimeAdjust`), and `PM_Weapon` reads the delay before the lock, so that command is still a delay command (a knife on it is lost). MW2: iw4x.exe 0x578AE6-0x578B14, 0x5759F0, 0x575A30. Peace: `code/game/bg_pmove.c` (`PM_WeaponTimeAdjust`, `PM_Weapon`); `dev/tests/trigger_test.c` (`TestHeldEndOnTheBolt`).
 - **An owed reload's first round, re-armed from its settle** (wf43, protocol 95). A reload begun owing its pump or bolt is armed with the action's delay (`PM_SetWeaponReloadAddAmmoDelay`, 0x575CD9-0x575D43); on the command it runs out the reload's delayed action pays the action and re-arms the delay for the first round as the round's time less the raw `rechamberBoltTime` (or less 1 where that is not less), counted from that command (0x576850: 0x5768C5, 0x57691C-0x57697B), the overshoot dropped (0x578B89-0x578B9C). So the round lands `ceil((round - bolt) / msec)` commands after the settle, which can be a command after an ordinary reload's round: the SPAS's start shell at 8ms 76 commands after the reload begins, not 75 (616ms in FAYDE.md's table, not 608), the Masterkey's always a command later. Peace kept the round at its authored time on the reload clock. Now step 4 keeps the reload clock of the command the settle paid on (`reloadSettleClock`, 16 bits, protocol 95: MW2 nets `weaponDelay`, 0x7422F0), `PM_ReloadNoteTime` lands the round that long after it, and until the settle has run the round is not on the clock (so a round no later than the settle comes once, re-armed `round - 1` after it). The same re-arm, run on the reload's first command where the reload took the delay (the M NAC), subtracts the raw `rechamberBoltTime` too: the table's 1ms bolt is MW2's 0, which subtracts nothing, so the Masterkey's taken-delay round is at 600ms, an ordinary reload's, not 599. MW2: iw4x.exe 0x575C50, 0x576850, 0x5788B0 (0x578B7B-0x578BAB). Peace: `code/game/bg_pmove.c` (`PM_ReloadNoteTime`, `PM_ReloadRearm`, `PM_Weapon` step 4); `code/qcommon/msg.c`; `dev/tests/mnac_test.c` (`TestNeighbours`, `TestMasterkey`, `TestReplay`); `dev/FAYDE.md`.
 - **A trigger pressed on the command a close note and the action's end share** (wf43). Where one Pmove step crosses both (the SPAS's `spas12_mp` tail is 18ms: 24 command lengths from 26 to 64ms, and any hitch), MW2's `CheckForRechamber` pays the action, finds its time run out too, finishes the rechamber and returns 1 for the delay that ran out on the command (0x575ABD-0x575ACC, 0x575B07, 0x575B51-0x575B6B), and `ProcessHand` returns before its fire check (0x57946E): a trigger pressed on that command fires on the next (a reload asked for on it is taken, its check coming first, 0x44C4DE). Peace's step 4c readied the gun and fired on that same command. Now that command ends after step 4e. With the trigger held from the shot the lock ended the action at the top of the command instead (above). MW2: iw4x.exe 0x575A30, 0x579450 (0x57946E). Peace: `code/game/bg_pmove.c` (`PM_Weapon`, after step 4e); `dev/tests/mnac_test.c` (`TestSharedStep`), `fake_reload_test.c` (`MNacs`: the trigger on F).
@@ -248,6 +305,31 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
 - **M300 view kick** (`3a99c10`, owner choice). MW2 MP has no M300, so it uses `cheytac_mp`'s: hip pitch 80..100, yaw -50..-55; ADS pitch 30..85, yaw 70..-75; centre 500. Peace: `code/game/bg_m40a3_data.h:26-35`; `code/game/bg_pmove.c:2716`.
 - **Knife timing** (`756eb87`). `MeleeInit` writes over the gun's state with no drop, the hit lands at 79ms and the knife ends at 800ms into the gun's quick raise. Before, the knife was its own weapon with a 50ms drop, a raise, a 500ms hold and another drop. MW2: meleeDelay/meleeTime; 0x5774E0, 0x578D80. Peace: `code/game/bg_public.h:222-227`; `code/game/bg_pmove.c:2178, 4434`.
 - **Knife gates** (`c942331`, `c25a3bc`, `17ae230`, `a31c140`, `e952266`). The knife is refused in every raise and drop, in either quick raise, and while a bolt close is pending; equipment is taken in every melee state and cuts the hit; no weapon change in melee or offhand states. Before, a knife cut an ordinary holster short, a grenade pressed with the knife out was lost, and a knife during recovery started at once. MW2: 0x577670, 0x579030, 0x578BC0 (re/melee_report.txt C11-C17). Peace: `code/game/bg_pmove.c:3441-3544`.
+- **Sleight of Hand Pro's aim** (wf45; the owner's "add ads speed to muscle memory, make the speed
+  like SoH Pro from MW2", in Quick Reload renamed Muscle Memory). MW2's Sleight of Hand Pro is
+  `specialty_quickdraw` (code perk 26: the upgrade in `mp/perkTable.csv` row 2, its own row 19).
+  `PM_UpdateAimDownSightLerp` (0x4A8370, from `PM_Weapon` at 0x44C3E8) multiplies the step's
+  milliseconds by `perk_quickDrawSpeedScale` when the player has it (0x4A85AF-0x4A85D1), before it
+  picks aim in or aim out (0x4A85F2), so the fraction moves 1.5 times as fast both ways: the dvar is
+  registered at 0x492BBB with 1.5 (0x72E79C), a cheat dvar. The exe reads the dvar in one other
+  place, `StartFiring`'s delay for `adsFire` guns (0x576EA5-0x576EF0), which Peace does not model.
+  Sleight of Hand itself never touches the aim (its bit is read at 0x576B70 and 0x59B357, the
+  reload). Peace's Muscle Memory, Quick Reload under the same saved ID with its half reload, now
+  has the Pro's aim: `BG_AdsLerp` is MW2's lerp in MW2's arithmetic, its step the frame's
+  milliseconds times `BG_AdsSpeedScale` (`BG_QUICKDRAW_SPEED_SCALE`, 1.5, the catalog's
+  `adsSpeedScale`), then times one over the aim-in or aim-out time kept as a float, so every
+  sight's aim-in and aim-out time is divided by 1.5: the SPAS 17, 9 and 5 frames each way at 8, 16
+  and 33ms (25, 13 and 7 without it), the M300 34 in and 51 out at 8ms, MW2's command counts.
+  Before, Peace had no Pro, and its clock divided the step by the time, which lands a frame off
+  MW2's where a whole division's float sum falls differently (the SPAS aiming in at 40ms frames
+  took 5, MW2's 6). Peace runs that clock in cgame once a frame (`cg.adsFrac`), so the
+  gun, FOV, mouse, scope, pad turn rate and view kick follow it, and nothing gameplay does (see
+  "Gameplay ADS fraction"). MW2: iw4x.exe 0x492BBB, 0x4A8370 (0x4A85AF-0x4A865D), 0x57ACF5-0x57AD2F
+  (fOOPosAnimLength), 0x4C0F60, 0x795B68, 0x576EA5; mp/perkTable.csv rows 2 and 19. Peace:
+  `code/game/bg_loadout.c` (the catalog, `BG_AdsSpeedScale`); `code/game/bg_pmove.c`
+  (`BG_AdsLerp`); `code/cgame/cg_sights.c` (`CG_Sights_Update`); `dev/tests/sights_test.c`,
+  `dev/tests/view_test.c` and `dev/tests/perk_test.c` (`TestMuscleMemory`), against MW2's
+  arithmetic in `dev/tests/aim_clock_model.h`; `dev/LOADOUTS.md`.
 
 ---
 
@@ -422,7 +504,14 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
 ### Open
 
 - **Killstreaks and other systems.** MW2 has killstreaks (UAV, care package, predator, sentry, harrier, AC-130 and the rest), turrets, vehicles, night vision, akimbo, the riot shield, XP/ranks/challenges and scoring splashes. Peace has none of these. *Not modelled.* MW2: PM_IsAdsAllowed 0x5755A0 (akimbo, turret), 0x577E30 (night vision); maps/mp/killstreaks. Peace: `dev/TACTICAL_INSERTION.md:215-217`.
-- **MW2 perks.** MW2 has Marathon, Lightweight, Extreme Conditioning (`perk_sprintMultiplier` 2), fast sprint recovery (sprintOutTime x0.6), Sleight of Hand, Scavenger, Bling, One Man Army, Stopping Power, Hardline, Cold-Blooded, Danger Close, Commando (melee 176), Steady Aim, Scrambler, Ninja, SitRep and Last Stand. Peace has none; a few have rough Peace analogues, and the sprint is always 4s. *Not modelled.* MW2: iw4x.exe perk bits 10/25, 0x577FB0, 0x7BDDA8 (re/res_verify_sprint-machine.txt); dvars `perk_*`. Peace: `code/game/bg_loadout.c:30-39`; `CLAUDE.md:508-512`; `code/game/bg_public.h:663-664`.
+- **MW2 perks.** MW2 has Marathon, Lightweight, Extreme Conditioning (`perk_sprintMultiplier` 2),
+  fast sprint recovery (sprintOutTime x0.6), Sleight of Hand, Scavenger, Bling, One Man Army,
+  Stopping Power, Hardline, Cold-Blooded, Danger Close, Commando (melee 176), Steady Aim, Scrambler,
+  Ninja, SitRep and Last Stand. Peace has Lightweight (MW2's) and Sleight of Hand with its Pro
+  (Muscle Memory, "Sleight of Hand Pro's aim" in section 2) and none of the rest; a few have rough
+  Peace analogues, and the sprint is always 4s. *Not modelled.* MW2: iw4x.exe perk bits 10/25,
+  0x577FB0, 0x7BDDA8 (re/res_verify_sprint-machine.txt); dvars `perk_*`. Peace:
+  `code/game/bg_loadout.c:30-39`; `CLAUDE.md:508-512`; `code/game/bg_public.h:663-664`.
 - **Death streaks.** MW2 has Copycat, Painkiller, Martyrdom and Final Stand. Peace has none. *Not modelled.* MW2: _class.gsc.
 - **Attachments.** MW2 has per-gun lists: ACOG, silencer, grip, FMJ, extended mags, thermal, heartbeat, holo, GL, shotgun, akimbo, tactical knife, rapid fire and more. Peace has the red dot only (plus the M300's integral scope), so Second Nature's second slot has nothing distinct to hold. *Not modelled.* MW2: weapons/mp/*_mp variants. Peace: `code/game/bg_loadout.c:19-27, 218-232`; `CLAUDE.md:836-837`; `dev/LOADOUTS.md:48-52`.
 - **Scoring and progression.** MW2 has XP per kill and assist, ranks, unlocks, challenges and callsigns. Peace keeps Quake 3 frag scoring and rewards. *Not modelled.* MW2: _rank.gsc. Peace: `code/game/g_combat.c`; `code/cgame/cg_scoreboard.c`.
@@ -443,7 +532,13 @@ None in this area.
 - **Swimming.** MW2 has no swimming or water mover; deep water only ends a sprint or a jump. Peace keeps Quake 3 swimming (`PM_WaterMove`, `pm_swimScale` 0.5, swim footsteps; Lightweight does not scale it); deep water ends a sprint and a jump, and a running landing slowdown continues in water. The water level is sampled from the standing eye in every stance (`BG_WATER_SAMPLE_EYE`), so a crouched player reaches levels 2 and 3 at 30 and 60 deep as a standing one does (Quake 3's were 20 and 40) and a prone one never swims or drowns where standing wades. MW2: PmoveSingle dispatch 0x574B03 (re/res_re_air-move.txt §1). Peace: `code/game/bg_pmove.c:37, 634-660, 3802`; `CLAUDE.md:461, 512-514`; `dev/LOADOUTS.md:53-55`.
 - **Respawning map guns.** MW2 MP has no respawning map weapons (inferred). Peace hides Quake 3 map guns to respawn rather than freeing them, so swapping for one never gives the sea lion. Peace: `dev/WEAPON_PICKUPS.md:31-33`.
 - **Quake 3 items, powerups and bots.** MW2 has no map pickups beyond weapons and no Quake bots. Peace keeps Q3 armor, health, powerups (quad multiplies even the knife and grenades), holdables (`BUTTON_USE_HOLDABLE`) and stock Q3 bots that ignore objectives. Peace: `code/game/bg_misc.c:65-120`; `code/game/g_weapon.c:808-831`; `code/game/bg_pmove.c:4068-4084`.
-- **Peace perks.** MW2 has three tiers, each with its own roster and Pro versions. Peace has five perks sharing one roster across three slots: Quick Reload (half reload), 9 Lives (no fall damage), Inaudible (silent footsteps), Second Nature (two attachments) and Lightweight (MW2's: x1.07 on the class speed, ground walk only), with no Pro versions. MW2: _class.gsc; dvars `perk_*`. Peace: `code/game/bg_loadout.c:30-37`; `dev/LOADOUTS.md:33-57`; `CLAUDE.md:777-790`.
+- **Peace perks.** MW2 has three tiers, each with its own roster and Pro versions. Peace has five
+  perks sharing one roster across three slots: Muscle Memory (MW2's Sleight of Hand with its Pro:
+  half reload, and the aim 1.5 times as fast both ways), 9 Lives (no fall damage), Inaudible (silent
+  footsteps), Second Nature (two attachments) and Lightweight (MW2's: x1.07 on the class speed,
+  ground walk only); Muscle Memory is the one with a Pro's effect. MW2: _class.gsc;
+  mp/perkTable.csv; dvars `perk_*`. Peace: `code/game/bg_loadout.c:30-46`; `dev/LOADOUTS.md:33-71`;
+  `CLAUDE.md:1572-1595`.
 - **Class menus and persistence.** Peace has five custom classes and four presets, `cg_sight` seeding, and local archived-cvar persistence with no account sync; the missionpack build has no class menu. MW2's class system was not cited. Peace: `dev/LOADOUTS.md:3-8, 92-95, 258-261`; `dev/WEAPON_PICKUPS.md:61-64`.
 - **Maps, practice and the training dummy.** MW2 ships its maps. Peace has original test maps only (`peace_ladder`, `peace_sd`) plus any Quake 3 maps the user has, a cheat-only solo S&D practice mode and the `spawndummy` training dummy. Peace: `dev/SEARCH_AND_DESTROY.md:20-28, 87-97`; `dev/LADDERS.md`; `CLAUDE.md:1059-1062`.
 

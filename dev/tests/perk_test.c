@@ -44,8 +44,11 @@ static void TestCatalog(void) {
   CHECK(ps.moveClass==MOVECLASS_RIFLE);
   CHECK(fabs(BG_MoveClassScale(&ps)-0.95f*((a==PERK_LIGHTWEIGHT || b==PERK_LIGHTWEIGHT || c==PERK_LIGHTWEIGHT) ? 1.07f : 1.0f))<.0001f);
   CHECK(BG_AttachmentLimit(&ps)==((a==PERK_SECOND_NATURE || b==PERK_SECOND_NATURE || c==PERK_SECOND_NATURE) ? 2 : 1));
-  BG_ApplyLoadout(&ps,0); CHECK(ps.perks==0);
+  /* the aim's speed: MW2's Sleight of Hand Pro, Muscle Memory's alone */
+  CHECK(BG_AdsSpeedScale(&ps)==((a==PERK_MUSCLE_MEMORY || b==PERK_MUSCLE_MEMORY || c==PERK_MUSCLE_MEMORY) ? BG_QUICKDRAW_SPEED_SCALE : 1.0f));
+  BG_ApplyLoadout(&ps,0); CHECK(ps.perks==0 && BG_AdsSpeedScale(&ps)==1.0f);
  }
+ CHECK(BG_AdsSpeedScale(NULL)==1.0f);
  Com_sprintf(text,sizeof(text),"1|%i|%i|%i|2|%i|2|0|0|0|Legacy",WP_MACHINEGUN,WP_SHOTGUN,WP_FRAG,WP_FLASH);
  CHECK(BG_ParseClass(text,&cl));
  CHECK(cl.attachments[0]==-1 && cl.attachments[1]==-1);
@@ -65,6 +68,36 @@ static void TestCatalog(void) {
  CHECK(BG_AttachmentCount(3)==2 && BG_AttachmentCount(0)==0);
  CHECK(!BG_HasPerk(&ps,-1) && !BG_HasPerk(&ps,0) && !BG_HasPerk(&ps,BG_PERK_COUNT));
 }
+/* Muscle Memory is Quick Reload under the ID classes were saved with, plus
+ * MW2's Sleight of Hand Pro aim. A class saved before the rename, in either
+ * format, has it: half its reload, and the aim 1.5 times as fast. */
+#define QUICK_RELOAD_SAVED_ID 1	/* the number a class saved with Quick Reload holds */
+static void TestMuscleMemory(void) {
+ const bg_perkDef_t *perk=BG_Perk(PERK_MUSCLE_MEMORY);
+ bg_class_t cl; char text[BG_CLASS_STRING_SIZE]; int version,seq,base;
+ CHECK(PERK_MUSCLE_MEMORY==QUICK_RELOAD_SAVED_ID);
+ CHECK(!strcmp(perk->name,"Muscle Memory"));
+ CHECK(strstr(perk->description,"Half reload time") && strstr(perk->description,"Aims in and out 1.5x as fast"));
+ /* MW2's numbers: perk_weapReloadMultiplier 0.5 (0x7BDDAC) and
+  * perk_quickDrawSpeedScale 1.5 (0x72E79C) */
+ CHECK(perk->reloadPercent==50 && perk->adsSpeedScale==BG_QUICKDRAW_SPEED_SCALE && BG_QUICKDRAW_SPEED_SCALE==1.5f);
+ for(version=1;version<=2;version++) {
+  if(version==1) Com_sprintf(text,sizeof(text),"1|%i|%i|%i|2|%i|2|%i|0|0|Saved",
+   WP_MACHINEGUN,WP_SHOTGUN,WP_FRAG,WP_FLASH,QUICK_RELOAD_SAVED_ID);
+  else Com_sprintf(text,sizeof(text),"2|%i|%i|%i|2|%i|2|0|%i|0|0|0|Saved",
+   WP_MACHINEGUN,WP_SHOTGUN,WP_FRAG,WP_FLASH,QUICK_RELOAD_SAVED_ID);
+  CHECK(BG_ParseClass(text,&cl) && cl.perk[version-1]==PERK_MUSCLE_MEMORY);
+  memset(&ps,0,sizeof(ps)); BG_ApplyClass(&ps,&cl);
+  CHECK(BG_HasPerk(&ps,PERK_MUSCLE_MEMORY) && BG_AdsSpeedScale(&ps)==BG_QUICKDRAW_SPEED_SCALE);
+  /* every reload segment of the SPAS halved, rounded up, as before the rename */
+  ps.weapon=WP_SHOTGUN;
+  for(seq=0;seq<RSEQ_COUNT;seq++) {
+   ps.perks=0; base=BG_ReloadSegmentTime(&ps,seq);
+   BG_ApplyClass(&ps,&cl); ps.weapon=WP_SHOTGUN;
+   CHECK(BG_ReloadSegmentTime(&ps,seq)==(base+1)/2);
+  }
+ }
+}
 static int Reload(int weapon,int perk,int step) {
  int total=0,stock,elapsed=0;
  Ready(weapon,perk); ps.ammo[weapon]=0; stock=ps.ammoReserve[weapon]; PM_BeginReload();
@@ -83,10 +116,10 @@ static void TestReload(void) {
  const bg_weaponNote_t *n;
  for(i=0;i<BG_ClassWeaponCount();i++) {
   weapon=BG_ClassWeapon(i);
-  base=Reload(weapon,PERK_NONE,1); fast=Reload(weapon,PERK_QUICK_RELOAD,1);
+  base=Reload(weapon,PERK_NONE,1); fast=Reload(weapon,PERK_MUSCLE_MEMORY,1);
   CHECK(abs(base-2*fast)<=BG_WeaponMagSize(weapon)+RSEQ_COUNT);
-  for(j=1;j<ARRAY_LEN(steps);j++) Reload(weapon,PERK_QUICK_RELOAD,steps[j]);
-  for(perk=PERK_NONE;perk<=PERK_QUICK_RELOAD;perk++) for(mode=0;mode<3;mode++) {
+  for(j=1;j<ARRAY_LEN(steps);j++) Reload(weapon,PERK_MUSCLE_MEMORY,steps[j]);
+  for(perk=PERK_NONE;perk<=PERK_MUSCLE_MEMORY;perk++) for(mode=0;mode<3;mode++) {
    Ready(weapon,perk); ps.ammo[weapon]=1; PM_BeginReload();
    ps.weaponAnimSeq=RSEQ_LOOP; n=PM_SegNotes(weapon,RSEQ_LOOP);
    while(n->note!=WNOTE_NONE && n->note!=WNOTE_MAG_IN)n++;
@@ -102,14 +135,14 @@ static void TestReload(void) {
    if(mode==1)CHECK(ps.weaponstate==WEAPON_SPRINTING);
    if(mode==2)CHECK(ps.weaponstate==WEAPON_LADDER);
   }
-  Ready(weapon,PERK_QUICK_RELOAD);
+  Ready(weapon,PERK_MUSCLE_MEMORY);
   move.cmd.weapon=ps.stats[STAT_SLOT_SECONDARY]; Step(1);
   CHECK(ps.weaponTime==BG_WeaponDropTime(weapon));
   move.cmd.weapon=weapon; Step(1); CHECK(ps.weaponstate==WEAPON_READY && ps.weaponTime==0);
  }
  /* Fire-cycle notes are not reload notes even on bolt/pump weapons. */
  for(i=0;i<2;i++) {
-  weapon=i ? WP_M40A3 : WP_SHOTGUN; Ready(weapon,PERK_QUICK_RELOAD);
+  weapon=i ? WP_M40A3 : WP_SHOTGUN; Ready(weapon,PERK_MUSCLE_MEMORY);
   ps.weaponstate=WEAPON_BOLTING; ps.weaponAnimSeq=ASEQ_FIRE;
   ps.stats[STAT_UNCHAMBERED]=1<<weapon;
   for(n=PM_SegNotes(weapon,ASEQ_FIRE);n->note!=WNOTE_BOLT_CLOSED && n->note!=WNOTE_NONE;n++);
@@ -222,6 +255,6 @@ static void TestMovement(void) {
  }
 }
 int main(void) {
- TestCatalog(); TestReload(); TestFootsteps(); TestMovement();
+ TestCatalog(); TestMuscleMemory(); TestReload(); TestFootsteps(); TestMovement();
  printf("PASS: %d perk catalog, persistence, timing, cancel, footstep and movement checks\n",checks);return 0;
 }

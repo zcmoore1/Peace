@@ -61,7 +61,6 @@ typedef struct {
 	int			previous_waterlevel;
 
 	vec3_t		ladderNormal;
-	qboolean	jumped;			// a jump left the ground this Pmove step
 
 	// This Pmove step's copy of the command's rightmove, which MW2's sprint strafe
 	// scales in PM_WalkMove (MW2 writes it into the command; Pmove's substeps
@@ -72,6 +71,15 @@ typedef struct {
 	// (PmoveSingle 0x574570, 0x574769) zero the command; Peace zeroes these
 	// copies, so a chopped command's next step still reads the real one.
 	int			forwardmove;
+
+	// The aim as the walk reads it (PM_WalkAimed). aimedBefore and proneBefore
+	// are the aim and the stance the last Pmove step left; the aim stands in
+	// for MW2's aim fraction (fWeaponPosFrac), which only PM_Weapon moves.
+	// adsWalking is MW2's walking flag (PM_UpdatePlayerWalkingFlag, 0x5726C0),
+	// set once the aim is decided, before the stance.
+	qboolean	aimedBefore;
+	qboolean	proneBefore;
+	qboolean	adsWalking;
 
 	// PM_Weapon's own facts about this Pmove step, set by it before
 	// anything reads them. delayedAction is MW2's (PM_Weapon_WeaponTimeAdjust's

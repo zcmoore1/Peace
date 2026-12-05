@@ -176,7 +176,7 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 	int			value;
 	int			get;
 	qboolean	sgn;
-	int			i, nbits;
+	int			i, nbits, width;
 //	FILE*	fp;
 
 	if ( msg->readcount > msg->cursize ) {
@@ -191,6 +191,11 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 	} else {
 		sgn = qfalse;
 	}
+	// the field's whole width, for the sign below: the Huffman path takes the
+	// odd bits off `bits` first, so a signed field of a width that is not a
+	// whole number of bytes (jumpLand's 12) would be extended from the wrong
+	// bit (bit 7 set read back negative: 200 as -56)
+	width = bits;
 
 	if (msg->oob) {
 		if (msg->readcount + (bits>>3) > msg->cursize) {
@@ -250,9 +255,9 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 		}
 		msg->readcount = (msg->bit>>3)+1;
 	}
-	if ( sgn && bits > 0 && bits < 32 ) {
-		if ( value & ( 1 << ( bits - 1 ) ) ) {
-			value |= -1 ^ ( ( 1 << bits ) - 1 );
+	if ( sgn && width > 0 && width < 32 ) {
+		if ( value & ( 1 << ( width - 1 ) ) ) {
+			value |= -1 ^ ( ( 1 << width ) - 1 );
 		}
 	}
 

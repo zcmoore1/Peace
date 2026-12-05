@@ -10,6 +10,10 @@ ${CC:-cc} $flags dev/tests/loadout_test.c $game $common -Wl,--gc-sections -lm -o
 out/tests/loadout-test
 ${CC:-cc} $flags dev/tests/semtex_test.c $game code/qcommon/msg.c code/qcommon/huffman.c $common -Wl,--gc-sections -lm -o out/tests/semtex-test
 out/tests/semtex-test
+# MW2's order: the sprint and the aim decided before the stance and the move, through
+# the real Pmove at 8, 16 and 33ms commands, and replayed from the real codec.
+${CC:-cc} $flags dev/tests/move_order_test.c $game code/qcommon/msg.c code/qcommon/huffman.c $common -Wl,--gc-sections -lm -o out/tests/move-order-test
+out/tests/move-order-test
 # Projectile boundary harness is basegame; both complete modules also build in CI.
 ${CC:-cc} $flags -UMISSIONPACK dev/tests/semtex_missile_test.c code/game/bg_misc.c code/game/bg_loadout.c $common -Wl,--gc-sections -lm -o out/tests/semtex-missile-test
 out/tests/semtex-missile-test

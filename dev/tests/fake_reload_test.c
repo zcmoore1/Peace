@@ -53,7 +53,10 @@
  * FAKERELOAD_HOSTHOLD=0 gives ioquake3's own host, which read its snapshots
  * without the held frame.
  * FAKERELOAD_SKREE=check runs the skree's checks alone (Skrees, below).
- * FAKERELOAD_MNAC=check runs the M NAC's checks alone (MNacs, below). */
+ * FAKERELOAD_MNAC=check runs the M NAC's checks alone (MNacs, below).
+ * FAKERELOAD_HELD=check runs the withheld press checks alone
+ * (TestWithheldPressKeepsHeld, TestWithheldShotKeepsSprintBlocked,
+ * TestOffhandHandsBack, HeldThroughWithheld). */
 #include "../../code/qcommon/q_shared.h"
 #include "../../code/qcommon/qcommon.h"
 #include "../../code/game/bg_public.h"
@@ -115,6 +118,12 @@ typedef struct {
 	int selectAt, selectLen;			/* the selector (the G19's Select Fire) */
 	int swapAt;							/* the frame Y is pressed on: its command carries the
 										 * swap button, the next ones slot 1 (cg_weapons.c) */
+	int sprintAt, sprintLen;			/* sprint pressed */
+	int adsUntil;						/* aim let go (NONE: held from adsAt on) */
+	int forwardAt;						/* moving forward from here (NONE: standing) */
+	int cancelHold;						/* the Semtex cancel's lethal button, kept down this long after its Y (0: 100ms) */
+	int lethal;							/* the class's lethal equipment (0: the action's) */
+	int lethalAt, lethalLen;			/* the lethal button pressed */
 } script_t;
 typedef struct {
 	int anchor;							/* client time the gun was seen back */
@@ -129,6 +138,11 @@ typedef struct {
 	int unpredictedPic;					/* the picture drew a reload or knife prediction never had */
 	int svShots, svRoundCmd[4];			/* rounds the server's magazine lost, and the commands the first four left on */
 	int predAdsWhileReloading;			/* prediction aimed while prediction was reloading */
+	int firstDetached, lastDetached;	/* the first and last frames the picture ran alone (ms from base; NONE: never) */
+	int detachedNotReloading;			/* the picture ran alone showing anything but the reload */
+	int pictureSprintedAlone;			/* the picture ran alone sprinting, prediction not */
+	int pictureKeptFromPrediction;		/* the picture ran alone while prediction was not at rest */
+	int pictureForgedButtons;			/* the picture's run recorded buttons other than prediction's */
 } outcome_t;
 
 static script_t S;
@@ -207,7 +221,7 @@ static int Buttons(int now) {
 		   Semtex's prepare), then Y cancels it back to the gun: one press,
 		   from the times of the press, not the state the server is in now */
 		int out = BG_WeaponQuickDropTime(GUN) + BG_WeaponRaiseTime(WP_SEMTEX) + 200;
-		if (now >= startPress && now < startPress + out + 100) b |= BUTTON_LETHAL;
+		if (now >= startPress && now < startPress + out + (S.cancelHold ? S.cancelHold : 100)) b |= BUTTON_LETHAL;
 		if (now >= startPress + out && now < startPress + out + CL_FRAME) b |= BUTTON_WEAPON_SWAP;
 	}
 	if (base == NONE) return b;
@@ -215,7 +229,9 @@ static int Buttons(int now) {
 	if (t >= S.reloadAt && t < S.reloadAt + S.reloadLen) b |= S.button;
 	if (t >= S.reload2At && t < S.reload2At + S.reload2Len) b |= S.button;
 	if (t >= S.knifeAt && t < S.knifeAt + S.knifeLen) b |= BUTTON_MELEE;
-	if (S.adsAt != NONE && t >= S.adsAt) b |= BUTTON_ADS;
+	if (S.adsAt != NONE && t >= S.adsAt && (S.adsUntil == NONE || t < S.adsUntil)) b |= BUTTON_ADS;
+	if (S.sprintAt != NONE && t >= S.sprintAt && t < S.sprintAt + S.sprintLen) b |= BUTTON_SPRINT;
+	if (S.lethalAt != NONE && t >= S.lethalAt && t < S.lethalAt + S.lethalLen) b |= BUTTON_LETHAL;
 	if (t >= S.fireAt && t < S.fireAt + S.fireLen) b |= BUTTON_ATTACK;
 	if (t >= S.fire2At && t < S.fire2At + S.fire2Len) b |= BUTTON_ATTACK;
 	if (t >= S.selectAt && t < S.selectAt + S.selectLen) b |= BUTTON_SELECTFIRE;
@@ -350,6 +366,22 @@ static void Record(const playerState_t *pic, int clip) {
 	}
 	if (detached) O.detachedMs += CL_FRAME;
 	if (detached && clPred.weaponstate == WEAPON_FIRING) O.detachedWhileFiring = 1;
+	if (detached) {
+		const int records = WA_HELD_MASK | WA_SWAP_HELD | WA_ATTACK_HELD;
+		if (O.firstDetached == NONE) O.firstDetached = curNow - base;
+		O.lastDetached = curNow - base;
+		if (pic->weaponstate != WEAPON_RELOADING) O.detachedNotReloading = 1;
+		/* It never sprints unless prediction does: it finishes what you saw. */
+		if (((pic->pm_flags & PMF_SPRINTING) ||
+			(pic->weaponstate >= WEAPON_SPRINT_IN && pic->weaponstate <= WEAPON_SPRINT_OUT)) &&
+			!(clPred.pm_flags & PMF_SPRINTING)) O.pictureSprintedAlone = 1;
+		/* It follows any real action of your own: prediction anywhere but at rest. */
+		if (clPred.weaponstate != WEAPON_READY || BG_ShotAwaitsAction(&clPred) || BG_IsActionWeapon(clPred.weapon) ||
+			(clPred.weaponAction & (WA_TYPE_MASK | WA_RETURNING | WA_RECOVERING))) O.pictureKeptFromPrediction = 1;
+		/* Its own run withholds presses, never the buttons: it has run your
+		 * commands, so its record of them is prediction's. */
+		if ((pic->weaponAction & records) != (clPred.weaponAction & records)) O.pictureForgedButtons = 1;
+	}
 	pictureDetached = detached;
 }
 
@@ -389,6 +421,7 @@ static int ClientFrame(int now) {
 	memset(c, 0, sizeof(*c));
 	c->serverTime = clServerTime ? clServerTime : clSnapTime;
 	c->buttons = Buttons(now); c->weapon = BG_SLOT_COMMAND + SLOT_PRIMARY;
+	if (base != NONE && S.forwardAt != NONE && now - base >= S.forwardAt) c->forwardmove = 127;
 	/* Y's selection is first seen on the command after the frame it was pressed on */
 	if (base != NONE && S.swapAt != NONE && now - base > S.swapAt)
 		c->weapon = BG_WeaponCommand(&rs[rsLatest % RS_BACKUP].ps, SLOT_SECONDARY, qfalse);
@@ -526,7 +559,7 @@ static int viaEngine;	/* run the host through the real Com_Frame */
 static void Run1(int rtt, const script_t *sc, int at) {
 	bg_class_t cl = *BG_Class(0);
 	int now, end;
-	memset(&O, 0, sizeof(O)); O.anchor = NONE; O.svMinAmmo = 1000; S = *sc; base = at;
+	memset(&O, 0, sizeof(O)); O.anchor = NONE; O.svMinAmmo = 1000; S = *sc; base = at; O.firstDetached = O.lastDetached = NONE;
 	/* From well before the gun is back, so a press that changes when it comes back is still seen. */
 	recordFrom = base != NONE ? base - 400 : 1 << 30; lastPacket = -1000;
 	/* Pressed once the client's clock has settled, and run as long after. */
@@ -543,7 +576,7 @@ static void Run1(int rtt, const script_t *sc, int at) {
 	memset(&svPs, 0, sizeof(svPs)); memset(&svUse, 0, sizeof(svUse));
 	cl.slot[0] = GUN; cl.slot[1] = OTHER_GUN;
 	if (gunAttachment) { cl.attachments[0] = gunAttachment; cl.attachments[1] = 0; }
-	cl.lethal = S.action == ACT_SEMTEX_CANCEL ? WP_SEMTEX : WP_FRAG; cl.lethalCount = BG_ClassEquipmentCount(cl.lethal);
+	cl.lethal = S.lethal ? S.lethal : S.action == ACT_SEMTEX_CANCEL ? WP_SEMTEX : WP_FRAG; cl.lethalCount = BG_ClassEquipmentCount(cl.lethal);
 	BG_ApplyClass(&svPs, &cl);
 	svPs.ammo[cl.lethal] = 2;	/* as before MW2's counts: a scenario may use one before its own */
 	svPs.stats[STAT_HEALTH] = 100; svPs.pm_type = PM_NORMAL; svPs.weapon = GUN; svPs.weaponstate = WEAPON_READY;
@@ -562,6 +595,7 @@ static void Run1(int rtt, const script_t *sc, int at) {
 	else for (now = 0; now < end; now++) NetworkMs(now);
 	CHECK(O.anchor != NONE);
 	CHECK(!O.unpredictedPic);
+	CHECK(!O.pictureSprintedAlone && !O.pictureKeptFromPrediction && !O.pictureForgedButtons);
 	O.converged = clPred.weapon == svPs.weapon && clPred.weaponstate == svPs.weaponstate &&
 		clPred.ammo[GUN] == svPs.ammo[GUN] && CG_WeapPicture_State(&clPred) == &clPred;
 }
@@ -590,6 +624,7 @@ static void Run(int rtt, const script_t *sc, int at) {
 static script_t Script(int action, int button) {
 	script_t s = { 0, 0, NONE, 0, NONE, 0, NONE, NONE, 0, NONE, 0, NONE, 0, NONE, 0, NONE };
 	s.action = action; s.button = button;
+	s.sprintAt = s.adsUntil = s.forwardAt = s.lethalAt = NONE; s.sprintLen = s.cancelHold = s.lethal = s.lethalLen = 0;
 	return s;
 }
 static int Fake(void) { return O.predReload && !O.svReload && O.reloadPicMs >= BG_ReloadSegmentTime(&svPs, RSEQ_START); }
@@ -1044,6 +1079,7 @@ static playerState_t DirectFrame(const playerState_t *base, int last, int msec) 
 }
 /* The gun (now GUN) at rest in slot 0, OTHER_GUN in slot 1, a command every
  * `msec` from it. */
+static int directLethal = WP_FRAG;	/* the class's lethal equipment */
 static playerState_t DirectRest(int gun, int attachment, int msec) {
 	bg_class_t cl = *BG_Class(0);
 	playerState_t rest;
@@ -1051,7 +1087,7 @@ static playerState_t DirectRest(int gun, int attachment, int msec) {
 	GUN = gun;
 	memset(&rest, 0, sizeof(rest));
 	cl.slot[0] = gun; cl.slot[1] = OTHER_GUN; cl.attachments[0] = attachment; cl.attachments[1] = 0;
-	cl.lethal = WP_FRAG; cl.lethalCount = BG_ClassEquipmentCount(WP_FRAG);
+	cl.lethal = directLethal; cl.lethalCount = BG_ClassEquipmentCount(directLethal);
 	CHECK(BG_ValidateClass(&cl));
 	BG_ApplyClass(&rest, &cl);
 	rest.stats[STAT_HEALTH] = 100; rest.pm_type = PM_NORMAL; rest.weapon = gun;
@@ -1199,6 +1235,235 @@ static void TestCorrectionCutAfterQuick(int button, int quick, int msec) {
 		CHECK(clAt[j].moveDrop && clAt[j].moveWeight == 1 &&
 			fabs(clAt[j].moveTime - (float)(j - k) * msec * clAt[k].dropLength / drop) < .01f);
 	CHECK(clAt[i - 1].moveTime < clAt[k].dropLength && clAt[i].moveDraw);
+}
+
+/* The fake reload driven directly: `rest` with its magazine short, the
+ * use/reload bit on it (the server's request, a press with nothing to use),
+ * from which prediction reloads on command 0; frames 0..c-1 predict from it,
+ * and from frame c the server's snapshot, which dropped the bit and never
+ * reloaded (the server's run of commands 0..c-2), corrects prediction, and the
+ * picture plays the reload you saw on by itself. Returns prediction. */
+static playerState_t DirectFakeFrame(const playerState_t *rest, int c, int i, int msec) {
+	playerState_t base = *rest;
+	int j;
+	if (i < c) {
+		base.weapFlags |= PWF_USE_RELOAD;
+		return DirectFrame(&base, i, msec);
+	}
+	for (j = 0; j < c - 1; j++) {
+		pmove_t pm;
+		memset(&pm, 0, sizeof(pm)); pm.ps = &base; pm.cmd = cmds[j]; FakeReloadPmove(&pm);
+	}
+	return DirectFrame(&base, i, msec);
+}
+
+/* A press the picture withholds is lost, but its button is still down: the
+ * picture's run records the buttons as they came (CG_WeapPicture_KeepHeld),
+ * as prediction does, so a button held through the withheld press is no
+ * fresh press on the next command. The M300's fake reload, driven directly,
+ * aimed throughout (the scope is in on the server); the knife pressed once
+ * the picture runs alone: prediction refuses it (no knife while scoped), the
+ * picture's run, reloading and not aimed, would begin it, so it is withheld.
+ * `held` is down through it from before: the lethal button (a Semtex
+ * cancelled with the button kept down), the tactical, the trigger (a spent
+ * pull: nothing fires), or the knife's own button kept down; or Y's own
+ * command, which carries the swap button before the selection (cg_weapons.c),
+ * is the knife's. Then, with a button held, aim let go and sprint pressed,
+ * moving forward: the held button keeps prediction from sprinting (MW2's
+ * sprint-ending buttons). The picture is exactly what it is with nothing
+ * pressed: the reload you saw, out in full, never a sprint and never
+ * equipment, and the run's record of the buttons is prediction's on every
+ * command. Every command `msec` long. */
+static void TestWithheldPressKeepsHeld(int held, int msec) {
+	static clFrame_t plain[MAXQ];
+	playerState_t rest, pred;
+	const int records = WA_HELD_MASK | WA_SWAP_HELD | WA_ATTACK_HELD;
+	int pass, i, c = 100 / msec + 2, m = c + 2, aimOff = m + 2, sprintAt = m + 4, frames, detached, sawWithheld;
+	for (pass = 0; pass < 2; pass++) {
+		rest = DirectRest(WP_M40A3, 0, msec);
+		rest.ammo[WP_M40A3] = rest.slotAmmo[SLOT_PRIMARY] = BG_WeaponMagSize(WP_M40A3) - 2;
+		frames = (BG_WeaponReloadTime(WP_M40A3) + 1000) / msec;
+		if (held == BUTTON_LETHAL) rest.weaponAction |= 2 << WA_HELD_SHIFT;
+		if (held == BUTTON_TACTICAL) rest.weaponAction |= 4 << WA_HELD_SHIFT;
+		if (held == BUTTON_ATTACK) {	/* under the held trigger's lock: the pull spent */
+			rest.weaponAction |= WA_ATTACK_HELD; rest.weaponShotCount = 1; rest.weaponTime = 1;
+		}
+		for (i = 0; i < frames; i++) {
+			cmds[i].buttons = i < aimOff ? BUTTON_ADS : 0;
+			if (held != BUTTON_MELEE && held != BUTTON_WEAPON_SWAP) cmds[i].buttons |= held;
+			if (i >= aimOff) cmds[i].forwardmove = 127;
+			if (pass && i >= m && (i == m || held == BUTTON_MELEE)) cmds[i].buttons |= BUTTON_MELEE;
+			if (pass && i == m && held == BUTTON_WEAPON_SWAP) cmds[i].buttons |= BUTTON_WEAPON_SWAP;
+			if (pass && i >= sprintAt && i < sprintAt + 3 && held != BUTTON_WEAPON_SWAP) cmds[i].buttons |= BUTTON_SPRINT;
+		}
+		detached = sawWithheld = 0;
+		for (i = 0; i < frames; i++) {
+			const playerState_t *pic;
+			pred = DirectFakeFrame(&rest, c, i, msec);
+			pic = CG_WeapPicture_State(&pred);
+			CHECK(!(pred.weaponAction & WA_TYPE_MASK) && !(pred.pm_flags & PMF_SPRINTING));
+			if (clAt[i].detached) {
+				detached++;
+				CHECK((pic->weaponAction & records) == (pred.weaponAction & records));
+				if (i == m) { CHECK(pic->weaponstate == WEAPON_RELOADING && (pred.pm_flags & PMF_ADS)); sawWithheld = 1; }
+			}
+			if (!pass) { plain[i] = clAt[i]; continue; }
+			/* the press and the sprint change nothing on screen */
+			CHECK(clAt[i].detached == plain[i].detached && clAt[i].picState == plain[i].picState &&
+				clAt[i].picWeapon == plain[i].picWeapon && clAt[i].moveDrop == plain[i].moveDrop);
+		}
+		/* it ran alone from the correction to the reload's end: begun on
+		 * command 0, the reload ends ceil(its time / msec) commands later, and
+		 * the picture comes back at rest on that command */
+		CHECK(detached == (BG_WeaponReloadTime(WP_M40A3) + msec - 1) / msec - c && !clAt[frames - 1].detached);
+		CHECK(!pass || sawWithheld);
+	}
+}
+
+/* The trigger held through a fake reload with its pull spent (the held
+ * trigger's lock: prediction fires nothing), sprint and forward held too:
+ * the trigger keeps prediction from sprinting (MW2's sprint-ending buttons).
+ * Once the picture's own reload is over its run would fire (a reload zeroes
+ * the count) on every command, and it withholds the shot by running the
+ * command without the trigger, which would let the sprint through: the run
+ * must not begin that sprint alone. The picture is the same as with sprint
+ * let go: the reload you saw (the SPAS's stopped at a segment's end by the
+ * held trigger, MW2's), and back to prediction at rest. Driven directly, the
+ * SPAS and the M300, every command `msec` long. */
+static void TestWithheldShotKeepsSprintBlocked(int gun, int msec) {
+	static clFrame_t plain[MAXQ];
+	playerState_t rest, pred;
+	int pass, i, c = 100 / msec + 2, frames = 0, back = 0;
+	for (pass = 0; pass < 2; pass++) {
+		rest = DirectRest(gun, 0, msec);
+		rest.ammo[gun] = rest.slotAmmo[SLOT_PRIMARY] = BG_WeaponMagSize(gun) - 2;
+		rest.weaponAction |= WA_ATTACK_HELD; rest.weaponShotCount = 1; rest.weaponTime = 1;
+		frames = (BG_WeaponReloadTime(gun) + 1000) / msec;
+		for (i = 0; i < frames; i++) {
+			cmds[i].buttons = BUTTON_ATTACK | (pass ? BUTTON_SPRINT : 0);
+			cmds[i].forwardmove = 127;
+		}
+		for (i = 0; i < frames; i++) {
+			const playerState_t *pic;
+			pred = DirectFakeFrame(&rest, c, i, msec);
+			pic = CG_WeapPicture_State(&pred);
+			if (i >= c) CHECK(pred.weaponstate == WEAPON_READY && !(pred.pm_flags & PMF_SPRINTING) &&
+				pred.ammo[gun] == rest.ammo[gun]);
+			CHECK(!(pic->pm_flags & PMF_SPRINTING) && pic->weaponstate < WEAPON_SPRINT_IN);
+			if (!pass) { plain[i] = clAt[i]; if (clAt[i].detached) back = i + 1; continue; }
+			CHECK(clAt[i].detached == plain[i].detached && clAt[i].picState == plain[i].picState &&
+				clAt[i].picWeapon == plain[i].picWeapon);
+		}
+		CHECK(back > c && back < frames);	/* it ran alone, and came back */
+	}
+}
+
+/* Any real action of your own takes the picture back to prediction: the
+ * throwing knife's pull is 0 (MW2's throwingknife_mp holdFireTime), so it is
+ * in hand and READY on its press command, and a picture that waited for
+ * prediction to leave READY drew the gun reloading on while you held the
+ * knife. The SPAS's or M300's fake reload, driven directly, with a throwing
+ * knife class: the knife pressed and held once the picture runs alone is
+ * drawn from its press command, and the picture is prediction's from there
+ * on, the throw included. Every command `msec` long. */
+static void TestOffhandHandsBack(int gun, int msec) {
+	playerState_t rest, pred;
+	int i, c = 100 / msec + 2, m = c + 2, frames = m + 600 / msec;
+	directLethal = WP_THROWING_KNIFE;
+	rest = DirectRest(gun, 0, msec);
+	directLethal = WP_FRAG;
+	CHECK(rest.ammo[WP_THROWING_KNIFE] > 0);
+	rest.ammo[gun] = rest.slotAmmo[SLOT_PRIMARY] = BG_WeaponMagSize(gun) - 2;
+	for (i = m; i < m + 300 / msec; i++) cmds[i].buttons = BUTTON_LETHAL;
+	for (i = 0; i < frames; i++) {
+		pred = DirectFakeFrame(&rest, c, i, msec);
+		if (i == m - 1) CHECK(clAt[i].detached && clAt[i].picState == WEAPON_RELOADING);
+		if (i == m) CHECK(pred.weapon == WP_THROWING_KNIFE && pred.weaponstate == WEAPON_READY);
+		if (i >= m) CHECK(!clAt[i].detached && clAt[i].picWeapon == pred.weapon);
+	}
+}
+
+/* The first frame the picture runs alone in a fake reload of this script
+ * (the tap swept as FakeWindow sweeps it, aimed with a scoped gun), the gun
+ * seen back at `*at`; NONE where no tap fakes. */
+static int FindFake(int r, script_t *s, int *at) {
+	script_t back = *s;
+	int t;
+	back.reloadAt = NONE;
+	Run(rtts[r], &back, NONE);
+	*at = O.anchor;
+	for (t = -400; t <= -24; t += CL_FRAME) {
+		s->reloadAt = t; s->reloadLen = 48;
+		if (BG_WeaponScopeOverlay(GUN)) s->adsAt = t;
+		Run(rtts[r], s, *at);
+		if (Fake() && O.firstDetached != NONE) return O.firstDetached;
+	}
+	return NONE;
+}
+
+/* A withheld press in real play, over the modelled network (your own host and
+ * 100ms of ping, 8, 16 and 33ms commands), where every frame also checks that
+ * the picture never sprints alone, never runs alone while prediction is not at
+ * rest, and records the buttons as prediction does (Record). The M300 aimed,
+ * its fake reload shown after a Semtex cancel with the lethal button kept
+ * down, or after a knife; the knife pressed once the picture runs alone (no
+ * knife while scoped, on the server and in prediction), its button tapped or
+ * kept down; then aim let go and sprint pressed, moving forward: the reload
+ * you saw plays out in full. With Y instead of sprint, the picture shows the
+ * reload until the swap takes it: Y's own command, which carries the swap
+ * button before the selection (cg_weapons.c), begins nothing on screen. And
+ * the throwing knife pulled through the fake reload is drawn at once. */
+static void HeldThroughWithheld(void) {
+	static const int frames[] = { 8, 16, 33 };
+	int f, r, a, kept, g, found = 0, keepGun = GUN, keepFrame = CL_FRAME, keepHold = hostHold;
+	for (f = 0; f < 3; f++) {
+		CL_FRAME = hostHold = frames[f];	/* your own host holds its snapshot a frame */
+		GUN = WP_M40A3;
+		for (r = 0; r < 4; r += 2) for (a = ACT_KNIFE; a <= ACT_SEMTEX_CANCEL; a += ACT_SEMTEX_CANCEL - ACT_KNIFE)
+			for (kept = 0; kept < 2; kept++) {
+			script_t s = Script(a, X);
+			int d0, shown, e, at;
+			if (a == ACT_KNIFE && !kept) continue;	/* nothing held through it */
+			/* the knife's return at 100ms of ping is modelled at 8 and 16ms only */
+			if (a == ACT_KNIFE && r && CL_FRAME > 16) continue;
+			if (a == ACT_SEMTEX_CANCEL) s.cancelHold = runAfter;	/* the lethal button kept down */
+			d0 = FindFake(r, &s, &at);
+			CHECK(d0 != NONE);
+			found++;
+			s.adsUntil = d0 + 3 * CL_FRAME; s.forwardAt = d0;
+			Run(rtts[r], &s, at);
+			shown = O.reloadPicMs;
+			CHECK(Fake() && !O.detachedNotReloading);
+			e = d0 + CL_FRAME;
+			s.knifeAt = e; s.knifeLen = kept ? runAfter : TAP;
+			s.sprintAt = e + 4 * CL_FRAME; s.sprintLen = 3 * CL_FRAME;
+			Run(rtts[r], &s, at);
+			CHECK(!O.svKnife && O.reloadPicMs == shown && !O.detachedNotReloading && O.converged);
+			/* Y instead of sprint, aim kept */
+			s.sprintAt = NONE; s.adsUntil = NONE; s.forwardAt = NONE; s.swapAt = e + 4 * CL_FRAME;
+			Run(rtts[r], &s, at);
+			CHECK(!O.svKnife && !O.detachedNotReloading && O.converged);
+		}
+		/* the throwing knife pulled through the fake reload */
+		for (r = 0; r < 4; r += 2) for (g = 0; g < 2; g++) {
+			script_t s = Script(ACT_SEMTEX_CANCEL, X);
+			int d0, at;
+			GUN = g ? WP_M40A3 : WP_SHOTGUN;
+			s.lethal = WP_THROWING_KNIFE;	/* its pull cancelled, then the fake */
+			d0 = FindFake(r, &s, &at);
+			CHECK(d0 != NONE);
+			found++;
+			s.lethalAt = d0 + CL_FRAME; s.lethalLen = 300;
+			Run(rtts[r], &s, at);
+			CHECK(O.lastDetached < s.lethalAt && O.converged);
+		}
+	}
+	/* the knife's held button: own host at three rates, 100ms at two; the
+	 * Semtex's, kept down, tapped or held over it, both pings at three rates;
+	 * the throwing knife: both guns, both pings, three rates */
+	CHECK(found == 5 + 12 + 12);
+	GUN = keepGun; CL_FRAME = keepFrame; hostHold = keepHold;
+	MeasureAnchors();
 }
 
 /* No correction, no cut: a swap from rest, YY and equipment's drop through the
@@ -2502,6 +2767,20 @@ int main(void) {
 		printf("PASS: %d skree checks\n", checks);
 		return 0;
 	}
+	if (getenv("FAKERELOAD_HELD") && !strcmp(getenv("FAKERELOAD_HELD"), "check")) {	/* its checks alone */
+		static const int lengths[] = { 8, 16, 33 };
+		int l;
+		for (l = 0; l < 3; l++) {
+			TestWithheldPressKeepsHeld(BUTTON_LETHAL, lengths[l]); TestWithheldPressKeepsHeld(BUTTON_TACTICAL, lengths[l]);
+			TestWithheldPressKeepsHeld(BUTTON_ATTACK, lengths[l]); TestWithheldPressKeepsHeld(BUTTON_MELEE, lengths[l]);
+			TestWithheldPressKeepsHeld(BUTTON_WEAPON_SWAP, lengths[l]);
+			TestWithheldShotKeepsSprintBlocked(WP_SHOTGUN, lengths[l]); TestWithheldShotKeepsSprintBlocked(WP_M40A3, lengths[l]);
+			TestOffhandHandsBack(WP_SHOTGUN, lengths[l]); TestOffhandHandsBack(WP_M40A3, lengths[l]);
+		}
+		HeldThroughWithheld();
+		printf("PASS: %d withheld press checks\n", checks);
+		return 0;
+	}
 	if (getenv("FAKERELOAD_MNAC") && !strcmp(getenv("FAKERELOAD_MNAC"), "check")) {	/* its checks alone */
 		TestClockBase(); MNacs();
 		printf("PASS: %d M NAC checks\n", checks);
@@ -2538,6 +2817,11 @@ int main(void) {
 			TestCorrectionCutAfterQuick(BUTTON_MELEE, WP_KNIFE, lengths[l]);
 			TestCorrectionCutAfterQuick(BUTTON_LETHAL, WP_FRAG, lengths[l]);
 			TestDropsFlow(WP_SHOTGUN, lengths[l]); TestDropsFlow(WP_M40A3, lengths[l]);
+			TestWithheldPressKeepsHeld(BUTTON_LETHAL, lengths[l]); TestWithheldPressKeepsHeld(BUTTON_TACTICAL, lengths[l]);
+			TestWithheldPressKeepsHeld(BUTTON_ATTACK, lengths[l]); TestWithheldPressKeepsHeld(BUTTON_MELEE, lengths[l]);
+			TestWithheldPressKeepsHeld(BUTTON_WEAPON_SWAP, lengths[l]);
+			TestWithheldShotKeepsSprintBlocked(WP_SHOTGUN, lengths[l]); TestWithheldShotKeepsSprintBlocked(WP_M40A3, lengths[l]);
+			TestOffhandHandsBack(WP_SHOTGUN, lengths[l]); TestOffhandHandsBack(WP_M40A3, lengths[l]);
 		}
 		GUN = keep;
 	}
@@ -2548,12 +2832,13 @@ int main(void) {
 	TestCorrectionOnTheReadyCommand();
 	Windows();
 	FakeReloads(); FakeBullets(); FakeBulletWindows(); WildScopes();
+	HeldThroughWithheld();
 	Burstloads();
 	Skrees();
 	MNacs();
 #ifdef FAKERELOAD_ENGINE
 	printf("  %d runs on your own host also run through the real Com_Frame and loopback, identically\n", engineRuns);
 #endif
-	printf("PASS: %d fake reload, fake bullet, burstload, skree, M NAC and wild scope checks\n", checks);
+	printf("PASS: %d fake reload, fake bullet, burstload, skree, M NAC, wild scope and withheld press checks\n", checks);
 	return 0;
 }

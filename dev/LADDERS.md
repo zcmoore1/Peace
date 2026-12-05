@@ -196,9 +196,13 @@ See `dev/SEARCH_AND_DESTROY.md` for multiplayer and solo objective practice.
   READY, as in MW2 within its 250ms.
   A prematurely interrupted bolt still owes its entire cycle, a grab on the
   close note's own command included.
-- Gun use, ADS and sprint are blocked while attached, and no knife or equipment
-  starts there (whether MW2's client sends those buttons on a ladder is
-  unsettled); one already under way at the grab finishes first, as above. Real
+- Gun use, ADS and sprint are blocked while attached, judged from the ladder
+  the last command left (MW2 decides the sprint and the aim before its ladder
+  check): a sprint running when the grab's command begins stays on for that
+  command and ends on the next, and the command that leaves the ladder starts
+  neither. No knife or equipment starts there (whether MW2's client sends
+  those buttons on a ladder is unsettled); one already under way at the grab
+  finishes first, as above. Real
   reloads still block ADS everywhere. This change does not split visual reload initiation
   from the authoritative reload state or manufacture future desync behavior.
 - The existing weapon lower animation is fitted to the short ladder holster,

@@ -33,7 +33,8 @@ Code and docs name them by number.
   clear (D10); the prone slowdown only while `jumpLand` is 0 and no knockback timer runs (D11);
   water sampled from the standing eye (D12); prone spread as crouched (D14); the unpredicted eye
   lerped (D15); `+movedown` still sends `upmove < 0` with no jump held (D16); the forced stand
-  in `PM_CheckSprint` (D17); MW2's invalid-command hint, no stance icon (D18); MW2's viewmodel
+  in `PM_CheckDuck`, before the move, MW2's place (D17, settled when the sprint moved before the
+  move); MW2's invalid-command hint, no stance icon (D18); MW2's viewmodel
   prone offsets optional (D19, not ported); the Quake 3 model laid flat for third person (D20);
   the stance events share MW2's four-slot ring with no special case (D22); a prone landing's
   fall damage is not doubled (D23).
@@ -108,16 +109,20 @@ Everything here is MW2's code ported to Peace's pmove (`bg_pmove.c`, `bg_slidemo
 the exe addresses in the comments. Nothing names a glitch: drop shots, crouch spam, a queued
 prone and a sprint out of prone come out of these rules.
 
-**The order of a Pmove step** (MW2's PmoveSingle 0x57448B-0x574B53). `pml.forwardmove` and
+**The order of a Pmove step** (MW2's PmoveSingle 0x57448B-0x574B69). `pml.forwardmove` and
 `pml.rightmove` are this Pmove step's copies of the command's moves; the command is never written.
 Then:
 1. the crawl rules (`PM_ProneMoveOverride`) and the prone view (`PM_ProneViewAngles`), on the
    stance the last command left; a stopped crawl zeroes the copies;
-2. `PM_CheckDuck`, before the ground trace, so prone asked for in the air comes on the command
-   after the one whose move lands;
-3. after the ground trace, the prone body against the ground (`PM_UpdatePronePitch`);
-4. the move; `PM_AirMove` crouches a prone body with no room in the air;
-5. sprint and aim (after the move, Peace's documented "one command late"), then the weapon.
+2. sprint and aim (`PM_CheckSprint`, `PM_CheckADS`; MW2's 0x574A20-0x574A26), on the ladder,
+   stance and jump the last command left, then MW2's walking flag (0x574A2D, `pml.adsWalking`:
+   the aim just decided, the last command not prone);
+3. `PM_CheckDuck`, before the ground trace, so prone asked for in the air comes on the command
+   after the one whose move lands; a sprint just started out of a crouch or prone is stood up
+   here;
+4. after the ground trace, the prone body against the ground (`PM_UpdatePronePitch`);
+5. the move; `PM_AirMove` crouches a prone body with no room in the air;
+6. the weapon.
 
 `Pmove` keeps MW2's `oldcmd` in `ps.prevCmd`: written once a command, and only if a step ran,
 so every chopped step compares with the command before.
@@ -171,15 +176,26 @@ the curve, so on the way down the eye is above the new box for 110ms of stand to
   READY on its last command, as MW2's, and that READY command is quiet (MW2's 0x572AA0), so the
   crawl comes back there with no push; its pump or bolt, like MW2's rechamber, stops nothing. An unscoped aim stops it;
   an aim held since the command before does not start while crawling; a scoped gun crawls aimed.
+- *The aim in the crawl*: MW2's walk slows for the aim lying down only while its aim fraction is
+  above 0 (`fWeaponPosFrac`, which `PM_Weapon` moves after the walk), and standing or crouched
+  by its walking flag, the aim just decided on a stance the last command left not prone
+  (`PM_UpdatePlayerWalkingFlag` 0x5726C0, before `PM_CheckDuck`). Peace has no gameplay aim
+  fraction: the aim the last command left stands in for it (`PM_WalkAimed`). So the command an
+  aim is pressed on in a crawl moves at the crawl's speed, and the command it ends on (let go, or
+  dropped by a push) still at the aimed one; the command that lies down moves with the aim it
+  decided, though moving drops that aim; and the command a crouch lifts an aimed scoped gun out of
+  prone moves unaimed. MW2 stays slowed until the fraction is back at 0 (the M300's 600ms aim
+  out), Peace for that one command (`TestProneAimWalk`).
 - *Water* is sampled from the standing eye in every stance (`BG_WATER_SAMPLE_EYE`), so neither a
   crouch nor prone swims or drowns where standing wades.
 
 **Interplay.**
 - Sprint: a crouch or prone bit ends a running sprint (MW2's end mask) but does not keep one from
   starting; one started out of a crouch or prone needs room to stand and stands the player up on
-  its first command with `FORCE_STAND 0`, which resets the client's stance before its next command.
-  A crouch and a sprint pressed on one command from standing therefore stand and sprint (MW2
-  crouches: it decides the sprint before the move).
+  its first command, before its move, with `FORCE_STAND 0`, which resets the client's stance
+  before its next command. A crouch and a sprint pressed on one command from standing end
+  crouched, as MW2's: the sprint starts standing, `PM_CheckDuck` then crouches, and the crouch the
+  client still asks for ends the sprint on the next command (test 51).
 - No jump unless standing (the press is spent); no ladder prone; a prone landing's fall damage
   is not doubled (only Q3's crouch doubling remains).
 - Bots crouch with the crouch bit and the held-key bit; S&D's use refuses a jump (`upmove > 0`)

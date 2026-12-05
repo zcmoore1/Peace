@@ -1215,13 +1215,200 @@ static void TestSprintStance(void) {
 		Cmd(8, t ? BUTTON_PRONE : BUTTON_CROUCH, 127, 0);
 		CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && ps.viewHeightTarget == BG_EYE_CROUCH);
 	}
-	/* Test 51: crouch and sprint pressed on one command from standing: Peace
-	 * stands and sprints, the reset sent (MW2 ends crouched: its sprint is
-	 * decided before the move, MW2_DIFFERENCES "When sprint and aim are
-	 * decided") */
+	/* Test 51: crouch and sprint pressed on one command from standing, MW2's
+	 * order (PmoveSingle 0x574A26 then 0x574A39): the sprint starts standing
+	 * (0xCC35 has no stance bit, no room asked), PM_CheckDuck then crouches
+	 * (its sprint branch needs the ducked flag, 0x570B7B), and the crouch the
+	 * client still asks for on the next command ends the sprint (0xCF35):
+	 * crouched, no sprint, nothing said. */
 	Floor(); Spawn(0, 0, STAND_Z, 0); Settle(8);
 	Cmd(8, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
-	CHECK((ps.pm_flags & PMF_SPRINTING) && !(ps.pm_flags & PMF_DUCKED) && Raised(EV_STANCE_FORCE_STAND, BG_STANCE_PARM_FORCED) == 1);
+	CHECK((ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && ps.viewHeightTarget == BG_EYE_CROUCH && StanceEvents() == 0);
+	Cmd(8, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
+	CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && (ps.weapFlags & PWF_SPRINT_RELEASE) && StanceEvents() == 0);
+}
+
+/* MW2 decides the sprint before the stance and the move (PmoveSingle: the
+ * sprint 0x574A26, PM_CheckDuck 0x574A39, the walk 0x574B38), so the command
+ * a sprint starts on moves with it, from rest one push of the walk's
+ * acceleration for the stance the command moves in, at 8, 16 and 33ms
+ * commands. Test 51 at every rate: crouch and sprint pressed on one command
+ * from standing start the sprint standing (the start gate, 0x56ED10's 0xCC35,
+ * has no stance bit and asks no room), then PM_CheckDuck crouches (its sprint
+ * branch, 0x570B7B, needs the ducked flag): that command moves crouched and
+ * sprinting, and the crouch the client still asks for ends the sprint on the
+ * next (0xCF35), crouched, nothing said. Out of a crouch or prone, the client
+ * still asking for it, PM_CheckDuck's branch stands the player up before the
+ * move (EV_STANCE_FORCE_STAND): that command moves standing at the sprint
+ * (the leg's first command takes the target's scale, BG_StanceScale). */
+static void TestSprintStanceOrder(void) {
+	int i, k;
+	for (i = 0; i < ARRAY_LEN(msecs); i++) {
+		const int m = msecs[i];
+		const float dt = m * .001f;
+		float sprint;
+		Floor(); Spawn(0, 0, STAND_Z, 0); Settle(m);
+		sprint = BG_PLAYER_SPEED * BG_SPRINT_SPEED_SCALE * BG_MoveClassScale(&ps);
+		CHECK(FlatSpeed() == 0);
+		Cmd(m, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
+		CHECK((ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && ps.viewHeightTarget == BG_EYE_CROUCH);
+		CHECK(StanceEvents() == 0 && move.maxs[2] == CROUCH_HEIGHT);
+		CHECK(FlatSpeed() == rintf(pm_duckaccelerate * dt * sprint * BG_CROUCH_SPEED_SCALE));
+		Cmd(m, BUTTON_CROUCH | BUTTON_SPRINT, 127, 0);
+		CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.pm_flags & PMF_DUCKED) && (ps.weapFlags & PWF_SPRINT_RELEASE) && StanceEvents() == 0);
+		for (k = 0; k < 2; k++) {
+			const int stance = k ? BUTTON_PRONE : BUTTON_CROUCH;
+			Floor(); Spawn(0, 0, STAND_Z, 0); Settle(m);
+			if (k) GoProne(m); else GoCrouch(m);
+			CHECK(FlatSpeed() == 0 && !(ps.pm_flags & PMF_SPRINTING));
+			Cmd(m, stance | BUTTON_SPRINT, 127, 0);
+			CHECK((ps.pm_flags & PMF_SPRINTING) && !(ps.pm_flags & (PMF_DUCKED | PMF_PRONE)));
+			CHECK(ps.viewHeightTarget == BG_EYE_STAND && move.maxs[2] == DEFAULT_HEIGHT);
+			CHECK(Raised(EV_STANCE_FORCE_STAND, BG_STANCE_PARM_FORCED) == 1 && StanceEvents() == 1);
+			CHECK(FlatSpeed() == rintf(pm_accelerate * dt * sprint));
+			/* the client's stance is reset: the sprint runs on standing */
+			Cmd(m, BUTTON_SPRINT, 127, 0);
+			CHECK((ps.pm_flags & PMF_SPRINTING) && StanceEvents() == 0);
+		}
+	}
+}
+
+/* MW2 decides the aim before PM_CheckDuck too (PmoveSingle 0x574A20 before
+ * 0x574A39), from the stance the last command left: an unscoped gun's aim
+ * held into a crawl is refused (0x4BDDC0), and on the command a crouch press
+ * lifts the body out of prone it is still refused, so that command moves
+ * unaimed; the next aims. At 8, 16 and 33ms commands. */
+static void TestAimStanceOrder(void) {
+	int i, t;
+	for (i = 0; i < ARRAY_LEN(msecs); i++) {
+		const int m = msecs[i];
+		Floor(); Spawn(0, 0, STAND_Z, 0); Settle(m);
+		CHECK(!BG_WeaponScopeOverlay(ps.weapon));
+		Cmd(m, BUTTON_ADS, 127, 0);
+		CHECK(ps.pm_flags & PMF_ADS);
+		for (t = 0; t < 400 && !((ps.pm_flags & PMF_PRONE) && !ps.viewHeightLerpTarget); t++)
+			Cmd(m, BUTTON_ADS | BUTTON_PRONE, 127, 0);
+		Cmd(m, BUTTON_ADS | BUTTON_PRONE, 127, 0);
+		CHECK((ps.pm_flags & PMF_PRONE) && !(ps.pm_flags & PMF_ADS) && FlatSpeed() > 0);
+		Cmd(m, BUTTON_ADS | BUTTON_CROUCH, 127, 0);
+		CHECK(!(ps.pm_flags & PMF_PRONE) && (ps.pm_flags & PMF_DUCKED) && !(ps.pm_flags & PMF_ADS));
+		Cmd(m, BUTTON_ADS | BUTTON_CROUCH, 127, 0);
+		CHECK(ps.pm_flags & PMF_ADS);
+	}
+}
+
+/* The aim in the walk is MW2's (PM_CmdScale_Walk, 0x572DC0-0x572EF0 and
+ * 0x572F6B-0x572F80; PM_WalkAimed): standing or crouched its walking flag,
+ * the aim just decided on a stance the last command left not prone
+ * (PM_UpdatePlayerWalkingFlag 0x5726C0, at 0x574A2D, before PM_CheckDuck);
+ * lying down that flag or an aim fraction above 0, which only PM_Weapon's
+ * lerp moves, after the walk (0x44C3E8 -> 0x4A8370). Peace's stand-in for the
+ * fraction is the aim the last command left. At 8, 16 and 33ms commands, the
+ * Machinegun and the M300 (scoped: it aims and crawls). From a steady crawl
+ * the command the aim is pressed on crawls unaimed, and the next stops (the
+ * Machinegun: an unscoped aim stops the crawl) or crawls aimed (the M300);
+ * the command the M300's aim is let go on still crawls aimed, and so does the
+ * command a push drops the Machinegun's aim on (PmoveSingle 0x574536: MW2's
+ * exit leaves the fraction). Lying down while moving, with the aim pressed on
+ * that command, walks aimed though the aim is dropped (PM_ProneEntry leaves
+ * MW2's walking flag set); lifted out of a crawl by a crouch press, the
+ * M300's aim walks unaimed on that command (the flag needs the last command
+ * not prone, the fraction needs prone now) and aimed on the next. Each speed
+ * is MW2's walk arithmetic on the walk's own wishes (tied to the code's
+ * constants), within the engine's snap. */
+static float ModelAccel(float v, float wish, float accel, float dt) {
+	float drop = (v < pm_stopspeed ? pm_stopspeed : v) * pm_friction * dt;
+	v = v < 1 ? 0 : v - drop;
+	if (v < 0) v = 0;
+	if (v < wish) {
+		float push = accel * dt * (wish < pm_stopspeed ? pm_stopspeed : wish);
+		v = v + push > wish ? wish : v + push;
+	}
+	return v;
+}
+static void TestProneAimWalk(void) {
+	const int guns[] = { WP_MACHINEGUN, WP_M40A3 };
+	int i, g;
+	for (i = 0; i < ARRAY_LEN(msecs); i++) {
+		const int m = msecs[i];
+		const float dt = m * .001f;
+		for (g = 0; g < ARRAY_LEN(guns); g++) {
+			const int scoped = BG_WeaponScopeOverlay(guns[g]);
+			playerState_t before;
+			float crawl, aimed, adsScale, v, plain, wish;
+			Floor(); Spawn(0, 0, STAND_Z, 0); Gun(guns[g]); Settle(m); ProneRested(m);
+			CHECK(scoped == (guns[g] == WP_M40A3));
+			adsScale = BG_ADS_SPEED_SCALE * BG_WeaponAdsMoveScale(guns[g]);
+			/* the aim pressed in a steady crawl (the wishes are the walk's
+			 * own, as TestCrawlAccel reads them) */
+			v = Crawl(2000, m, 0, 127, 0);
+			crawl = WalkSpeedNow(127, 0);
+			CHECK(NEAR(crawl, BG_PLAYER_SPEED * BG_PRONE_SPEED_SCALE * BG_MoveClassScale(&ps), 1e-3));
+			CHECK(NearSpeed(v, crawl) && !(ps.pm_flags & PMF_ADS));
+			Cmd(m, BUTTON_PRONE | BUTTON_ADS, 127, 0);
+			CHECK((ps.pm_flags & PMF_ADS) && NearSpeed(FlatSpeed(), ModelAccel(v, crawl, pm_proneaccelerate, dt)));
+			CHECK(NEAR(WalkSpeedNow(127, 0), crawl, 1e-3));
+			v = FlatSpeed();
+			Cmd(m, BUTTON_PRONE | BUTTON_ADS, 127, 0);
+			aimed = WalkSpeedNow(127, 0);
+			CHECK((ps.pm_flags & PMF_ADS) && NEAR(aimed, crawl * adsScale, 1e-3));
+			CHECK(NearSpeed(FlatSpeed(), ModelAccel(v, scoped ? aimed : 0, pm_proneaccelerate, dt)));
+			if (!scoped) {
+				/* the aim held, stopped; a push further than the command
+				 * before crawls on and drops the aim, still aimed there */
+				Crawl(1000, m, BUTTON_ADS, 0, 0);
+				CHECK((ps.pm_flags & (PMF_ADS | PMF_PRONEMOVE_OVERRIDDEN)) == (PMF_ADS | PMF_PRONEMOVE_OVERRIDDEN));
+				CHECK(FlatSpeed() == 0);
+				Cmd(m, BUTTON_PRONE | BUTTON_ADS, 127, 0);
+				CHECK(!(ps.pm_flags & (PMF_ADS | PMF_PRONEMOVE_OVERRIDDEN)) && Raised(EV_RESET_ADS, -1) == 1);
+				CHECK(NearSpeed(FlatSpeed(), ModelAccel(0, aimed, pm_proneaccelerate, dt)));
+				CHECK(NEAR(WalkSpeedNow(127, 0), aimed, 1e-3));
+			}
+			if (scoped) {
+				/* let go of a steady aimed crawl: that command still aimed */
+				v = Crawl(2000, m, BUTTON_ADS, 127, 0);
+				CHECK((ps.pm_flags & PMF_ADS) && NearSpeed(v, aimed));
+				Cmd(m, BUTTON_PRONE, 127, 0);
+				CHECK(!(ps.pm_flags & PMF_ADS) && NearSpeed(FlatSpeed(), ModelAccel(v, aimed, pm_proneaccelerate, dt)));
+				CHECK(NEAR(WalkSpeedNow(127, 0), aimed, 1e-3));
+				/* lifted out of the aimed crawl: unaimed on that command, the
+				 * same move as with the aim let go there; aimed on the next */
+				v = Crawl(2000, m, BUTTON_ADS, 127, 0);
+				before = ps;
+				Cmd(m, BUTTON_CROUCH, 127, 0);
+				CHECK(!(ps.pm_flags & (PMF_PRONE | PMF_ADS)) && (ps.pm_flags & PMF_DUCKED));
+				plain = FlatSpeed();
+				wish = WalkSpeedNow(127, 0);
+				CHECK(NEAR(wish, BG_PLAYER_SPEED * BG_StanceScale(&ps) * BG_MoveClassScale(&ps), 1e-3));
+				CHECK(NearSpeed(plain, ModelAccel(v, wish, pm_duckaccelerate, dt)));
+				ps = before;
+				Cmd(m, BUTTON_CROUCH | BUTTON_ADS, 127, 0);
+				CHECK(!(ps.pm_flags & PMF_PRONE) && (ps.pm_flags & (PMF_DUCKED | PMF_ADS)) == (PMF_DUCKED | PMF_ADS));
+				CHECK(FlatSpeed() == plain && NEAR(WalkSpeedNow(127, 0), wish, 1e-3));
+				Cmd(m, BUTTON_CROUCH | BUTTON_ADS, 127, 0);
+				CHECK((ps.pm_flags & PMF_ADS) && NEAR(WalkSpeedNow(127, 0),
+					BG_PLAYER_SPEED * adsScale * BG_StanceScale(&ps) * BG_MoveClassScale(&ps), 1e-3));
+			}
+			/* lying down out of a crouch, pushing forward, the aim pressed on
+			 * that command: dropped there (the stick is moving), the walk
+			 * aimed all the same */
+			Floor(); Spawn(0, 0, STAND_Z, 0); Gun(guns[g]); Settle(m); GoCrouch(m);
+			CHECK(!(ps.pm_flags & PMF_ADS) && FlatSpeed() == 0);
+			before = ps;
+			Cmd(m, BUTTON_PRONE, 127, 0);
+			CHECK((ps.pm_flags & PMF_PRONE) && ps.viewHeightLerpTarget == BG_EYE_PRONE);
+			plain = FlatSpeed();
+			wish = WalkSpeedNow(127, 0);
+			CHECK(NEAR(wish, BG_PLAYER_SPEED * BG_StanceScale(&ps) * BG_MoveClassScale(&ps), 1e-3));
+			CHECK(NearSpeed(plain, ModelAccel(0, wish, pm_proneaccelerate, dt)));
+			ps = before;
+			Cmd(m, BUTTON_PRONE | BUTTON_ADS, 127, 0);
+			CHECK((ps.pm_flags & PMF_PRONE) && !(ps.pm_flags & PMF_ADS) && Raised(EV_RESET_ADS, -1) == 1);
+			aimed = WalkSpeedNow(127, 0);
+			CHECK(NEAR(aimed, wish * adsScale, 1e-3));
+			CHECK(NearSpeed(FlatSpeed(), ModelAccel(0, aimed, pm_proneaccelerate, dt)) && FlatSpeed() < plain);
+		}
+	}
 }
 
 /* Test 34: no jump crouched or prone, the press spent; one on the first command standing. */
@@ -1566,6 +1753,9 @@ int main(void) {
 	TestProneEntryAim();
 	TestProneSlowdown();
 	TestSprintStance();
+	TestSprintStanceOrder();
+	TestAimStanceOrder();
+	TestProneAimWalk();
 	TestStanceJump();
 	TestStanceLadder();
 	TestTalkKeepsStance();

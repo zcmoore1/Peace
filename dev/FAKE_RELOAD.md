@@ -158,6 +158,18 @@ scripts do every one of these with `+usereload`.
    the real `Pmove`, withholding whatever would begin something new (it only
    finishes what you saw), until that run comes to rest or prediction starts a
    real action. It never detaches into an action that only its own run began.
+   It withholds a press, never a button: it runs that command again without
+   the press buttons, and the run's record of the buttons stays the command's
+   as it came (`CG_WeapPicture_KeepHeld`, as after a frozen command), so a
+   button held through a withheld press is no fresh press on a later command.
+   A sprint that command would begin without those buttons (MW2's
+   sprint-ending buttons, which kept it from starting in prediction) hands
+   the picture back to prediction instead of being drawn. Before, a lethal
+   button kept down after a Semtex cancel, through a fake reload's withheld
+   knife, restarted the Semtex in the run on every command, each withheld
+   again without its buttons, and a sprint the held button blocked in
+   prediction went through in the picture, which then sprinted alone for up
+   to 4 seconds.
    A shot's pump or bolt is the same action as the shot, across the READY
    command between them (`BG_ShotAwaitsAction`), so a shot you were shown is
    drawn to the end of its action. A correction that only removes a swap is
@@ -183,8 +195,9 @@ scripts do every one of these with `+usereload`.
    is kept only by a server that is reloading. (So the last shot of a burst,
    which the server is still in when your burstload's reload begins, does
    not un-play that reload.) Once detached, the picture goes back to
-   prediction as soon as prediction is not READY: a reload you were shown
-   plays out only under a predicted gun at rest. That is MW2's viewmodel
+   prediction as soon as prediction is not at rest: a reload you were shown
+   plays out only under a predicted gun at rest, and a throwing knife, in hand
+   and READY on its press command, is drawn at once. That is MW2's viewmodel
    too, read from its code: an idle lets a running animation finish, any
    other animation replaces it at once (`WeaponRunXModelAnims`, 0x59B5E0). Aim, camera, HUD
    and gameplay read the predicted state.

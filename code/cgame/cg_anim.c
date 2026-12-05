@@ -421,7 +421,12 @@ static qboolean CG_WeapAnim_BeginForcedIdle(const weapAnimDef_t *def, animLayer_
 	l->fadeTime = 0.0f;
 	l->fadeFrom = l->weight;
 	l->fit = MOVE_FIT_FORCED_IDLE;
-	l->mixTracks = def->tracks;
+	// A draw run back down is Peace's own picture of a holster that interrupts
+	// a draw. MW2 cuts to its drop animation there (StartWeaponAnim with no
+	// transition), and a drop starts where idle stands, on idle's side: the
+	// draw's keys are not what MW2 would be adding to idle's, so this one is
+	// blended as Peace blends, the short way.
+	l->mixTracks = def->tracks && !reversed;
 	// MW2 starts idle from its first frame. Where idle is hidden under the clip
 	// that costs nothing; under a clip still fading in it would jump.
 	if (l->fadeFrom >= 1.0f) cg_weapLayers[LAYER_BASE].time = 0.0f;
@@ -488,7 +493,11 @@ static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerSt
 			animLayer_t *l = &cg_weapLayers[i];
 			// A forced idle is on its way out; it is not an action to carry.
 			// A holster still fading in from idle is already the action on screen.
-			if (l->fit == MOVE_FIT_FORCED_IDLE) continue;
+			// A draw a holster is running back down is that holster's own picture
+			// (MW2's drop animation, which a sprint begun in it leaves running:
+			// PM_Weapon_CheckForSprint returns in DROPPING, 0x578060). It goes on
+			// down on the move layer; carried, it would come back up.
+			if (l->fit == MOVE_FIT_FORCED_IDLE || l->fit == MOVE_FIT_REVERSE) continue;
 			if ((l->weight >= .5f || (i == LAYER_MOVE && l->weight > 0)) && l->targetWeight > 0 &&
 				CG_WeapAnim_ClipLength(def, l->clip) > 0) source = i;
 		}
@@ -952,8 +961,12 @@ static qboolean CG_WeapAnim_SampleLayer( qhandle_t hModel, const weapAnimDef_t *
 // exporter that knows one clip at a time must), so this is used only for a
 // model whose config says its clips are such tracks. A sum of exactly nothing
 // is left unturned.
+//
+// `nearest` is the same sum with b's rotation taken on the side nearer a's:
+// the short way. It is what is left of a forced idle once a shot has taken the
+// picture (CG_WeapAnim_BuildPose).
 static void CG_WeapAnim_MixTracks( modelPose_t *out, const modelPose_t *a, float wa,
-                                   const modelPose_t *b, float wb ) {
+                                   const modelPose_t *b, float wb, qboolean nearest ) {
 	float total = wa + wb, la, lb, length;
 	int i, k;
 
@@ -970,9 +983,13 @@ static void CG_WeapAnim_MixTracks( modelPose_t *out, const modelPose_t *a, float
 			ja->rotate[2] * ja->rotate[2] + ja->rotate[3] * ja->rotate[3] );
 		lb = (float)sqrt( jb->rotate[0] * jb->rotate[0] + jb->rotate[1] * jb->rotate[1] +
 			jb->rotate[2] * jb->rotate[2] + jb->rotate[3] * jb->rotate[3] );
+		if ( nearest && ja->rotate[0] * jb->rotate[0] + ja->rotate[1] * jb->rotate[1] +
+			ja->rotate[2] * jb->rotate[2] + ja->rotate[3] * jb->rotate[3] < 0.0f ) {
+			lb = -lb;
+		}
 		for ( k = 0; k < 4; k++ ) {
 			jo->rotate[k] = ( la > 0.0f ? ja->rotate[k] * wa / la : 0.0f ) +
-				( lb > 0.0f ? jb->rotate[k] * wb / lb : 0.0f );
+				( lb != 0.0f ? jb->rotate[k] * wb / lb : 0.0f );
 		}
 		length = (float)sqrt( jo->rotate[0] * jo->rotate[0] + jo->rotate[1] * jo->rotate[1] +
 			jo->rotate[2] * jo->rotate[2] + jo->rotate[3] * jo->rotate[3] );
@@ -1078,12 +1095,16 @@ qboolean CG_WeapAnim_BuildPose( playerState_t *ps, qhandle_t hModel, int msec ) 
 			anyLayer = qtrue;
 		} else {
 			// Blend onto accumulated pose. A forced idle is MW2's own blend, and
-			// over tracks it is mixed MW2's way, until that layer is gone (a
-			// shot fades it out as it was being drawn); every other blend here
-			// is Peace's, the short way.
+			// over tracks it is mixed MW2's way while it lasts. A shot takes the
+			// picture from it at once: MW2 starts that animation with no
+			// transition (StartWeaponAnim), so nothing of the forced idle is
+			// left, and whatever turn it was making is not made. Here the layer
+			// still fades out over its crossfade: the same sum, the short way.
+			// Every other blend here is Peace's, the short way.
 			modelPose_t blended;
 			if ( i == LAYER_MOVE && l->mixTracks ) {
-				CG_WeapAnim_MixTracks( &blended, &cg.weaponPose, 1.0f - l->weight, &layerPose, l->weight );
+				CG_WeapAnim_MixTracks( &blended, &cg.weaponPose, 1.0f - l->weight, &layerPose, l->weight,
+					l->fit != MOVE_FIT_FORCED_IDLE );
 			} else {
 				trap_R_BlendModelPoses( &blended,
 				                        &cg.weaponPose, 1.0f - l->weight,

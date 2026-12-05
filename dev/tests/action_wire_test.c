@@ -280,6 +280,19 @@ int main(void) {
   decoded=RoundTrip(&from,&to);
   CHECK(decoded.reloadSettleClock==0);
  }
+ /* MW2's jump state, jumpLand (signed, 12 bits): every value it takes, -1 in the air and
+  * every ms of the longer landing slowdown, from none and from the command before. A
+  * signed width that is not whole bytes is extended from its own top bit: read from the
+  * byte's, 200 came back as -56 and a client replayed the landing on every snapshot
+  * whose slowdown had bit 7 set. */
+ CHECK(BG_JUMP_LAND_TIME>=BG_JUMP_LAND_HIGH && BG_JUMP_LAND_TIME<(1<<11));
+ for(i=-1;i<=BG_JUMP_LAND_TIME;i++) {
+  memset(&from,0,sizeof(from)); to=from; to.jumpLand=i;
+  decoded=RoundTrip(&from,&to);
+  CHECK(decoded.jumpLand==i && !memcmp(&decoded,&to,sizeof(to)));
+  from.jumpLand=i+1; decoded=RoundTrip(&from,&to);
+  CHECK(decoded.jumpLand==i);
+ }
  CHECK(WDRAW_NORMAL==0 && WDRAW_FIRST==1 && WDRAW_ALT==2);
  /* moveClass is MW2's nine weapon classes in PS_MOVECLASS_BITS (4): every one,
   * the last included, from every other, and alone in a delta. */

@@ -13,7 +13,13 @@ Pmove, uncorrected, until that run comes to rest or a real action takes over.
 The run only finishes what you were shown: it never detaches into an action
 it began itself, and once detached it withholds whatever in your commands
 would begin something new. Anything that still begins one hands the picture
-back to prediction.
+back to prediction, and so does any real action of your own: prediction
+anywhere but at rest, a throwing knife in hand included. A press it withholds
+is lost, but its button is still down: the run's record of the buttons is the
+command's as it came, as after a frozen command (PM_KeepHeldThroughFreeze), so
+a button held through it waits for a fresh press, as everywhere; and a
+sprint those buttons kept from starting, which the command without them would
+begin, hands the picture back too.
 
 A correction that only removes a swap (a knife or a grenade you never really
 got out) is followed at once: a weapon you never held is never shown on its
@@ -84,6 +90,22 @@ static qboolean CG_WeapPicture_BeganQuick( const playerState_t *before, const pl
 static qboolean CG_WeapPicture_AtRest( const playerState_t *ps ) {
 	return ps->weaponstate == WEAPON_READY && !BG_ShotAwaitsAction( ps ) && !BG_IsActionWeapon( ps->weapon ) &&
 		!( ps->weaponAction & ( WA_TYPE_MASK | WA_RETURNING | WA_RECOVERING ) );
+}
+
+// The run withholds a press by running its command again without the press
+// buttons. The buttons were down all the same: the record every command
+// leaves for the next to compare with (weaponAction's knife, lethal and
+// tactical bits, Y's and the trigger's) is written again from the command as
+// it came, as PM_KeepHeldThroughFreeze writes it after a frozen command. So a
+// button held through a withheld press is held on the next command, never a
+// fresh press: the run never begins on a later command what it withheld.
+static void CG_WeapPicture_KeepHeld( playerState_t *ps, const usercmd_t *cmd ) {
+	int held = ( ( cmd->buttons & BUTTON_MELEE ) ? 1 : 0 ) | ( ( cmd->buttons & BUTTON_LETHAL ) ? 2 : 0 ) |
+		( ( cmd->buttons & BUTTON_TACTICAL ) ? 4 : 0 );
+	ps->weaponAction = ( ps->weaponAction & ~( WA_HELD_MASK | WA_SWAP_HELD | WA_ATTACK_HELD ) ) |
+		( held << WA_HELD_SHIFT ) |
+		( ( cmd->buttons & BUTTON_WEAPON_SWAP ) ? WA_SWAP_HELD : 0 ) |
+		( ( cmd->buttons & BUTTON_ATTACK ) ? WA_ATTACK_HELD : 0 );
 }
 
 static qboolean CG_WeapPicture_Same( const playerState_t *a, const playerState_t *b ) {
@@ -195,6 +217,15 @@ static void CG_WeapPicture_Advance( const pmove_t *model, int first, int last,
 				BUTTON_TACTICAL | BUTTON_WEAPON_SWAP );
 			move.cmd.weapon = BG_SlotCommand( &pic, pic.stats[STAT_ACTIVE_SLOT] );
 			Pmove( &move );
+			CG_WeapPicture_KeepHeld( &pic, &cmd );
+			// Those buttons kept a sprint from starting on this command, as
+			// they did in prediction (MW2's sprint-ending buttons,
+			// PM_CheckSprint): a sprint the command begins without them is
+			// the run's own, and hands the picture back.
+			if ( ( pic.pm_flags & PMF_SPRINTING ) && !( before.pm_flags & PMF_SPRINTING ) ) {
+				picBegan = qtrue;
+				return;
+			}
 		}
 		if ( CG_WeapPicture_BeganAction( &before, &pic ) || CG_WeapPicture_BeganQuick( &before, &pic ) ) {
 			picBegan = qtrue;
@@ -254,10 +285,11 @@ void CG_WeapPicture_Update( const playerState_t *predicted, const pmove_t *model
 	}
 
 	if ( picDetached ) {
-		// Home again, a real action of your own, one only the run would begin,
-		// or a run that never settles.
+		// Home again, a real action of your own (prediction anywhere but at
+		// rest: a throwing knife is in hand and READY on its press command),
+		// one only the run would begin, or a run that never settles.
 		if ( ( CG_WeapPicture_AtRest( &pic ) && pic.weapon == predicted->weapon ) ||
-			predicted->weaponstate != WEAPON_READY || picBegan ||
+			!CG_WeapPicture_AtRest( predicted ) || picBegan ||
 			predicted->commandTime - picDetachTime > PICTURE_MAX_DETACH ) {
 			CG_WeapPicture_FollowCorrection( &start, predicted );
 		}

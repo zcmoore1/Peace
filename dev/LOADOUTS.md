@@ -81,9 +81,12 @@ event rings: four playerstate events and every entity's own ring, with the
 view kick's cgame import and client-side bullets, MW2's spawn class speed and
 stance, the M16's per-instance underbarrel ammunition, MW2's mode switch, its
 frozen flag, its held trigger, the G19's select fire, MW2's burst fire and the
-G19's select-fire switch (SF) worked as a bolt, and MW2's reload that takes
-its gun's action delay) uses protocol **95**, game **-25**. Protocol 95 /
-game -25 added `PWF_RELOAD_TOOK_DELAY` in `weapFlags` (now 6 bits: MW2 nets
+G19's select-fire switch (SF) worked as a bolt, MW2's reload that takes its
+gun's action delay, and MW2's order of the sprint and the aim) uses protocol
+**95**, game **-26**. Game -26 is MW2's order: the sprint and the aim are
+decided before the move, so a game module and a cgame from different builds
+would predict different moves; the wire is unchanged, so the protocol stays
+95. Protocol 95 / game -25 added `PWF_RELOAD_TOOK_DELAY` in `weapFlags` (now 6 bits: MW2 nets
 the delay itself, `weaponDelay`, netfield 0x7422F0), so prediction replays a
 reload that took its pump's or bolt's delay as the server ran it (the owner's
 M NAC and C NAC), and `reloadSettleClock` (16 bits), the reload clock on the

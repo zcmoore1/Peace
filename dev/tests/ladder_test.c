@@ -397,41 +397,79 @@ static void TestPredictionReplay(int dt) {
 }
 
 /* A ladder ends a sprint, and with sprint held it waits for the button to
- * come up before the next one (MW2, CoD4's PM_EndSprint). */
-static void TestLadderEndsSprint(void) {
+ * come up before the next one (MW2, CoD4's PM_EndSprint). MW2 decides the
+ * sprint before the move (0x574A26), from the ladder the last command left
+ * (PMF_LADDER in its end gate's 0x8018, its start gate's 0x801C, read before
+ * PM_CheckLadderMove sets it, 0x574AF4): the grab's command sprints on and
+ * the next ends it; the command that leaves the ladder starts no sprint, and
+ * the next, the button still held, does. */
+static void TestLadderEndsSprint(int dt) {
     int t, sprinted = 0;
     Reset(-150, 0, 24.125f); move.cmd.buttons = BUTTON_SPRINT; move.cmd.forwardmove = 127;
-    for (t = 0; t < 400 && !Attached(); t++) { Tick(8); sprinted |= !Attached() && (ps.pm_flags & PMF_SPRINTING); }
-    CHECK(sprinted && Attached());
-    CHECK(!(ps.pm_flags & PMF_SPRINTING) && (ps.weapFlags & PWF_SPRINT_RELEASE));
-    for (t = 0; t < 600; t++) { Tick(8); CHECK(!(ps.pm_flags & PMF_SPRINTING)); }
+    for (t = 0; t < 3200 && !Attached(); t += dt) { Tick(dt); sprinted |= !Attached() && (ps.pm_flags & PMF_SPRINTING); }
+    CHECK(sprinted && Attached() && (ps.pm_flags & PMF_SPRINTING));
+    Tick(dt);
+    CHECK(Attached() && !(ps.pm_flags & PMF_SPRINTING) && (ps.weapFlags & PWF_SPRINT_RELEASE));
+    for (t = 0; t < 4800; t += dt) { Tick(dt); CHECK(!(ps.pm_flags & PMF_SPRINTING)); }
     CHECK(!Attached() && ps.groundEntityNum != ENTITYNUM_NONE);
-    move.cmd.buttons = 0; Tick(8); move.cmd.buttons = BUTTON_SPRINT; Tick(8);
+    move.cmd.buttons = 0; Tick(dt); move.cmd.buttons = BUTTON_SPRINT; Tick(dt);
     CHECK(ps.pm_flags & PMF_SPRINTING);
+    /* pressed on the ladder (no sprint, the button not made to wait), held
+     * while climbing off the top */
+    Reset(111, 0, 300); move.cmd.forwardmove = 127; Tick(dt);
+    CHECK(Attached());
+    move.cmd.buttons = BUTTON_SPRINT;
+    for (t = 0; t < 2000 && Attached(); t += dt) {
+        Tick(dt);
+        CHECK(!(ps.pm_flags & PMF_SPRINTING) && !(ps.weapFlags & PWF_SPRINT_RELEASE));
+    }
+    CHECK(!Attached());
+    Tick(dt);
+    CHECK(!Attached() && (ps.pm_flags & PMF_SPRINTING));
+    /* standing at the foot of the ladder, let go (feet on the floor, no
+     * forward: no ladder), forward and a sprint pressed on one command: that
+     * command's own ladder check takes the ladder, after the sprint has
+     * started (MW2's one ladder check, 0x574AF4, comes after its sprint) */
+    Reset(-150, 0, 24.125f); move.cmd.forwardmove = 127;
+    for (t = 0; t < 3200 && !Attached(); t += dt) Tick(dt);
+    CHECK(Attached());
+    move.cmd.forwardmove = 0;
+    for (t = 0; t < 200; t += dt) Tick(dt);
+    CHECK(!Attached() && ps.groundEntityNum != ENTITYNUM_NONE && !(ps.pm_flags & PMF_SPRINTING));
+    move.cmd.forwardmove = 127; move.cmd.buttons = BUTTON_SPRINT; Tick(dt);
+    CHECK(Attached() && (ps.pm_flags & PMF_SPRINTING) && (ps.weapFlags & PWF_SPRINT_RELEASE));
+    Tick(dt);
+    CHECK(Attached() && !(ps.pm_flags & PMF_SPRINTING) && (ps.weapFlags & PWF_SPRINT_RELEASE));
+    move.cmd.buttons = 0; move.cmd.forwardmove = 0;
 }
 /* A jump ends a sprint but never makes its button come up first (MW2's
- * Jump_Start clears sprintButtonUpRequired): with sprint held it is back as
- * soon as jump is let go, in the air. Holding jump keeps one from starting,
- * on the floor as well. */
-static void TestJumpSprint(void) {
+ * Jump_Start clears sprintButtonUpRequired, 0x56D9E6): with sprint held it is
+ * back as soon as jump is let go, in the air. The jump button ends it before
+ * the move (MW2's end gate 0xCF35 holds the jump), so the take-off command is
+ * not sprinting and its take-off has cleared the wait. Holding jump keeps one
+ * from starting, on the floor as well. */
+static void TestJumpSprint(int dt) {
     int t;
     Reset(-300, -230, 24.125f); move.cmd.angles[YAW] = ANGLE2SHORT(90);
     move.cmd.buttons = BUTTON_SPRINT; move.cmd.forwardmove = 127;
-    for (t = 0; t < 6; t++) Tick(8);
+    for (t = 0; t < 48; t += dt) Tick(dt);
     CHECK((ps.pm_flags & PMF_SPRINTING) && ps.groundEntityNum != ENTITYNUM_NONE);
-    move.cmd.upmove = 127; Tick(8); Tick(8);
-    CHECK(ps.groundEntityNum == ENTITYNUM_NONE && !(ps.pm_flags & PMF_SPRINTING));
+    move.cmd.upmove = 127; Tick(dt);
+    CHECK(ps.groundEntityNum == ENTITYNUM_NONE && ps.jumpLand < 0 && !(ps.pm_flags & PMF_SPRINTING));
     CHECK(!(ps.weapFlags & PWF_SPRINT_RELEASE));
-    move.cmd.upmove = 0; Tick(8); Tick(8);
+    Tick(dt);
+    CHECK(ps.groundEntityNum == ENTITYNUM_NONE && !(ps.pm_flags & PMF_SPRINTING));
+    move.cmd.upmove = 0; Tick(dt);
     CHECK(ps.groundEntityNum == ENTITYNUM_NONE && (ps.pm_flags & PMF_SPRINTING));
     Reset(-300, -230, 24.125f); move.cmd.angles[YAW] = ANGLE2SHORT(90);
     move.cmd.buttons = BUTTON_SPRINT; move.cmd.upmove = 127;
-    for (t = 0; t < 200 && !(t > 10 && ps.groundEntityNum != ENTITYNUM_NONE); t++) Tick(8);
+    for (t = 0; t < 1600 && !(t > 80 && ps.groundEntityNum != ENTITYNUM_NONE); t += dt) Tick(dt);
     CHECK(ps.groundEntityNum != ENTITYNUM_NONE && (ps.pm_flags & PMF_JUMP_HELD));
-    move.cmd.forwardmove = 127; for (t = 0; t < 5; t++) Tick(8);
+    move.cmd.forwardmove = 127; for (t = 0; t < 40; t += dt) Tick(dt);
     CHECK(!(ps.pm_flags & PMF_SPRINTING));
-    move.cmd.upmove = 0; Tick(8); Tick(8);
+    move.cmd.upmove = 0; Tick(dt);
     CHECK(ps.pm_flags & PMF_SPRINTING);
+    move.cmd.buttons = 0; move.cmd.forwardmove = 0;
 }
 static float FlatSpeed(void) { return sqrt(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]); }
 /* MW2's landing, on real collision: a jump's touchdown keeps 0.67 of the
@@ -2667,10 +2705,12 @@ int main(void) {
         TestBottomExit(steps[i]);
         TestPredictionReplay(steps[i]);
     }
+    for (i = 0; i < 3; i++) {	/* 8, 16 and 33ms commands */
+        TestLadderEndsSprint(steps[i]);
+        TestJumpSprint(steps[i]);
+    }
     TestWeaponOrdering();
     TestViewAndModes();
-    TestLadderEndsSprint();
-    TestJumpSprint();
     TestLanding();
     TestStairs();
     TestAirStep();

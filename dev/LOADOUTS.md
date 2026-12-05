@@ -143,12 +143,16 @@ class. The new loadout arrives on the next spawn (next round in S&D), not instan
 ### G19 Tactical Knife
 
 Choose **Pistols → G19 → Attachments → Tactical Knife** in either slot. Equip
-Second Nature to fit Select Fire as well. The left hand carries the blade
-horizontally under the pistol. While sprinting with the G19, tap **Y**, release
-sprint, then tap **Y** again before the holster finishes. Releasing the sprint
-button or easing off forward between taps both work. The knife turns back into
-the supporting grip as the G19 comes back. The regular melee input still uses
-the existing melee action.
+Second Nature to fit Select Fire as well. The blade points forward from the
+pinky side of the left hand, parallel to the barrel, beneath the pistol hand.
+
+Start with the primary fully drawn. Tap **Y** (Triangle on PlayStation) and
+start sprinting as the G19 begins to appear. While moving forward, tap **Y**
+twice to cancel the pistol's holster, then release forward. During the draw
+the wrist turns inward. Running brings it toward the sprint carry, and the
+cancelled holster lets it settle back to idle when sprint ends. Each new pose
+blends from the wrist on screen, so the timing determines which way it turns.
+The regular melee input uses the existing melee action.
 
 ### G19 Select Fire
 

@@ -1980,29 +1980,75 @@ static void TestCutIn(weapAnimDef_t *def) {
   CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORWARD && move->weight>0 && move->weight<1);
  }
 }
-/* Independent check on the shipped IQM: follow the blade orientation through
- * the full turn, including the quaternion sign change at the catch. */
-static void TestTacticalKnifePoses(void) {
- playerState_t ps; modelPose_t pose; int i, joint;
- double angle=0, previous=0;
- LoadAuthoredPoses("assets/baseq3/models/weapons2/g19/knife_semi.iqm");
- CG_WeapAnim_RegisterClips(WP_G19,4,"assets/baseq3/models/weapons2/g19/view.cfg");
- Ready(&ps,WP_G19); nativePose=qtrue;
- for(i=0;i<=64;i++) {
-  const float *q;
-  cg.knifeTurnWeight=i/64.0f;
-  Picture(&ps,8,&pose);
-  CHECK(pose.numJoints==G19_KNIFE_BLADE_JOINT+1);
-  for(joint=0;joint<G19_KNIFE_ARM_JOINT;joint++)
-   CHECK(!memcmp(&pose.joints[joint],&cg.weaponPose.joints[joint],sizeof(pose.joints[joint])));
-  q=pose.joints[G19_KNIFE_BLADE_JOINT].rotate;
-  angle=2*atan2(q[0]*sin(DEG2RAD(54))-q[1]*cos(DEG2RAD(54)),q[3]);
-  if(angle<previous-.01) angle+=2*M_PI;
-  if(i) CHECK(angle>previous && angle-previous<.11);
-  previous=angle;
+static int WristContents(const vec3_t p,int pass) { (void)p; (void)pass; return 0; }
+static void WristFloor(trace_t *tr,const vec3_t start,const vec3_t mins,const vec3_t maxs,
+ const vec3_t end,int pass,int mask) {
+ float foot=mins ? mins[2] : 0;
+ FlowTrace(tr,start,mins,maxs,end,pass,mask);
+ if(start[2]+foot>=0 && end[2]+foot<0) {
+  tr->fraction=(start[2]+foot)/(start[2]-end[2]);
+  VectorSubtract(end,start,tr->endpos);
+  VectorMA(start,tr->fraction,tr->endpos,tr->endpos);
+  tr->entityNum=ENTITYNUM_WORLD; tr->plane.normal[2]=1;
  }
- CHECK(fabs(angle-2*M_PI)<.001);
- cg.knifeTurnWeight=0; nativePose=qfalse;
+}
+
+/* Start with the rifle. Observe each rendered wrist in gun space through
+ * a real slot change, sprint press, two slot requests and forward release. */
+static float WristTravel(int dt,int sprintAt,qboolean yy) {
+ playerState_t ps;
+ pmove_t pm;
+ modelPose_t displayed;
+ bg_class_t cl=*BG_Class(0);
+ int t,drawAt=-1,dropped=0,cancelled=0,frames=0;
+ double last=0,total=0;
+ memset(&ps,0,sizeof(ps)); memset(&pm,0,sizeof(pm));
+ cl.slot[0]=WP_M40A3; cl.slot[1]=WP_G19; cl.attachments[1]=BG_ATTACHMENT_TACTICAL_KNIFE;
+ BG_ApplyClass(&ps,&cl); BG_SelectSlot(&ps,0);
+ ps.weapon=WP_M40A3; ps.weaponstate=WEAPON_READY; ps.stats[STAT_HEALTH]=100;
+ ps.origin[2]=24.125f; ps.speed=320; ps.gravity=800; ps.groundEntityNum=ENTITYNUM_WORLD;
+ pm.ps=&ps; pm.trace=WristFloor; pm.pointcontents=WristContents; pm.tracemask=MASK_PLAYERSOLID; pm.pmove_msec=8;
+ CG_WeapAnim_Reset(); nativePose=qtrue;
+ for(t=dt;t<3500;t+=dt) {
+  int since=drawAt<0 ? -1 : t-drawAt, request=SLOT_SECONDARY;
+  qboolean run=sprintAt>=0 && since>=sprintAt && since<sprintAt+104;
+  pm.cmd.forwardmove=run ? 127 : 0;
+  pm.cmd.buttons=run ? BUTTON_SPRINT : 0;
+  if(yy && since>=sprintAt+32 && since<sprintAt+64) request=SLOT_PRIMARY;
+  pm.cmd.weapon=BG_SlotCommand(&ps,request); pm.cmd.serverTime=t; Pmove(&pm);
+  if(ps.weapon!=WP_G19) { CHECK(drawAt<0); continue; }
+  if(drawAt<0) { drawAt=t; CHECK(ps.weaponstate==WEAPON_RAISING); }
+  if(run) CHECK(ps.pm_flags&PMF_SPRINTING);
+  if(ps.weaponstate==WEAPON_DROPPING) dropped=1;
+  if(dropped && ps.weaponstate==WEAPON_READY) cancelled=1;
+  Picture(&ps,dt,&displayed);
+  {
+   const float *q=displayed.joints[G19_WRIST_JOINT].rotate;
+   double angle=RAD2DEG(atan2(2.0*(q[1]*q[3]-q[0]*q[2]),1.0-2.0*(q[1]*q[1]+q[2]*q[2])));
+   double delta=angle-last;
+   if(delta>180) delta-=360;
+   if(delta< -180) delta+=360;
+   CHECK(fabs(delta)<160);
+   if(frames++) total+=delta;
+   last=angle;
+  }
+ }
+ CHECK(frames>0 && ps.weaponstate==WEAPON_READY && fabs(last)<.1 && (!yy || cancelled));
+ return total;
+}
+static void TestTacticalKnifePoses(void) {
+ const int rates[]={8,16,33};
+ int i;
+ LoadAuthoredPoses("assets/baseq3/models/weapons2/g19/knife.iqm");
+ CG_WeapAnim_RegisterClips(WP_G19,1,"assets/baseq3/models/weapons2/g19/view.cfg");
+ for(i=0;i<ARRAY_LEN(rates);i++) {
+  float turn=WristTravel(rates[i],96,qtrue);
+  CHECK(fabs(turn+360)<2);
+  CHECK(fabs(WristTravel(rates[i],96,qfalse))<2);
+  CHECK(fabs(WristTravel(rates[i],-1,qfalse))<2);
+  CHECK(fabs(WristTravel(rates[i],800,qtrue))<2);
+ }
+ nativePose=qfalse;
 }
 
 int main(void) {

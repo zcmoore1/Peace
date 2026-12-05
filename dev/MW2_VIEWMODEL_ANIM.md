@@ -242,4 +242,4 @@ its keys must be continuous and that nothing aligns one animation to another.
 `TestKnifeTracks`. The weights and the mix are worked out by hand in the test
 (`ForcedIdleShare`, `TrackMix`) from the numbers above, never by the code's own
 formula, and every picture of every forced idle is compared with them from the
-shipped poses. 30 mutations of the rule were each caught.
+shipped poses. 32 mutations of the rule were each caught.

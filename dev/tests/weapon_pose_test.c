@@ -596,8 +596,11 @@ static void TestFlow(weapAnimDef_t *def) {
  FlowSlot(SLOT_PRIMARY); FlowStep(); FlowStep();
  CHECK(flowPs.weaponstate==WEAPON_DROPPING && move->clip==WANIM_DROP && move->weight>0 && move->weight<1);
  last=move->time;
- { float weight=move->weight;
+ { float weight=move->weight,idle=cg_weapLayers[LAYER_BASE].time;
    FlowSlot(SLOT_SECONDARY); FlowStep();
+   /* idle is on screen under it, so its own clock runs on: MW2's restart of
+    * idle is taken only where the clip hides it */
+   CHECK(cg_weapLayers[LAYER_BASE].clip==WANIM_IDLE && cg_weapLayers[LAYER_BASE].time==idle+8);
    FlowForcedIdle(def,WANIM_DROP,last,weight,1,8); }
  /* Y again during either kind of forced idle, in both rendering paths. */
  LoadAuthoredPoses("assets/baseq3/models/weapons2/spas12/view.iqm");

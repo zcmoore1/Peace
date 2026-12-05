@@ -119,44 +119,81 @@ source for MW2 behaviour; the owner rejects it.
 - **YY flows; it never snaps (owner's rule).** Every raise and drop starts from
   the pose on screen. A holster that interrupts an unfinished draw plays that
   same draw back down, fitted to `BG_HolsterTime`; a gun at rest fades into its
-  drop. When YY cancels a transition, gameplay is `WEAPON_READY` at once — only
-  the picture eases back along the clip it was showing (smoothstep over that
-  stretch's natural time, capped at `MOVE_RETURN_MS`), then hands to idle with
-  the 40ms crossfade a draw ends on. A shot cuts the return immediately, and a
-  returning cancel is never a retained sprint source. It holds no lock and is
-  not a gameplay state. `TestFlow` drives it through the real `PM_Weapon`.
+  drop. When YY cancels a holster, gameplay is `WEAPON_READY` at once and the
+  picture is MW2's forced idle (next). A raise whose lock runs out ends on its
+  last frame and hands to idle with the 40ms crossfade. A shot cuts a forced
+  idle immediately, and one is never a retained sprint source. It holds no
+  lock and is not a gameplay state. `TestFlow` drives it through the real
+  `PM_Weapon`.
   The one drop that does not flow is MW2's, kept for a correction after
   which prediction puts down a gun other than the one you were shown (a gun
   change taken back, as in the skree, or a knife or equipment taken back with
   the gun then going down; owner's choice 1b; "The gun never un-plays an
   action it showed", below): the picture is showing another gun, so there is
   no pose of this one to flow from.
-- **Sprint cancellation returns along the visible transition.** Sprint, Y,
-  end the sprint (it latches: a fresh press, aim, letting go of forward), Y
-  transfers the retained sprint entry, carry or exit into the existing
-  move-layer return. The picture is the ordinary sprint exit's, minus its
-  lock: a carry (entry finished, or the loop) plays the exit over the whole
-  `BG_WeaponSprintOutTime` (300ms SPAS and M300, MW2's), an exit already under
-  way keeps its own pace, and a partial entry runs back over the whole
-  sprint-out time, as a sprint tap's reversal does. No `MOVE_RETURN_MS` cap
-  and no second easing: the clock is linear and the authored clip eases the
-  pose, so it leaves the carry at the exit's pace and settles like it. A loop
-  drops its bob onto the exit's first frame exactly as an ordinary stop in the
-  loop does. The return does not keep advancing away while
-  fading to idle. The ready endpoint stays fixed throughout that fade. A new
-  sprint may inherit only a posture that is still visible (including a
-  move-layer return), never a hidden layer's old clock. A sprint still running
-  through the swap still requests sprint: YY readies the gun on its command and
-  the next command lowers it again (MW2's double-tap cancel comes after its
-  sprint check, 0x44C4D7), its entry starting from the pose the return shows;
-  a pump or bolt still owed is worked first, from READY on the YY command. In
-  the air the picture uses the same
-  sprint weapon states; whether a sprint starts, goes on or ends there is the
-  MW2 sprint rule below (holding jump ends one).
+- **A cancelled holster is MW2's forced idle (do what MW2 does; on
+  `claude/barrel-roll-dev`, where it replaces the eased return and the
+  sprint-exit glide, both Peace's own until MW2's was read).** MW2's change
+  check readies the gun and asks its viewmodel for a forced idle
+  (`PM_Weapon_CheckForChangeWeapon`, 0x578D0E-0x578D46).
+  `WeaponRunXModelAnims` (0x59B5E0) then starts idle over 0.5s if any weapon
+  animation has not finished, and at once if all have (`XAnimHasFinished`,
+  0x4166B0: at its end, or a loop on the update that wrapped it);
+  `StartWeaponAnim` (0x59B270) gives every other animation a goal weight of 0
+  over that time and a rate of 1, and each weight goes to its goal in a
+  straight line (`XAnimUpdateInfoInternal`, 0x652B50), a weight of exactly 0
+  starting at 0.001 of its goal (0x652380). So what was on screen is not
+  stopped: it plays on at its authored speed while idle takes its weight.
+  `CG_WeapAnim_BeginForcedIdle` is that, for whatever clip the cancelled
+  holster was showing: its drop, the draw it reversed (still running down),
+  or what the retained layer kept through a holster begun in a sprint (MW2
+  starts no drop animation while sprinting, `PM_BeginWeaponChange` 0x57611E):
+  the sprint carry, which keeps looping, a sprint entry or exit, a shot, or a
+  raise the sprint never took. One-shots stop at their end and hold it. A
+  clip that has finished is not blended and is let go as any finished clip
+  is. Whatever else then takes the picture (another holster, a sprint's
+  entry, a reload) starts over, as MW2 starts every animation but idle with
+  no transition; Peace releases it from the pose on screen (the 100ms pose
+  release) where MW2 cuts, and a shot fades it out over the move layer's
+  40ms. A sprint still running through the swap still requests sprint: YY
+  readies the gun on its command and the next command lowers it again (MW2's
+  double-tap cancel comes after its sprint check, 0x44C4D7), so the blend is
+  only seen once the sprint is over (a fresh press, aim, letting go of
+  forward); a pump or bolt still owed is worked first, from READY on the YY
+  command. The ladder's lowering goes with the drop's weight. In the air the
+  picture uses the same sprint weapon states; whether a sprint starts, goes
+  on or ends there is the MW2 sprint rule below (holding jump ends one).
+  The glide is this out of the carry; never add a glide state, an exit
+  played for it or a second return rule. `dev/MW2_VIEWMODEL_ANIM.md` has the
+  whole trace.
+- **The turns emerge from the mix; nothing names them.** MW2 mixes weighted
+  animations by adding each one's rotations, normalized and times its
+  weight, with no test of which of q and -q a rotation was stored as
+  (`XAnimCalc`, 0x659060; the merge, 0x6565F0). Two animations that store a
+  joint on opposite sides are therefore mixed the long way round: through
+  the rest of a full turn. An animation is exported knowing nothing of any
+  other, so a joint turned about half way round (w near 0) lands on either
+  side by where its first key falls. `CG_WeapAnim_MixTracks` is that sum,
+  used for a forced idle (MW2's only blend) of a model whose clip config has
+  the line `tracks`: the generated guns' exporter (`dev/tools/build_m40a3.py`,
+  `tracks`) writes each clip's first key with w >= 0 and every later key on
+  the side of the one before. Every other blend, and every model without the
+  line (the SPAS's Blender export stores each frame by itself), is Peace's,
+  the short way. The G19's tactical knife is held reversed, its joint a
+  little past a half turn when ready and short of it at the hip and in the
+  sprint carry (`build_g19.py`, `KNIFE_READY/HIP/CARRY`), so its raise, sprint
+  loop and sprint exit sit on the far side of idle and its drop, sprint entry,
+  shot and reload on idle's: a forced idle out of the carry (sprint, Y, end
+  the sprint, Y) or out of a raise kept through a sprint holster turns the
+  blade the rest of a full turn, and plain YY or a Y inside the sprint entry
+  does not. Never add a knife, roll or flip state, a turn weight, extra turn
+  poses or a weapon id to cgame for any of it; a gun's turns are its clips.
+  `weapon_pose_test.c`'s `TestKnifeTracks` presses only the buttons.
 - **Base-action releases preserve the last picture.** Fire/bolt/reload completion
   and interruption into a holster use a 100ms pose release in native and
-  frame-only rendering. It never overlays the move layer's YY return with a
-  second transition; a new shot cancels it. Stereo eyes share one cosmetic clock.
+  frame-only rendering. It never overlays a forced idle with a second
+  transition, and it is what releases whatever takes the picture from one;
+  a new shot cancels it. Stereo eyes share one cosmetic clock.
 - **Bolting is a state, not a phase of firing.** `WEAPON_FIRING` is the shot;
   `WEAPON_BOLTING` is the action being worked. "Bolting" covers bolt, pump,
   cock and lever — they differ only in cycle length and note placement, never
@@ -494,12 +531,13 @@ source for MW2 behaviour; the owner rejects it.
   itself at 11 and 33ms commands; `ladder_test.c`'s `PictureAgrees` holds it
   to pmove's next command), keeps it out of view for
   what is left of that drop when equipment takes it on the leaving command
-  (`CG_WeapAnim_LadderStowed`), brings a
-  cancelled one home up its drop clip with the gun READY, the 24-unit lowering
-  with it, and has the gun in hand at once when a shot or the action takes it
-  out of a hung one. A holster begun while that lowering is still on screen (a
-  ladder grabbed again inside the return) takes the gun down from where it
-  is, and a gun with no view model reads the same eased lowering: neither
+  (`CG_WeapAnim_LadderStowed`), puts a
+  cancelled one into its forced idle with the gun READY, the 24-unit lowering
+  going with the drop's weight, and has the gun in hand at once when a shot or
+  the action takes it out of a hung one. A holster begun while that lowering is
+  still on screen (a ladder grabbed again inside the forced idle) takes the
+  lowering down from where it is, and a gun with no view model reads the same
+  eased lowering: neither
   ever moves 24 units in a frame. Never add a trigger test, a timer or a
   weapon id to any
   of this, never let the lock skip the holster again, never restamp a running
@@ -507,7 +545,9 @@ source for MW2 behaviour; the owner rejects it.
   on a path the cancel covers.
 - **Clip frame ranges are data.** They live in the `.cfg` beside the model and
   are read by `CG_WeapAnim_RegisterClips`. Re-exporting a model must never mean
-  editing C, and no weapon may be named in that loader.
+  editing C, and no weapon may be named in that loader. The one-word line
+  `tracks` there says the exporter wrote each clip's rotations as a continuous
+  track ("The turns emerge from the mix", above).
 - **cgame is picture only.** It never touches ammo or weapon state. The owner
   has approved two exceptions. The first is MW2's view kick, and only the
   kick: cgame authors it and the client adds it into the command's aim. The
@@ -1798,8 +1838,8 @@ is reloaded out of on the next (step 4e: one frame of the SF shows first,
 the reload on time; the owner has left it as it is for now), and pressed
 again on its end it starts the next. `weapon_pose_test.c`'s `TestSFPicture`
 holds its picture to the pump's at 8, 16 and 33ms: released into a drop,
-carried by a sprint, kept through the sprint swap's holster, eased home from
-YY, taking over a sprint YY's ease home at the move layer's crossfade
+carried by a sprint, kept through the sprint swap's holster, in a forced idle
+after YY, taking over a sprint YY's forced idle at the move layer's crossfade
 (beside the SPAS's shot), never snapping, and the idle at rest after it,
 though `weaponAnimSeq` still names the SF (after it played out, after YY
 lost it, on the next gun).
@@ -1864,7 +1904,9 @@ kill in its raise, the death drop of every class, and a release on the
 command a fall kills its holder.
 Pose checks cover source retention, ladder holsters, loop/endpoint semantics,
 reload/action exclusions, ordinary sprint reversal and frame-only crossfades,
-plus YY flow (reversed draw, eased return, fire cut-in) and a sprint over the
+plus YY flow (reversed draw, MW2's forced idle frame by frame, fire cut-in,
+a raise's own end, a holster and a sprint taken out of a forced idle) and a
+sprint over the
 shot (lowered on the READY command after it, the fire clip still on screen
 across that command, the whole action played from its open note once back up)
 or the action (fire clip to its end, entry from rest after it), and the one
@@ -1875,11 +1917,12 @@ pose test links
 `TestLadderHeldPicture` is the ladder's holster under the held trigger: down
 its drop clip and the lowering over its own time, held at the drop's end and
 stowed for 3 seconds of the lock, then in hand at once into the shot or the
-action, home up the drop with the trigger let go (the lowering following the
-clip, never a snap), crossfaded from the pose shown out of a holster still on
-screen, and kept to its end toward another gun; grabbed again inside the
-return (out of a hang let go on the leaving command, and out of a holster left
-with the trigger up) it goes down from the lowering and the pose on screen, and
+action, into its forced idle with the trigger let go (the lowering going with
+the drop's weight, never a snap), crossfaded from the pose shown out of a
+holster still on screen, and kept to its end toward another gun; grabbed again
+inside the forced idle (out of a hang let go on the leaving command, and out of
+a holster left with the trigger up) its drop starts over from the pose on
+screen and the lowering goes down from where it is, and
 the raise after `WEAPON_LADDER` carries no lowering. `TestLadderKeepsDrop`
 (which pinned the old ladder restamp of a running drop as `TestRestampLower`)
 is a swap's drop, or the draw it reversed, running on at its own fit across a
@@ -1903,9 +1946,19 @@ wherever prediction's hand is (the picture's own where prediction has another
 gun in that slot). That test
 defines every symbol `cg_weapons.c` names and is linked without
 `-Wl,--gc-sections`, as MSVC needs.
-The glide return is compared frame by frame with the ordinary sprint exit
-from the same posture (carry, loop, exit under way, partial entry), in both
-rendering paths, for SPAS and M300.
+The forced idle out of every sprint posture (the loop, an exit under way, a
+partial entry, an entry that has not moved; a finished entry is not blended)
+is compared frame by frame with MW2's mix worked out by hand from the shipped
+poses, in both rendering paths, for SPAS and M300 (`TestForcedIdlePicture`,
+`TestForcedIdleFromUnmovedEntry`), with the loop's wrap
+(`TestLoopWrapIsFinished`) and a raise kept through a sprint holster, early,
+half way and late (`TestRaiseKeptThroughSprintHolster`). `TestKnifeTracks` is
+the G19's tactical knife through the real Pmove: what its clips store, the
+blade turned the rest of a full turn out of the carry and out of a kept
+raise, the short way out of a plain YY, a Y inside the entry and with the
+sprint still on, never turned by an ordinary raise, drop or sprint, and the
+SPAS, which does not say `tracks`, mixed the short way where it stores a
+forearm on the far side. Every rule in it was mutation-checked.
 `stance_shared_test.c` checks the shared stance definitions and the hit
 volumes' contract and geometry (`BG_PlayerHitVolumes`, `BG_HitVolumeTrace`);
 `offhand_server_test.c` also checks a prone death drop and a prone throw.
@@ -2379,6 +2432,15 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   lerps with its carrier. `CG_Missile` registers a missile's weapon on first
   sight: never rely on someone holding it (a frag in flight is
   `WP_GRENADE_LAUNCHER`, which nobody holds).
+- The G19's Tactical Knife (`BG_ATTACHMENT_TACTICAL_KNIFE`, the catalog's
+  G19 row; three fitted view models, `knife.iqm`, `knife_semi.iqm`,
+  `knife_auto.iqm`, with two joints after the gun's: `support_arm` and
+  `knife`) is picture only: the left hand carries a reversed blade under the
+  pistol, and the knife button is still the ordinary melee. Its turn out of a
+  sprint YY is not code ("The turns emerge from the mix"): `build_g19.py`
+  authors the blade's angle in each clip and the exporter stores the tracks.
+  The models share the G19's clip config, which says `tracks`. Regenerate
+  with `python3 dev/tools/build_g19.py` (`--check` is read-only).
 - The Tactical Insertion (`WP_TACTICAL_INSERTION`) is appended lethal
   equipment (17 basegame / 20 missionpack; its item is appended at the end of
   `bg_itemlist`), MW2's `flare_mp` in the LETHAL slot (owner's choice of MW2's

@@ -677,7 +677,6 @@ typedef struct {
 	// while cg.time is below it, WeaponCycleAllowed 0x59D5CD).
 	int			weaponForcedSelectTime;
 	int			reloadStartTime;		// cg.time when WEAPON_RELOADING began, 0 when not reloading
-	float           knifeTurnWeight;     // current first-person offhand blend, 0..1
 	modelPose_t	weaponPose;			// blended skeletal pose for the viewmodel, built each frame by cg_anim.c
 	int			weaponAnimation;
 	int			weaponAnimationTime;

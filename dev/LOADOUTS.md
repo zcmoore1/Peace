@@ -144,11 +144,21 @@ class. The new loadout arrives on the next spawn (next round in S&D), not instan
 
 Choose **Pistols → G19 → Attachments → Tactical Knife** in either slot. Equip
 Second Nature to fit Select Fire as well. The left hand carries the blade
-horizontally under the pistol. While sprinting with the G19, tap **Y**, release
-sprint, then tap **Y** again before the holster finishes. Releasing the sprint
-button or easing off forward between taps both work. The knife turns back into
-the supporting grip as the G19 comes back. The regular melee input still uses
-the existing melee action.
+reversed under the pistol. The regular melee input still uses the existing
+melee action.
+
+The knife's turn is not a feature in code. Sprint with the G19 until it is in
+its carry, tap **Y**, end the sprint, then tap **Y** again before the holster
+finishes: the gun is ready at once and the blade turns the rest of a full
+turn, end over end, as idle takes the picture over half a second. The same
+happens out of a raise: while the G19 is still coming up, sprint, **Y**, end
+the sprint, **Y**. The sprint has to be over at the second **Y** (ease the
+stick off, press sprint again, or aim): it latches, so letting go of the
+button alone does not end it, and with it still on the gun simply lowers
+again. Plain **YY**, or a **Y** inside the sprint's entry, does not turn it.
+All of that comes from MW2's blend and what the G19's clips store; see
+"The turns emerge from the mix" in `CLAUDE.md` and
+`dev/MW2_VIEWMODEL_ANIM.md`.
 
 ### G19 Select Fire
 
@@ -262,12 +272,12 @@ When the request returns to the gun still held during an unfinished ordinary
 drop, shared pmove makes it READY with no remaining drop timer. The normal firing
 checks run in that same update, without an extra raise or animation lock. This
 also allows YY after a new gun appears during its raise, or during a reload tail.
-The viewmodel travels back along its current draw/drop clip, easing over the
-remaining motion's natural duration, capped at 250ms, then fading to idle over
-40ms. An interrupted draw reverses that same clip from its current position.
+The picture is MW2's forced idle: the draw or drop clip on screen plays on at
+its own speed while idle takes its weight in a straight line over 500ms. An
+interrupted draw reverses that same clip from its current position.
 Base-action releases (including a reload interrupted by a holster) blend from
 the last rendered pose over 100ms. These add no gameplay delay; a new shot
-cancels the visual return.
+takes the picture at once.
 
 This does not manufacture ammunition, erase an unfinished bolt/pump cycle, or
 override sprint/ladder restrictions. A reload canceled before insertion does
@@ -303,22 +313,19 @@ the close note never meets a sprint lock. A reload is still lowered at once
 (MW2's sprint raise is taken out of its reload states).
 
 Sprint + Y and sprint + YY use the ordinary cycle/drop-cancellation path.
-On cancellation a retained draw/drop or sprint transition returns along its
-visible clip. A swap does not end a sprint (a sprint latches, as in MW2), so
-its entry resumes without jumping back to frame zero: the YY command readies the
-gun (MW2's double-tap cancel comes after its sprint check, iw4x 0x44C4D7, so
-a pump or bolt still owed is worked first) and the next command lowers it again
-from the pose its return shows. Sprint, Y, end the
-sprint (a fresh sprint press, aim, letting go of forward), Y brings the
-retained entry, carry or exit home through the same move-layer return, as
-the ordinary sprint exit would bring that posture home. A carry (finished
-entry or the loop) plays the whole exit, `BG_WeaponSprintOutTime` (300ms
-for the SPAS and the M300, MW2's); a partial entry runs back over the same whole
-exit time, like a sprint tap's reversal, so a slight entry eases home rather
-than flicking back; an exit under way keeps its pace. The clock is linear
-and uncapped by `MOVE_RETURN_MS`: the authored clip already eases the pose,
-and easing the clock as well made the start nearly motionless. A carry loop
-drops its bob onto the exit's first frame, as an ordinary stop in the loop does.
+A holster begun in a sprint keeps the picture it interrupted (MW2 starts no
+drop animation while sprinting): the sprint carry, an entry or exit, a shot,
+or a raise the sprint never took. A swap does not end a sprint (a sprint
+latches, as in MW2): the YY command readies the gun (MW2's double-tap cancel
+comes after its sprint check, iw4x 0x44C4D7, so a pump or bolt still owed is
+worked first) and the next command lowers it again, its entry started over
+and released from the pose on screen. Sprint, Y, end the sprint (a fresh
+sprint press, aim, letting go of forward), Y is the glide: the gun is ready
+at once and the kept picture goes into MW2's forced idle. The carry keeps
+looping, an entry or exit plays on to its end, and idle takes the weight in
+a straight line over 500ms. An entry that had already finished is not
+blended (MW2 takes idle at once when nothing is still running); it is let
+go over the retained layer's 80ms.
 This is only visual travel after gameplay has already become ready. Firing owns
 the picture immediately once gameplay permits it. The blend never changes a
 busy timer, ammunition or chamber debt.

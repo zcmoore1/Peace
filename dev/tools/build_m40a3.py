@@ -47,6 +47,23 @@ def quat(angles):
     cx, cy, cz, sx, sy, sz = math.cos(x), math.cos(y), math.cos(z), math.sin(x), math.sin(y), math.sin(z)
     return (sx*cy*cz-cx*sy*sz, cx*sy*cz+sx*cy*sz, cx*cy*sz-sx*sy*cz, cx*cy*cz+sx*sy*sz)
 def channels(p, angles=(0, 0, 0), s=1): return (*p, *quat(angles), s, s, s)
+def tracks(poses):
+    """Write every joint's rotations as one continuous track: the clip's first
+    key with w >= 0, each later key on the side of the one before it. q and -q
+    are the same rotation, and a clip is exported knowing nothing of any other,
+    so two clips can store the same joint on opposite sides: a joint turned
+    about half way round stores w near 0, and which side of it the first key
+    falls on decides. Nothing shows it until two clips are added together
+    without asking (MW2's forced idle, cg_anim.c)."""
+    out = []
+    for i, frame in enumerate(poses):
+        row = []
+        for j, c in enumerate(frame):
+            q = c[3:7]
+            flip = dot(q, out[i-1][j][3:7]) < 0 if i else q[3] < 0
+            row.append((*c[:3], *(tuple(-x for x in q) if flip else q), *c[7:]))
+        out.append(row)
+    return out
 
 
 class Mesh:
@@ -248,6 +265,7 @@ def iqm(mesh, animations, nodes=NODES, shader_prefix="peace/m40_", source="asset
         vertices.extend(v); triangles.extend(tuple(first+i for i in tri) for tri in tris)
     frames, anims, cfg = [], [], []
     for name,poses,fps,loop in animations:
+        poses = tracks(poses)
         anims.append((label(name),len(frames),len(poses),fps,int(loop)))
         cfg.append(f'{name} {len(frames)} {len(poses)} {fps:.8g} {int(loop)}')
         frames.extend(poses)

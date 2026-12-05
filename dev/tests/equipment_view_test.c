@@ -331,11 +331,12 @@ static void TestLadderView(void) {
   view.cmd.buttons=0; low=ViewStep();
   if(way==5) CHECK(viewPs.weaponstate==WEAPON_READY && viewPs.weaponTime==0 && low>last-4 && low<=last);
   else CHECK(viewPs.weaponstate==WEAPON_READY && viewPs.weaponTime==0 && low>22 && low<=24);
-  for(n=0;low>0 && n<64 && !(way>=4 && n==3);n++) {
+  /* it goes with the drop's weight through MW2's forced idle, 500ms */
+  for(n=0;low>0 && n<80 && !(way>=4 && n==3);n++) {
    last=low; low=ViewStep();
    CHECK(viewPs.weaponstate==WEAPON_READY && low>=0 && low<=last && last-low<4);
   }
-  if(way<4) { CHECK(low==0 && n>=8 && n*8<=300); continue; }
+  if(way<4) { CHECK(low==0 && n>=8 && n*8<=500+16); continue; }
   /* Grabbed again while the gun is still coming home: the new holster takes
    * it down from where it is on screen, over its own time, and no frame moves
    * it more than that holster's step. (It never starts again from the top.) */

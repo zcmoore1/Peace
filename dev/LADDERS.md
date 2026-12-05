@@ -208,15 +208,16 @@ See `dev/SEARCH_AND_DESTROY.md` for multiplayer and solo objective practice.
   is stowed for as long as the trigger is held, though pmove still has it in
   hand. Dedicated climbing-hand animations are not supplied. The existing
   still-swap presentation ownership is retained. When leaving cancels the
-  holster the picture never snaps with the gun READY: it comes home up the
-  drop it went down, the lowering with it (YY flows). A shot or the action
+  holster the picture never snaps with the gun READY: the drop goes into
+  MW2's forced idle, the lowering with its weight (YY flows). A shot or the action
   started on that command takes the picture instead: from the pose shown when
   the holster was still on screen, and at once out of a hung one, where there
   was no gun on screen to flow from (the gun is in hand, firing or being
   pumped, on that frame).
-  - **Grabbed again while it is still coming home**, the new holster takes the
-    gun down from the lowering and the pose on screen, over its own time
-    (`cg_anim.c`, `cg_ladderLowerStart`): it never starts again from the top.
+  - **Grabbed again while it is still in that forced idle**, the new holster
+    starts its drop over from the pose on screen and takes the lowering down
+    from where it is, over its own time (`cg_anim.c`, `cg_ladderLowerStart`):
+    it never starts again from the top.
     Reachable by sliding to the floor inside the holster and pressing forward
     again, or slipping off and back on at a ladder's edge.
   - **A gun with no view model** (the machinegun and the Quake 3 guns) has only
@@ -290,7 +291,7 @@ it, Y back on the ladder, the hang and the jump's shot with the trigger held),
 and `TestG19Ladder` the G19 in semi, in auto and grabbed during its
 SF. The picture is checked in the loadout suite:
 `weapon_pose_test.c` (`TestLadderHeldPicture`, with the ladder grabbed again
-inside the return and the raise after the empty hands; `TestLadderKeepsDrop`)
+inside the forced idle and the raise after the empty hands; `TestLadderKeepsDrop`)
 and, through the real `CG_AddViewWeapon`, `equipment_view_test.c`
 (`TestLadderView`, `TestLadderViewEdges`, `TestLadderPlainGun`).
 Linux: repeat with `LADDER_TEST_DEFINES=-DMISSIONPACK` to check the full stat layout.

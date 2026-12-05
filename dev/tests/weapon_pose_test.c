@@ -1,6 +1,7 @@
 /* Real presentation code, real clip definitions, no gameplay mutations.
  * Ownership follows action categories, not weapon IDs or named glitches. */
 #include "../../code/cgame/cg_anim.c"
+#include "../../code/game/bg_g19_data.h"	/* the knife model's joints, for TestKnifeTracks */
 cg_t cg;
 static int checks;
 static FILE *input;
@@ -93,6 +94,89 @@ static float PoseDistance(const modelPose_t *a,const modelPose_t *b) {
   if(d>distance)distance=d;
  }
  return distance;
+}
+static float GunRotationDistance(const modelPose_t *a,const modelPose_t *b) {
+ float same=0,opposite=0;int k;
+ for(k=0;k<4;k++) {
+  float x=a->joints[0].rotate[k],y=b->joints[0].rotate[k];
+  same+=(x-y)*(x-y);opposite+=(x+y)*(x+y);
+ }
+ return sqrtf(same<opposite ? same : opposite);
+}
+/* Clips may store a joint's rotation with either quaternion sign; q and -q
+ * are the same rotation, so compare whichever sign is nearer. */
+static float RigDistance(const modelPose_t *a,const modelPose_t *b) {
+ float distance=0;int j,k;
+ CHECK(a->numJoints==b->numJoints);
+ for(j=0;j<a->numJoints;j++) {
+  float same=0,opposite=0;
+  for(k=0;k<3;k++) {
+   float d=fabs(a->joints[j].translate[k]-b->joints[j].translate[k]);
+   if(d>distance)distance=d;
+  }
+  for(k=0;k<4;k++) {
+   float x=a->joints[j].rotate[k],y=b->joints[j].rotate[k];
+   if(fabs(x-y)>same)same=fabs(x-y);
+   if(fabs(x+y)>opposite)opposite=fabs(x+y);
+  }
+  if((same<opposite ? same : opposite)>distance)distance=same<opposite ? same : opposite;
+ }
+ return distance;
+}
+/* MW2's forced idle, worked out here from iw4x.exe and never by the code's own
+ * formula. The animation on screen keeps a goal weight of 0 and idle one of 1
+ * (StartWeaponAnim, 0x59b270); each weight goes to its goal in a straight line
+ * over the transition (XAnimUpdateInfoInternal, 0x652b50); a weight of exactly
+ * 0 first becomes FORCE_IDLE_FLOOR of its goal (0x652380); the pose is every
+ * animation times its weight over the sum of the weights (XAnimCalc, 0x659060).
+ * `from` is the weight the animation stood at, `elapsed` the ms since. */
+static float ForcedIdleShare(float from,float elapsed) {
+ float s=elapsed/FORCE_IDLE_MS,clip,idle;
+ if(s>=1) return 0;
+ clip=from+(0-from)*s;
+ idle=from>=1 ? FORCE_IDLE_FLOOR*1 : 1-from;
+ idle=idle+(1-idle)*s;
+ return clip/(clip+idle);
+}
+/* A clip's pose at `ms`, from the decoded IQM and the clip table alone: a
+ * one-shot holds its last authored frame, a loop wraps over its whole length. */
+static void ClipPose(const weapAnimDef_t *def,int clip,float ms,modelPose_t *out) {
+ const weapAnimClip_t *c=&def->clips[clip];
+ float frames=ms*c->framerate/1000.0f,f;int a,b;
+ if(c->loop) frames=fmodf(frames,(float)c->numFrames);
+ else if(frames>c->numFrames-1) frames=(float)(c->numFrames-1);
+ if(frames<0) frames=0;
+ a=(int)frames;f=frames-a;b=a+1;
+ if(b>=c->numFrames) b=c->loop ? 0 : c->numFrames-1;
+ trap_R_BlendModelPoses(out,&authored[c->firstFrame+a],1-f,&authored[c->firstFrame+b],f);
+}
+/* The authored frame nearest `ms`, the earlier one on a tie. */
+static void ClipNearestPose(const weapAnimDef_t *def,int clip,float ms,modelPose_t *out) {
+ const weapAnimClip_t *c=&def->clips[clip];
+ float frames=ms*c->framerate/1000.0f;int a;
+ if(c->loop) frames=fmodf(frames,(float)c->numFrames);
+ else if(frames>c->numFrames-1) frames=(float)(c->numFrames-1);
+ if(frames<0) frames=0;
+ a=(int)frames;
+ if(frames-a>.5f) a++;
+ if(a>=c->numFrames) a=c->loop ? 0 : c->numFrames-1;
+ *out=authored[c->firstFrame+a];
+}
+/* What MW2 would have on screen: `share` of the clip at clipMs over idle at
+ * idleMs. Native rendering mixes the two poses themselves. Frame-only rendering
+ * has one pair of frames to give the renderer: it shows the clip's own pair
+ * while that is all but the whole picture, and after that crossfades each
+ * clip's nearest authored frame. */
+static void ForcedIdlePose(const weapAnimDef_t *def,int clip,float clipMs,float idleMs,float share,modelPose_t *out) {
+ modelPose_t idle,source;
+ if(nativePose) {
+  ClipPose(def,WANIM_IDLE,idleMs,&idle);ClipPose(def,clip,clipMs,&source);
+ } else if(share>=.999f) {
+  ClipPose(def,clip,clipMs,out);return;
+ } else {
+  ClipNearestPose(def,WANIM_IDLE,idleMs,&idle);ClipNearestPose(def,clip,clipMs,&source);
+ }
+ trap_R_BlendModelPoses(out,&idle,1-share,&source,share);
 }
 static void Picture(playerState_t *ps,int msec,modelPose_t *out) {
  refEntity_t entity;playerState_t before=*ps;
@@ -334,9 +418,10 @@ static void TestRelease(weapAnimDef_t *def) {
    CHECK(cg_weapLayers[LAYER_SPRINT].time>=time);
    CHECK(cg_weapLayers[LAYER_SPRINT].startFraction>0);
   } else {
-   CHECK(retained->weight==0 && move->fit==MOVE_FIT_RETURN);
-   CHECK(move->clip==WANIM_SPRINT_IN && move->weight==1);
-   CHECK(move->time<time && move->returnTo==0);
+   /* The entry was still running: the forced idle takes it, and it plays on. */
+   CHECK(retained->weight==0 && move->fit==MOVE_FIT_FORCED_IDLE);
+   CHECK(move->clip==WANIM_SPRINT_IN && fabs(move->weight-ForcedIdleShare(1,1))<.0001f);
+   CHECK(fabs(move->time-(time+1))<.01f);
   }
   weight=retained->weight;
   for(t=0;t<100 && retained->weight>0;t++) {
@@ -392,10 +477,10 @@ static void TestFirstDraw(weapAnimDef_t *def, int weapon) {
  CHECK(cg_weapLayers[LAYER_RETAINED].weight==0);
 }
 /* YY is one continuous motion, driven by the REAL PM_Weapon (no hand-built
- * states). Gameplay is READY the moment the drop is cancelled; only the picture
- * eases home along the clip it was showing, and a shot takes it over at once. */
+ * states). Gameplay is READY the moment the drop is cancelled; the picture is
+ * MW2's forced idle, and a shot takes it over at once. */
 void PickupWeaponStep(pmove_t *move, int msec);
-int PickupNoteTime(int weapon, int seq, int kind);
+int PickupNoteTime(int weapon, int seq, int note);
 static pmove_t flow;
 static playerState_t flowPs;
 static void FlowTrace(trace_t *t,const vec3_t a,const vec3_t b,const vec3_t c,const vec3_t d,int e,int f) {
@@ -420,48 +505,62 @@ static void FlowStep(void) {
  CHECK(!memcmp(&before,&flowPs,sizeof(flowPs)));
 }
 static void FlowSlot(int slot) { flow.cmd.weapon=BG_SLOT_COMMAND+slot; }
-/* Ease home, never jump: every frame moves toward the rest pose by at most the
- * whole clip over MOVE_RETURN_MS at smoothstep's 1.5x peak, and arrives in time. */
-static void FlowReturn(int clip,float home,float len) {
+/* A forced idle from its first picture to its last, 8ms a frame. `from` is the
+ * clip's clock and `weight` its layer's weight before the cancel, `shown` the ms
+ * of it already drawn (the cancel's own frame), `dir` the way the clip was
+ * running. The clip plays on at its authored speed, a one-shot holding its end
+ * and a loop turning; the weight is MW2's on every frame; the gun stays ready;
+ * and nothing is left of it once the transition is over. */
+static void FlowForcedIdle(const weapAnimDef_t *def,int clip,float from,float weight,int dir,int shown) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
- float last,step=len/MOVE_RETURN_MS*8*1.5f+.01f,steps[64],peak=0;
- int held,n=0;
+ float span=CG_WeapAnim_ClockSpan(def,clip),time=from+shown*dir;
+ int elapsed;
+ for(elapsed=shown;elapsed<FORCE_IDLE_MS;elapsed+=8) {
+  if(!def->clips[clip].loop) {
+   if(time>span) time=span;
+   if(time<0) time=0;
+  }
+  CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
+  CHECK(cg_returnTime==RETURN_BLEND_MSEC); /* no pose release over it */
+  CHECK(move->clip==clip && move->fit==MOVE_FIT_FORCED_IDLE);
+  if(fabs(move->time-time)>=.01f || fabs(move->weight-ForcedIdleShare(weight,(float)elapsed))>=.0001f)
+   fprintf(stderr,"forced idle: clip %d at %dms: clock %.3f want %.3f, weight %.5f want %.5f\n",
+    clip,elapsed,move->time,time,move->weight,ForcedIdleShare(weight,(float)elapsed));
+  CHECK(fabs(move->time-time)<.01f);
+  CHECK(fabs(move->weight-ForcedIdleShare(weight,(float)elapsed))<.0001f);
+  FlowStep(); time+=8*dir;
+ }
  CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
- CHECK(cg_returnTime==RETURN_BLEND_MSEC); /* no second blend over the clip return */
- CHECK(move->clip==clip && move->fit==MOVE_FIT_RETURN && move->weight==1);
- for(held=0;move->targetWeight>0 && held<=MOVE_RETURN_MS+16;held+=8) {
-  last=move->time; FlowStep();
-  CHECK(move->clip==clip && fabs(move->time-last)<=step);
-  CHECK(fabs(home-move->time)<=fabs(home-last)+.01f);
-  if(n<64) steps[n++]=fabs(move->time-last);
- }
- CHECK(move->targetWeight==0 && fabs(move->time-home)<.01f && held<=MOVE_RETURN_MS+8);
- /* Eased, not linear: it sets off and settles gently around a faster middle. */
- for(held=0;held<n;held++) if(steps[held]>peak) peak=steps[held];
- if(n>=8) CHECK(steps[0]<peak*.5f && steps[n-1]<peak*.5f);
- for(held=0;held<48;held+=8) {
-  FlowStep();CHECK(fabs(move->time-home)<.01f);
- }
- CHECK(move->weight==0);
+ CHECK(move->fit==MOVE_FIT_NONE && move->weight==0 && move->targetWeight==0);
 }
-/* A Y pressed while a cancel is still easing home carries on from that pose. */
-static void FlowHolsterMidReturn(weapAnimDef_t *def,int clip) {
+/* A Y pressed during a forced idle starts the holster over, as MW2 starts its
+ * drop animation over, but from the pose on screen: the fading clip is let go,
+ * the drop fades in from its first frame, and the 100ms release covers it. */
+static void FlowHolsterMidForcedIdle(int clip) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
- float last=move->time,len=CG_WeapAnim_ClipLength(def,clip);
+ modelPose_t before,after;
  int t;
- for(t=0;t<MOVE_RETURN_MS/3;t+=8) { FlowStep(); }
- CHECK(move->fit==MOVE_FIT_RETURN && move->clip==clip);
- last=move->time;
+ for(t=0;t<FORCE_IDLE_MS/6;t+=8) { FlowStep(); }
+ CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==clip && move->weight>0 && move->weight<1);
+ Picture(&flowPs,0,&before);
  FlowSlot(flowPs.stats[STAT_ACTIVE_SLOT]==SLOT_PRIMARY ? SLOT_SECONDARY : SLOT_PRIMARY); FlowStep();
- CHECK(flowPs.weaponstate==WEAPON_DROPPING && move->clip==clip && move->weight==1);
- CHECK(fabs(move->time-last)<=8*len/BG_WeaponDropTime(flowPs.weapon)+.01f);
+ CHECK(flowPs.weaponstate==WEAPON_DROPPING);
+ CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORWARD && move->startFraction==0);
+ CHECK(move->weight>0 && move->weight<1 && move->targetWeight==1);
+ CHECK(cg_returnTime==0);
+ Picture(&flowPs,0,&after);
+ CHECK(PoseDistance(&before,&after)<.001f);
 }
 static void TestFlow(weapAnimDef_t *def) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
- float raise=CG_WeapAnim_ClipLength(def,WANIM_RAISE), drop=CG_WeapAnim_ClipLength(def,WANIM_DROP), last;
- int sixth,t;
+ float raise=CG_WeapAnim_ClipLength(def,WANIM_RAISE), last;
+ int sixth,t,native;
+ /* MW2's numbers: the transition is the float at iw4x 0x711ddc, the floor the
+  * double at 0x6f7d60. */
+ CHECK(FORCE_IDLE_MS==500.0f && FORCE_IDLE_FLOOR==0.001f);
  for(sixth=1;sixth<=5;sixth+=2) {
-  /* YY during the SPAS draw: Y reverses the same draw, Y again eases it up. */
+  /* YY during the SPAS draw: Y reverses the same draw; Y again and the gun is
+   * ready, with that draw still running down while idle takes its weight. */
   FlowBegin(); FlowSlot(SLOT_SECONDARY);
   for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_RAISING &&
    flowPs.weaponTime<=BG_WeaponRaiseTime(WP_SHOTGUN)*(6-sixth)/6);t+=8) FlowStep();
@@ -476,8 +575,8 @@ static void TestFlow(weapAnimDef_t *def) {
    last=move->time;
   }
   FlowSlot(SLOT_SECONDARY); FlowStep();
-  FlowReturn(WANIM_RAISE,raise,raise);
-  /* YY cancelling the SPAS holster: the gun comes back up its own drop. */
+  FlowForcedIdle(def,WANIM_RAISE,last,1,-1,8);
+  /* YY cancelling the SPAS holster: the drop runs on while idle takes its weight. */
   for(t=0;t<200;t+=8) FlowStep();
   CHECK(flowPs.weaponstate==WEAPON_READY && move->weight==0);
   FlowSlot(SLOT_PRIMARY); FlowStep();
@@ -486,41 +585,68 @@ static void TestFlow(weapAnimDef_t *def) {
   while(flowPs.weaponstate==WEAPON_DROPPING &&
    flowPs.weaponTime>BG_WeaponDropTime(WP_SHOTGUN)*(6-sixth)/6) FlowStep();
   CHECK(flowPs.weaponstate==WEAPON_DROPPING && move->clip==WANIM_DROP && move->weight==1);
+  last=move->time;
   FlowSlot(SLOT_SECONDARY); FlowStep();
-  FlowReturn(WANIM_DROP,0,drop);
+  FlowForcedIdle(def,WANIM_DROP,last,1,1,8);
  }
- /* Y again while either kind of cancel is still easing home. */
- FlowBegin(); FlowSlot(SLOT_SECONDARY);
- for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_RAISING &&
-  flowPs.weaponTime<=BG_WeaponRaiseTime(WP_SHOTGUN)/2);t+=8) FlowStep();
- FlowSlot(SLOT_PRIMARY); FlowStep(); FlowSlot(SLOT_SECONDARY); FlowStep();
- FlowHolsterMidReturn(def,WANIM_RAISE);
- CHECK(move->fit==MOVE_FIT_REVERSE);
+ /* A drop cancelled while it is still fading in from idle: its weight sets off
+  * from where it stood, and idle's from what that left of it (no floor). */
  FlowBegin(); FlowSlot(SLOT_SECONDARY);
  for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=8) FlowStep();
- FlowSlot(SLOT_PRIMARY); FlowStep();
- while(flowPs.weaponstate==WEAPON_DROPPING && flowPs.weaponTime>BG_WeaponDropTime(WP_SHOTGUN)/2) FlowStep();
- CHECK(flowPs.weaponstate==WEAPON_DROPPING && move->clip==WANIM_DROP);
- FlowSlot(SLOT_SECONDARY); FlowStep();
- FlowHolsterMidReturn(def,WANIM_DROP);
- CHECK(move->fit==MOVE_FIT_FORWARD);
- /* Sprinting out of a cancel still easing home carries nothing: the return is
-  * not an action, and retaining the drop would send the gun back down. */
- FlowSlot(SLOT_SECONDARY); FlowStep();
- CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_RETURN && move->clip==WANIM_DROP);
- flowPs.pm_flags|=PMF_SPRINTING; flowPs.weaponstate=WEAPON_SPRINT_IN;
- flowPs.weaponTime=BG_WeaponSprintInTime(flowPs.weapon);
- Update(def,&flowPs,8);
- CHECK(!cg_retainedActive && cg_weapLayers[LAYER_SPRINT].clip==WANIM_SPRINT_IN);
+ FlowSlot(SLOT_PRIMARY); FlowStep(); FlowStep();
+ CHECK(flowPs.weaponstate==WEAPON_DROPPING && move->clip==WANIM_DROP && move->weight>0 && move->weight<1);
+ last=move->time;
+ { float weight=move->weight;
+   FlowSlot(SLOT_SECONDARY); FlowStep();
+   FlowForcedIdle(def,WANIM_DROP,last,weight,1,8); }
+ /* Y again during either kind of forced idle, in both rendering paths. */
+ LoadAuthoredPoses("assets/baseq3/models/weapons2/spas12/view.iqm");
+ for(native=0;native<2;native++) {
+  nativePose=native;
+  FlowBegin(); FlowSlot(SLOT_SECONDARY);
+  for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_RAISING &&
+   flowPs.weaponTime<=BG_WeaponRaiseTime(WP_SHOTGUN)/2);t+=8) FlowStep();
+  FlowSlot(SLOT_PRIMARY); FlowStep(); FlowSlot(SLOT_SECONDARY); FlowStep();
+  FlowHolsterMidForcedIdle(WANIM_RAISE);
+  FlowBegin(); FlowSlot(SLOT_SECONDARY);
+  for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=8) FlowStep();
+  FlowSlot(SLOT_PRIMARY); FlowStep();
+  while(flowPs.weaponstate==WEAPON_DROPPING && flowPs.weaponTime>BG_WeaponDropTime(WP_SHOTGUN)/2) FlowStep();
+  CHECK(flowPs.weaponstate==WEAPON_DROPPING && move->clip==WANIM_DROP);
+  FlowSlot(SLOT_SECONDARY); FlowStep();
+  FlowHolsterMidForcedIdle(WANIM_DROP);
+  /* Sprinting out of a forced idle carries nothing: it is on its way out, not
+   * an action, and the entry starts over, released from the pose on screen. */
+  FlowSlot(SLOT_SECONDARY); FlowStep();
+  CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_DROP);
+  flowPs.pm_flags|=PMF_SPRINTING; flowPs.weaponstate=WEAPON_SPRINT_IN;
+  flowPs.weaponTime=BG_WeaponSprintInTime(flowPs.weapon);
+  Update(def,&flowPs,8);
+  CHECK(!cg_retainedActive && cg_weapLayers[LAYER_SPRINT].clip==WANIM_SPRINT_IN);
+  CHECK(cg_weapLayers[LAYER_SPRINT].startFraction==0 && cg_weapLayers[LAYER_SPRINT].time==0);
+  CHECK(move->weight==0 && move->fit==MOVE_FIT_NONE && cg_returnTime==0);
+ }
+ nativePose=qfalse;
  /* YY then fire: the shot owns the picture on its first frame. */
  FlowBegin(); FlowSlot(SLOT_SECONDARY);
  for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_RAISING &&
   flowPs.weaponTime<=BG_WeaponRaiseTime(WP_SHOTGUN)/2);t+=8) FlowStep();
  FlowSlot(SLOT_PRIMARY); FlowStep(); FlowSlot(SLOT_SECONDARY); FlowStep();
- CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_RETURN);
+ CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_FORCED_IDLE);
  flow.cmd.buttons=BUTTON_ATTACK; FlowStep();
  CHECK(flowPs.weaponstate==WEAPON_FIRING && move->targetWeight==0 && move->fit==MOVE_FIT_NONE);
  CHECK(cg_weapLayers[LAYER_BASE].clip==WANIM_FIRE);
+ CHECK(cg_returnTime==RETURN_BLEND_MSEC);	/* a cut, not a release */
+ /* A raise that runs its lock out is not a cancel: it ends on its last frame
+  * and hands to idle with the short crossfade, never a forced idle. */
+ FlowBegin(); FlowSlot(SLOT_SECONDARY);
+ for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY);t+=8) {
+  FlowStep(); CHECK(move->fit!=MOVE_FIT_FORCED_IDLE);
+ }
+ CHECK(flowPs.weapon==WP_SHOTGUN && move->fit==MOVE_FIT_NONE && move->targetWeight==0);
+ CHECK(move->clip==WANIM_RAISE && move->time==raise && move->weight>0 && move->weight<1);
+ for(t=0;t<48;t+=8) { FlowStep(); CHECK(move->time==raise && move->fit==MOVE_FIT_NONE); }
+ CHECK(move->weight==0);
 }
 /* The knife puts nothing down (MW2's MeleeInit and MeleeEnd write over the
  * gun's state): the press takes the gun away on that command, no drop is ever
@@ -708,15 +834,16 @@ static void TestShortDropKept(void) {
  CG_WeapAnim_RegisterClips(gun,0,NULL);
 }
 /* A short sprint, Y, end the sprint, Y: the real PM_Weapon cancels the
- * holster immediately. Its retained entry must travel home along the authored
- * motion in both native and frame-only rendering, with no gameplay lock.
+ * holster immediately. The entry or exit the holster kept is what the forced
+ * idle takes: it plays on to its end while idle takes its weight, in both
+ * native and frame-only rendering, with no gameplay lock.
  * PM_CheckSprint's flag is set and cleared directly here; how a sprint ends
  * (MW2's latch) is TestSprintReentry's and the loadout suite's. */
 static void TestSprintFlow(weapAnimDef_t *def) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE], *retained=&cg_weapLayers[LAYER_RETAINED];
- modelPose_t before,after;
+ modelPose_t after,want;
  int native,exiting,t,part,clip;
- float from,last,home;
+ float from;
  LoadAuthoredPoses("assets/baseq3/models/weapons2/spas12/view.iqm");
  for(native=0;native<2;native++)for(exiting=0;exiting<2;exiting++)for(part=1;part<4;part++) {
   nativePose=native;
@@ -736,39 +863,28 @@ static void TestSprintFlow(weapAnimDef_t *def) {
   FlowSlot(SLOT_PRIMARY); FlowStep();
   CHECK(flowPs.weaponstate==WEAPON_DROPPING && CG_WeapAnim_HoldsDrop());
   CHECK(retained->clip==clip && retained->weight==1);
-  Picture(&flowPs,0,&before); from=retained->time;
+  from=retained->time;
   flow.cmd.buttons=0; flowPs.pm_flags&=~PMF_SPRINTING;
   FlowSlot(SLOT_SECONDARY); flow.cmd.serverTime+=8; PickupWeaponStep(&flow,8);
   Picture(&flowPs,0,&after);
   CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
   CHECK(!CG_WeapAnim_HoldsDrop() && retained->weight==0);
-  CHECK(move->fit==MOVE_FIT_RETURN && move->clip==clip && move->weight==1);
-  CHECK(fabs(move->time-from)<.01f && PoseDistance(&before,&after)<.001f);
-  home=exiting ? CG_WeapAnim_LastFrameTime(def,clip) : 0;
-  /* A partial entry runs back over the whole exit, as a sprint tap reverses
-   * it; an exit under way keeps the exit's own pace for what is left of it. */
-  CHECK(fabs(move->returnLength-(exiting ? (home-from)/home*BG_WeaponSprintOutTime(flowPs.weapon) :
-   BG_WeaponSprintOutTime(flowPs.weapon)))<1);
-  for(t=0;move->targetWeight>0 && t<BG_WeaponSprintOutTime(flowPs.weapon)+16;t+=8) {
-   last=move->time; FlowStep();
-   CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
-   CHECK(move->clip==clip && fabs(home-move->time)<=fabs(home-last)+.01f);
+  /* The same clip at the same place; all idle has yet is MW2's floor. */
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==clip && fabs(move->time-from)<.01f);
+  if(native) {
+   ForcedIdlePose(def,clip,from,0,ForcedIdleShare(1,0),&want);
+   CHECK(RigDistance(&after,&want)<.001f);
   }
-  CHECK(move->targetWeight==0 && fabs(move->time-home)<.01f && t+8>=move->returnLength);
-  /* The return has reached home. Its short release must hold that endpoint;
-   * advancing a returned entry away again gives the tail a visible hiccup. */
-  for(t=0;t<48;t+=8) {
-   FlowStep();CHECK(fabs(move->time-home)<.01f);
-  }
-  CHECK(move->weight==0 && cg_weapLayers[LAYER_SPRINT].weight==0);
+  FlowForcedIdle(def,clip,from,1,1,0);
+  CHECK(cg_weapLayers[LAYER_SPRINT].weight==0);
 
   /* A trigger after cancellation takes the picture immediately, even while
-   * the entry is still returning. It must never preserve a delayed shot. */
+   * the entry is still fading. It must never preserve a delayed shot. */
   flow.cmd.buttons=BUTTON_SPRINT; flowPs.pm_flags|=PMF_SPRINTING;
   for(t=0;t<64;t+=8) FlowStep();
   FlowSlot(SLOT_PRIMARY); FlowStep();
   flow.cmd.buttons=0; flowPs.pm_flags&=~PMF_SPRINTING;
-  FlowSlot(SLOT_SECONDARY); FlowStep(); CHECK(move->fit==MOVE_FIT_RETURN);
+  FlowSlot(SLOT_SECONDARY); FlowStep(); CHECK(move->fit==MOVE_FIT_FORCED_IDLE);
   flow.cmd.buttons=BUTTON_ATTACK; FlowStep();
   CHECK(flowPs.weaponstate==WEAPON_FIRING && move->targetWeight==0 && move->fit==MOVE_FIT_NONE);
   CHECK(!cg_retainedActive && retained->weight==0);
@@ -776,49 +892,20 @@ static void TestSprintFlow(weapAnimDef_t *def) {
  nativePose=qfalse;
 }
 
-/* The glide's picture is the ordinary sprint exit's, minus the lock. Sprint, Y,
- * end the sprint, Y: gameplay is ready at once, and the gun comes home exactly
- * as the sprint layer would bring that same posture home when a sprint stops -
- * from the carry, from an exit already under way, out of the carry loop, and
- * back down a partial entry over the whole sprint-out time (a sprint tap's
- * reversal). So it leaves the carry at the exit's pace (the old double-eased
- * return barely moved for 40ms) and settles as gently as the exit does (the
- * old twice-rate retrace was home in half the exit, at twice its peak speed).
- * Shipped poses are compared frame by frame in both rendering paths, and every
- * duration is read from the weapon's tables, never written here. */
+/* The glide's picture is MW2's forced idle, whatever sprint posture the holster
+ * kept. Sprint, Y, end the sprint, Y: gameplay is ready at once, and
+ * - the carry loop keeps turning,
+ * - an exit already part way home plays on to its end,
+ * - an entry still part way out plays on to its carry and holds it,
+ * each losing its weight to idle in MW2's straight line over the transition.
+ * An entry that has finished and is holding its carry is not running, so MW2
+ * has nothing to blend and takes idle at once; here it is released as any
+ * finished picture is. Shipped poses are compared frame by frame with MW2's
+ * mix worked out by hand, in both rendering paths. */
 #define POSTURE_CARRY   0	/* the entry finished and holding its carry */
 #define POSTURE_EXITING 1	/* an exit already part way home */
 #define POSTURE_LOOP    2	/* the carry loop, at its widest bob */
 #define POSTURE_PARTIAL 3	/* an entry still part way out */
-#define SPRINT_FRAMES   64
-static float GunRotationDistance(const modelPose_t *a,const modelPose_t *b) {
- float same=0,opposite=0;int k;
- for(k=0;k<4;k++) {
-  float x=a->joints[0].rotate[k],y=b->joints[0].rotate[k];
-  same+=(x-y)*(x-y);opposite+=(x+y)*(x+y);
- }
- return sqrtf(same<opposite ? same : opposite);
-}
-/* Clips may store a joint's rotation with either quaternion sign; q and -q
- * are the same rotation, so compare whichever sign is nearer. */
-static float RigDistance(const modelPose_t *a,const modelPose_t *b) {
- float distance=0;int j,k;
- CHECK(a->numJoints==b->numJoints);
- for(j=0;j<a->numJoints;j++) {
-  float same=0,opposite=0;
-  for(k=0;k<3;k++) {
-   float d=fabs(a->joints[j].translate[k]-b->joints[j].translate[k]);
-   if(d>distance)distance=d;
-  }
-  for(k=0;k<4;k++) {
-   float x=a->joints[j].rotate[k],y=b->joints[j].rotate[k];
-   if(fabs(x-y)>same)same=fabs(x-y);
-   if(fabs(x+y)>opposite)opposite=fabs(x+y);
-  }
-  if((same<opposite ? same : opposite)>distance)distance=same<opposite ? same : opposite;
- }
- return distance;
-}
 static void SprintPosture(playerState_t *ps,int weapon,int posture,int quarter) {
  modelPose_t pose;
  int in=BG_WeaponSprintInTime(weapon),out=BG_WeaponSprintOutTime(weapon);
@@ -835,22 +922,6 @@ static void SprintPosture(playerState_t *ps,int weapon,int posture,int quarter) 
   ps->pm_flags=0;ps->weaponstate=WEAPON_SPRINT_OUT;ps->weaponTime=out;Picture(ps,0,&pose);
   ps->weaponTime=out-out*quarter/4;Picture(ps,out*quarter/4,&pose);
  }
-}
-/* An ordinary sprint stop: pmove stamps the whole exit unless one is already
- * running, and READY follows the command its lock runs out. */
-static int SprintExitFrames(playerState_t *ps,int weapon,modelPose_t *poses) {
- int n=0;
- ps->pm_flags=0;
- if(ps->weaponstate!=WEAPON_SPRINT_OUT) {
-  ps->weaponstate=WEAPON_SPRINT_OUT;ps->weaponTime=BG_WeaponSprintOutTime(weapon);
- }
- Picture(ps,0,&poses[n++]);
- while(ps->weaponstate==WEAPON_SPRINT_OUT) {
-  ps->weaponTime-=8;
-  if(ps->weaponTime<=0) { ps->weaponTime=0;ps->weaponstate=WEAPON_READY; }
-  CHECK(n<SPRINT_FRAMES);Picture(ps,8,&poses[n++]);
- }
- return n;
 }
 /* A sprint over the shot or the action, through the real PM_Weapon. Pmove
  * keeps the shot to its end and the action to its end (MW2's
@@ -993,79 +1064,111 @@ static void TestDryFirePicture(int gun) {
  }
  flow.cmd.buttons=0;
 }
-static void TestSprintReturnLikeExit(weapAnimDef_t *def,int weapon,const char *path) {
- static modelPose_t exitPoses[SPRINT_FRAMES];
- animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
+static void TestForcedIdlePicture(weapAnimDef_t *def,int weapon,const char *path) {
+ animLayer_t *move=&cg_weapLayers[LAYER_MOVE],*retained=&cg_weapLayers[LAYER_RETAINED];
  playerState_t ps;
- modelPose_t before,after,last,home;
- int native,posture,quarter,frames,k,t,out=BG_WeaponSprintOutTime(weapon);
- float exitPeak,returnPeak,step;
+ modelPose_t before,after,want,home;
+ int native,posture,quarter,elapsed,t,clip;
+ float from,time,span,off,worst=0;
  LoadAuthoredPoses(path);
  home=authored[def->clips[WANIM_SPRINT_IN].firstFrame];
  for(native=0;native<2;native++)for(posture=POSTURE_CARRY;posture<=POSTURE_PARTIAL;posture++)
  for(quarter=1;quarter<4;quarter++) {
-  int expected;
   if(posture!=POSTURE_EXITING && posture!=POSTURE_PARTIAL && quarter>1) continue;
   nativePose=native;
   SprintPosture(&ps,weapon,posture,quarter);
-  frames=SprintExitFrames(&ps,weapon,exitPoses);
-  /* How long an ordinary stop's exit takes from this posture: the whole
-   * sprint-out, or what is left of one already under way. */
-  expected=posture==POSTURE_EXITING ? out-out*quarter/4 : out;
-  CHECK(frames==(expected+7)/8+1);
-
-  SprintPosture(&ps,weapon,posture,quarter);
   ps.weaponstate=WEAPON_DROPPING;ps.weaponTime=BG_WeaponDropTime(weapon);
   Picture(&ps,0,&before);CHECK(CG_WeapAnim_HoldsDrop());
+  clip=retained->clip;from=retained->time;span=CG_WeapAnim_ClockSpan(def,clip);
+  CHECK(clip==(posture==POSTURE_LOOP ? WANIM_SPRINT_LOOP : posture==POSTURE_EXITING ? WANIM_SPRINT_OUT : WANIM_SPRINT_IN));
   ps.pm_flags=0;ps.weaponstate=WEAPON_READY;ps.weaponTime=0;
   Picture(&ps,0,&after);
-  /* Ownership passes to the return with the pose on screen; only a carry
-   * loop drops its bob, as an ordinary stop in the loop does. */
-  if(posture!=POSTURE_LOOP) CHECK(PoseDistance(&before,&after)<.001f);
-  CHECK(move->fit==MOVE_FIT_RETURN && move->weight==1 && cg_weapLayers[LAYER_RETAINED].weight==0);
-  CHECK(move->clip==(posture==POSTURE_CARRY || posture==POSTURE_PARTIAL ? WANIM_SPRINT_IN : WANIM_SPRINT_OUT));
-  CHECK(fabs(move->returnLength-expected)<1);
-  exitPeak=returnPeak=0;last=after;
-  for(k=0;k<frames;k++) {
-   float d;
-   if(k) {
-    Picture(&ps,8,&after);
-    step=GunRotationDistance(&after,&last);if(step>returnPeak)returnPeak=step;
-    step=GunRotationDistance(&exitPoses[k],&exitPoses[k-1]);if(step>exitPeak)exitPeak=step;
+  CHECK(!CG_WeapAnim_HoldsDrop());
+  if(posture==POSTURE_CARRY) {
+   /* Finished: there is no forced idle. The held carry is let go in the
+    * retained layer's own release, from the pose on screen. */
+   CHECK(from>=span && move->fit==MOVE_FIT_NONE && move->weight==0);
+   CHECK(retained->weight==1 && retained->targetWeight==0);
+   CHECK(PoseDistance(&before,&after)<.001f);
+   for(t=0;t*RETAINED_BLEND_SPEED<1;t+=8) {
+    CHECK(retained->weight>0);Picture(&ps,8,&after);
+    CHECK(ps.weaponstate==WEAPON_READY && ps.weaponTime==0 && move->fit==MOVE_FIT_NONE);
    }
-   /* Still travelling until the exit itself would arrive, then home. */
-   CHECK(ps.weaponstate==WEAPON_READY && ps.weaponTime==0);
-   if(k*8+1<expected) CHECK(move->fit==MOVE_FIT_RETURN);
-   else if(k*8>expected+1) CHECK(move->fit==MOVE_FIT_NONE);
-   /* The gun's own progress home is the exit's; the whole rig is its pose
-    * within the sampling of two clips of one authored curve (a reversal
-    * runs back down the entry, which has its own frame count). */
-   d=fabs(GunRotationDistance(&after,&home)-GunRotationDistance(&exitPoses[k],&home));
-   if(d>=.005f || RigDistance(&after,&exitPoses[k])>=.15f)
-    fprintf(stderr,"sprint return: gun %d native %d posture %d quarter %d frame %d off the exit by %.4f / %.4f\n",
-     weapon,native,posture,quarter,k,d,RigDistance(&after,&exitPoses[k]));
-   CHECK(d<.005f && RigDistance(&after,&exitPoses[k])<.15f);
-   last=after;
+   CHECK(retained->weight==0 && GunRotationDistance(&after,&home)<.02f); /* allow idle breathing */
+   continue;
   }
-  /* Never faster than the exit, so no rush; a reversal never flicks home. */
-  CHECK(returnPeak<=exitPeak*1.05f+.002f);
-  /* The 40ms release holds the ready endpoint. */
+  CHECK(from<span || def->clips[clip].loop);
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==clip && retained->weight==0);
+  time=from;
+  for(elapsed=0;elapsed<FORCE_IDLE_MS;elapsed+=8) {
+   float share=ForcedIdleShare(1,(float)elapsed);
+   if(!def->clips[clip].loop && time>span) time=span;
+   CHECK(ps.weaponstate==WEAPON_READY && ps.weaponTime==0);
+   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==clip);
+   CHECK(fabs(move->time-time)<.01f && fabs(move->weight-share)<.0001f);
+   ForcedIdlePose(def,clip,time,(float)elapsed,share,&want);
+   /* RigDistance: a clip may store a joint's rotation with either sign. */
+   off=RigDistance(&after,&want);
+   if(off>worst) worst=off;
+   if(off>=.002f)
+    fprintf(stderr,"forced idle: gun %d native %d posture %d quarter %d at %dms off MW2's mix by %.4f\n",
+     weapon,native,posture,quarter,elapsed,off);
+   CHECK(off<.002f);
+   Picture(&ps,8,&after);time+=8;
+  }
+  CHECK(move->fit==MOVE_FIT_NONE && move->weight==0 && move->targetWeight==0);
+  CHECK(GunRotationDistance(&after,&home)<.02f); /* allow idle breathing */
   for(t=0;t<48;t+=8) {
    Picture(&ps,8,&after);
-   CHECK(GunRotationDistance(&after,&home)<.02f); /* allow idle breathing */
+   CHECK(GunRotationDistance(&after,&home)<.02f);
   }
-  CHECK(move->weight==0 && move->fit==MOVE_FIT_NONE);
  }
  nativePose=qfalse;
 }
-static void TestSprintReturnUnmoved(int weapon,const char *path) {
+/* MW2 counts a loop as finished on the update that wrapped it (XAnimHasFinished,
+ * iw4x 0x4166b0: its time went back, or its cycle count went up), and a forced
+ * idle that finds nothing still running starts idle with no transition. So a
+ * holster cancelled on the picture after the carry loop wrapped is not
+ * blended; cancelled one picture later, it is. */
+static void TestLoopWrapIsFinished(weapAnimDef_t *def,int weapon) {
+ animLayer_t *move=&cg_weapLayers[LAYER_MOVE],*retained=&cg_weapLayers[LAYER_RETAINED];
+ playerState_t ps;modelPose_t pose;
+ float len=CG_WeapAnim_ClipLength(def,WANIM_SPRINT_LOOP);
+ int late;
+ for(late=0;late<2;late++) {
+  SprintPosture(&ps,weapon,POSTURE_LOOP,1);
+  ps.weaponstate=WEAPON_DROPPING;ps.weaponTime=BG_WeaponDropTime(weapon);
+  Picture(&ps,0,&pose);CHECK(CG_WeapAnim_HoldsDrop() && retained->clip==WANIM_SPRINT_LOOP);
+  /* run the kept loop to within 4ms of its end, then across it */
+  Picture(&ps,(int)(len-fmodf(retained->time,len))-4,&pose);
+  CHECK(fmodf(retained->time,len)>len-8);
+  Picture(&ps,8,&pose);
+  CHECK(fmodf(retained->time,len)<8);
+  if(late) Picture(&ps,8,&pose);
+  ps.pm_flags=0;ps.weaponstate=WEAPON_READY;ps.weaponTime=0;
+  Picture(&ps,0,&pose);
+  CHECK(!cg_retainedActive);
+  if(late) {
+   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_LOOP && retained->weight==0);
+  } else {
+   CHECK(move->fit==MOVE_FIT_NONE && move->weight==0);
+   CHECK(retained->weight==1 && retained->targetWeight==0);
+  }
+ }
+}
+/* Sprint and Y before the entry has visibly moved, then end the sprint and Y.
+ * The entry is still running, so it is no different from any other: it plays
+ * on at its authored speed toward its carry while idle takes its weight. The
+ * gun leaves rest, gets most of the way to the carry, and is home when the
+ * transition is over. */
+static void TestForcedIdleFromUnmovedEntry(weapAnimDef_t *def,int weapon,const char *path) {
+ animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
  playerState_t ps;
- modelPose_t before,after,home;
- int native,t;
+ modelPose_t before,after,want,home,carry;
+ int native,elapsed;
+ float span=CG_WeapAnim_ClockSpan(def,WANIM_SPRINT_IN),time,furthest;
  LoadAuthoredPoses(path);
- /* If both presses arrive before the entry visibly moves, releasing its
-  * ownership must not start that entry while fading it out over ready.
-  * There is nothing to retrace, so it is no whole-exit return either. */
+ ClipPose(def,WANIM_SPRINT_IN,span,&carry);
  for(native=0;native<2;native++) {
   nativePose=native;Ready(&ps,weapon);
   ps.pm_flags=PMF_SPRINTING;ps.weaponstate=WEAPON_SPRINT_IN;
@@ -1074,11 +1177,22 @@ static void TestSprintReturnUnmoved(int weapon,const char *path) {
   Picture(&ps,0,&before);CHECK(CG_WeapAnim_HoldsDrop());
   ps.pm_flags=0;ps.weaponstate=WEAPON_READY;ps.weaponTime=0;
   Picture(&ps,0,&after);
-  CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_RETURN && cg_weapLayers[LAYER_MOVE].returnLength<=1);
-  for(t=0;t<80;t+=8) {
-   Picture(&ps,8,&after);
-   CHECK(GunRotationDistance(&after,&home)<.015f);
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_IN && move->time==0);
+  time=0;furthest=0;
+  for(elapsed=0;elapsed<FORCE_IDLE_MS;elapsed+=8) {
+   float share=ForcedIdleShare(1,(float)elapsed),d;
+   if(time>span) time=span;
+   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && fabs(move->time-time)<.01f && fabs(move->weight-share)<.0001f);
+   ForcedIdlePose(def,WANIM_SPRINT_IN,time,(float)elapsed,share,&want);
+   CHECK(RigDistance(&after,&want)<.002f);
+   d=GunRotationDistance(&after,&home);if(d>furthest) furthest=d;
+   Picture(&ps,8,&after);time+=8;
   }
+  CHECK(move->fit==MOVE_FIT_NONE && move->weight==0);
+  CHECK(GunRotationDistance(&after,&home)<.015f);
+  /* The entry reaches its carry with a good share of its weight left (MW2's
+   * line, read at the entry's own length), so the gun got that far out. */
+  CHECK(ForcedIdleShare(1,span)>.25f && furthest>GunRotationDistance(&carry,&home)*ForcedIdleShare(1,span)*.8f);
  }
  nativePose=qfalse;
 }
@@ -1154,9 +1268,14 @@ static void TestSprintReentry(weapAnimDef_t *def) {
    FlowWorldStep(qtrue);
   CHECK(flowPs.groundEntityNum==ENTITYNUM_WORLD && flowPs.weaponstate==WEAPON_DROPPING);
   FlowSlot(SLOT_SECONDARY);FlowWorldStep(qtrue);
-  CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0 && move->fit==MOVE_FIT_RETURN);
+  /* The entry the holster kept finished while the player was in the air.
+   * Nothing is still running, so there is no forced idle: the held carry is
+   * let go as any finished picture is. */
+  CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0 && !cg_retainedActive);
+  CHECK(move->fit==MOVE_FIT_NONE && cg_weapLayers[LAYER_RETAINED].targetWeight==0);
   for(t=0;t<BG_WeaponSprintOutTime(WP_SHOTGUN)+100;t+=8)FlowWorldStep(qtrue);
   CHECK(move->weight==0 && sprint->weight==0 && !cg_retainedActive);
+  CHECK(cg_weapLayers[LAYER_RETAINED].weight==0);
   flow.cmd.buttons=BUTTON_SPRINT;FlowWorldStep(qtrue);Picture(&flowPs,0,&after);
   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && flowPs.weaponTime==BG_WeaponSprintInTime(WP_SHOTGUN));
   CHECK(sprint->startFraction==0 && sprint->time==0);
@@ -1169,20 +1288,22 @@ static void TestSprintReentry(weapAnimDef_t *def) {
   }
   CHECK(flowPs.ammo[WP_SHOTGUN]==ammo);
 
-  /* Re-request sprint while the cancelled entry is visibly returning. The
-   * current return pose is the start, rather than either its old entry clock
-   * or frame zero. The full gameplay entry lock is still stamped. */
+  /* Re-request sprint while the cancelled entry is still in its forced idle.
+   * MW2 starts the new entry's animation with no transition; here it starts
+   * over too, never from the fading entry's old clock, but the picture is
+   * released from the pose on screen. The full gameplay entry lock is stamped. */
   FlowSlot(SLOT_PRIMARY);FlowWorldStep(qtrue);FlowEndSprint();
   FlowSlot(SLOT_SECONDARY);FlowWorldStep(qtrue);
-  CHECK(move->fit==MOVE_FIT_RETURN && move->clip==WANIM_SPRINT_IN);
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_IN);
   for(t=0;t<32;t+=8)FlowWorldStep(qtrue);
-  CHECK(move->fit==MOVE_FIT_RETURN && move->weight==1);
-  Picture(&flowPs,0,&before);last=move->time;
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && fabs(move->weight-ForcedIdleShare(1,40))<.0001f);
+  Picture(&flowPs,0,&before);
   flow.cmd.buttons=BUTTON_SPRINT;FlowWorldStep(qtrue);Picture(&flowPs,0,&after);
   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && flowPs.weaponTime==BG_WeaponSprintInTime(WP_SHOTGUN));
-  CHECK(fabs(sprint->time-last)<.01f && PoseDistance(&before,&after)<.001f);
-  CHECK(sprint->startFraction>0 && sprint->startFraction<1);
-  FlowWorldStep(qtrue);CHECK(sprint->time>last);
+  CHECK(sprint->startFraction==0 && sprint->time==0 && sprint->weight==1);
+  CHECK(move->fit==MOVE_FIT_NONE && move->weight==0 && cg_returnTime==0);
+  CHECK(PoseDistance(&before,&after)<.001f);
+  FlowWorldStep(qtrue);CHECK(sprint->time>0 && sprint->time<=len*8/BG_WeaponSprintInTime(WP_SHOTGUN)+.01f);
 
   /* One rendered entry frame still shows idle, but the next Y carries the
    * live transition forward before the second Y returns it. */
@@ -1191,11 +1312,11 @@ static void TestSprintReentry(weapAnimDef_t *def) {
   FlowSlot(SLOT_PRIMARY);FlowWorldStep(qtrue);
   CHECK(CG_WeapAnim_HoldsDrop() && cg_weapLayers[LAYER_RETAINED].clip==WANIM_SPRINT_IN);
   FlowEndSprint();FlowSlot(SLOT_SECONDARY);FlowWorldStep(qtrue);
-  CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_RETURN && move->clip==WANIM_SPRINT_IN);
+  CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_IN);
 
-  /* The glide out of a full sprint: the carry loop was the source, and its
-   * way home is its own exit from the carry, over the whole sprint-out time,
-   * never a crossfade of the carry into idle. Gameplay is ready throughout. */
+  /* The glide out of a full sprint: the carry loop was the source, and it
+   * keeps turning while idle takes its weight in MW2's straight line. No exit
+   * clip is played. Gameplay is ready throughout. */
   for(settle=0;settle<2;settle++) {
    FlowWorldBegin();flow.cmd.buttons=BUTTON_SPRINT;
    for(t=0;t<BG_WeaponSprintInTime(WP_SHOTGUN)+32;t+=8)FlowWorldStep(qtrue);
@@ -1206,35 +1327,37 @@ static void TestSprintReentry(weapAnimDef_t *def) {
    FlowSlot(SLOT_SECONDARY);FlowWorldStep(qtrue);
    CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0 && !cg_retainedActive);
    CHECK(cg_weapLayers[LAYER_RETAINED].weight==0);
-   CHECK(move->fit==MOVE_FIT_RETURN && move->clip==WANIM_SPRINT_OUT && move->weight==1);
-   CHECK(fabs(move->returnLength-BG_WeaponSprintOutTime(WP_SHOTGUN))<1);
+   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_LOOP);
+   CHECK(fabs(move->weight-ForcedIdleShare(1,8))<.0001f);
+   last=move->time;
    for(t=0;t<48;t+=8)FlowWorldStep(qtrue);
-   CHECK(move->fit==MOVE_FIT_RETURN && move->weight==1);
+   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_LOOP);
+   CHECK(fabs(move->weight-ForcedIdleShare(1,56))<.0001f && fabs(move->time-(last+48))<.01f);
    if(settle) {
-    /* Left alone, it arrives with the exit and releases to idle. */
-    for(t=56;t<BG_WeaponSprintOutTime(WP_SHOTGUN)+48;t+=8) {
+    /* Left alone, it is over with the transition and nothing is left of it. */
+    for(t=56;t<FORCE_IDLE_MS+48;t+=8) {
      FlowWorldStep(qtrue);
      CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
-     if(t+8<BG_WeaponSprintOutTime(WP_SHOTGUN)) CHECK(move->fit==MOVE_FIT_RETURN);
+     if(t+8<FORCE_IDLE_MS) CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_LOOP);
     }
     CHECK(move->fit==MOVE_FIT_NONE && move->weight==0);
     continue;
    }
-   /* A restart part way home takes the exit's visible posture, neither the
-    * full carry nor frame zero, and still stamps the full entry lock. */
+   /* A sprint part way through starts its entry over, released from the pose
+    * on screen, and still stamps the full entry lock. */
    Picture(&flowPs,0,&before);
    flow.cmd.buttons=BUTTON_SPRINT;FlowWorldStep(qtrue);Picture(&flowPs,0,&after);
    CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && flowPs.weaponTime==BG_WeaponSprintInTime(WP_SHOTGUN));
-   /* Exit and entry are separately sampled clips of one authored curve. */
-   CHECK(GunRotationDistance(&before,&after)<.005f && RigDistance(&before,&after)<.15f);
-   CHECK(sprint->startFraction>0 && sprint->startFraction<1);
+   CHECK(sprint->startFraction==0 && sprint->time==0 && move->weight==0 && cg_returnTime==0);
+   CHECK(PoseDistance(&before,&after)<.001f);
   }
 
   /* YY with the sprint still on: MW2's double-tap cancel is in its change
    * check, after its sprint check (iw4x 0x44C4CA, 0x44C4D7), so the YY command
-   * readies the gun, its picture returning along the entry it showed, and
-   * the next command lowers it again from that visible pose with the whole
-   * entry lock. */
+   * readies the gun, the entry it showed going into its forced idle, and the
+   * next command lowers it again with the whole entry lock. MW2 starts that
+   * entry's animation over with no transition; here it starts over too,
+   * released from the pose on screen. */
   FlowWorldBegin();flow.cmd.buttons=BUTTON_SPRINT;
   for(t=0;t<BG_WeaponSprintInTime(WP_SHOTGUN)/2;t+=8)FlowWorldStep(qtrue);
   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN);
@@ -1242,12 +1365,14 @@ static void TestSprintReentry(weapAnimDef_t *def) {
   CHECK(flowPs.weaponstate==WEAPON_DROPPING && (flowPs.pm_flags&PMF_SPRINTING) && CG_WeapAnim_HoldsDrop());
   FlowSlot(SLOT_SECONDARY);FlowWorldStep(qtrue);
   CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0 && (flowPs.pm_flags&PMF_SPRINTING));
-  CHECK(move->fit==MOVE_FIT_RETURN && move->clip==WANIM_SPRINT_IN && move->weight==1);
-  Picture(&flowPs,0,&before);last=move->time;
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_SPRINT_IN);
+  CHECK(fabs(move->weight-ForcedIdleShare(1,8))<.0001f);
+  Picture(&flowPs,0,&before);
   FlowWorldStep(qtrue);Picture(&flowPs,0,&after);
   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && flowPs.weaponTime==BG_WeaponSprintInTime(WP_SHOTGUN));
-  CHECK(fabs(sprint->time-last)<.01f && PoseDistance(&before,&after)<.001f);
-  CHECK(sprint->startFraction>0 && sprint->startFraction<1);
+  CHECK(sprint->startFraction==0 && sprint->time==0 && sprint->weight==1);
+  CHECK(move->fit==MOVE_FIT_NONE && move->weight==0 && cg_returnTime==0);
+  CHECK(PoseDistance(&before,&after)<.001f);
 
   /* A sprint on again during the exit: MW2's sprint check does nothing while
    * sprinting in SPRINT_DROP (iw4x 0x5780F4-0x578107), so the exit plays to
@@ -1271,6 +1396,113 @@ static void TestSprintReentry(weapAnimDef_t *def) {
   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && flowPs.weaponTime==BG_WeaponSprintInTime(WP_SHOTGUN));
   CHECK(sprint->startFraction==0 && sprint->time==0);
   CHECK(PoseDistance(&after,&authored[def->clips[WANIM_SPRINT_IN].firstFrame])<.001f);
+ }
+ nativePose=qfalse;
+}
+/* The gun is coming up. Sprint: the flag goes on and the raise runs on (MW2's
+ * PM_Weapon_CheckForSprint leaves a raising gun alone, as Peace's step 1b does).
+ * Y: the holster starts, and because a sprint is on nothing replaces the raise
+ * on screen (MW2's PM_BeginWeaponChange starts no drop animation while
+ * sprinting, iw4x 0x57611e). End the sprint. Y: the gun is ready at once, and
+ * the raise, still coming up at its own pace, is what the forced idle blends
+ * into idle. Every picture is compared with MW2's mix worked out by hand from
+ * the shipped poses, through the real PM_Weapon, early, half way and late in
+ * the raise.
+ *
+ * With the sprint still on at the second Y the ready gun goes into its sprint
+ * entry on the next command (MW2's sprint check comes before its change
+ * check), and the entry takes the picture: the blend is only seen if the
+ * sprint has ended. Without the sprint at all, Y turns the raise back down
+ * (TestFlow), so it is that reversed draw the forced idle blends. */
+static void TestRaiseKeptThroughSprintHolster(weapAnimDef_t *def,int gun,const char *path) {
+ animLayer_t *move=&cg_weapLayers[LAYER_MOVE],*retained=&cg_weapLayers[LAYER_RETAINED];
+ animLayer_t *sprint=&cg_weapLayers[LAYER_SPRINT];
+ modelPose_t before,after,want;
+ float raise=CG_WeapAnim_ClipLength(def,WANIM_RAISE),from,time,last;
+ int native,sixth,held,t,elapsed;
+ LoadAuthoredPoses(path);
+ CHECK(fabs(raise-BG_WeaponRaiseTime(gun))<.5f);	/* the kept raise runs at its authored speed */
+ for(native=0;native<2;native++)for(sixth=1;sixth<=5;sixth+=2)for(held=0;held<2;held++) {
+  nativePose=native;
+  FlowBeginWith(gun); FlowSlot(SLOT_SECONDARY);
+  for(t=0;t<10000 && !(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_RAISING &&
+   flowPs.weaponTime<=BG_WeaponRaiseTime(gun)*(6-sixth)/6);t+=8) FlowStep();
+  CHECK(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_RAISING);
+  CHECK(move->clip==WANIM_RAISE && move->fit==MOVE_FIT_FORWARD && move->weight==1);
+  last=move->time;
+  /* Sprint. The gun is not lowered; the picture is still the raise. */
+  flow.cmd.buttons=BUTTON_SPRINT; flowPs.pm_flags|=PMF_SPRINTING; FlowStep();
+  CHECK(flowPs.weaponstate==WEAPON_RAISING && flowPs.weaponTime>0);
+  CHECK(cg_retainedActive && retained->clip==WANIM_RAISE && retained->weight==1 && retained->time>last);
+  CHECK(sprint->weight==0);
+  last=retained->time;
+  /* Y. The holster's lock is pmove's; no drop is drawn and the raise comes on up. */
+  FlowSlot(SLOT_PRIMARY); FlowStep();
+  CHECK(flowPs.weaponstate==WEAPON_DROPPING && flowPs.weaponTime>0);
+  CHECK(CG_WeapAnim_HoldsDrop() && retained->clip==WANIM_RAISE && retained->weight==1);
+  CHECK(retained->time>last && move->weight==0 && sprint->weight==0);
+  last=retained->time;
+  /* End the sprint (or not). Nothing changes on screen. */
+  if(!held) { flow.cmd.buttons=0; flowPs.pm_flags&=~PMF_SPRINTING; }
+  FlowStep();
+  CHECK(flowPs.weaponstate==WEAPON_DROPPING);
+  CHECK(CG_WeapAnim_HoldsDrop() && retained->clip==WANIM_RAISE && retained->weight==1 && retained->time>last);
+  CHECK(retained->time<raise);
+  from=retained->time;
+  Picture(&flowPs,0,&before);
+  /* Y. Ready at once. */
+  FlowSlot(SLOT_SECONDARY); FlowStep();
+  CHECK(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
+  CHECK(!CG_WeapAnim_HoldsDrop() && retained->weight==0);
+  CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_RAISE);
+  if(held) {
+   /* The sprint takes the ready gun on the next command, and the picture with it. */
+   Picture(&flowPs,0,&before);
+   FlowStep();
+   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && flowPs.weaponTime==BG_WeaponSprintInTime(gun));
+   CHECK(move->fit==MOVE_FIT_NONE && move->weight==0 && !cg_retainedActive);
+   CHECK(sprint->clip==WANIM_SPRINT_IN && sprint->weight==1 && sprint->startFraction==0 && sprint->time==0);
+   CHECK(cg_returnTime==0);
+   Picture(&flowPs,0,&after);
+   CHECK(PoseDistance(&before,&after)<.001f);
+   continue;
+  }
+  time=from+8;
+  for(elapsed=8;elapsed<FORCE_IDLE_MS;elapsed+=8) {
+   float share=ForcedIdleShare(1,(float)elapsed);
+   if(time>raise) time=raise;
+   CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
+   CHECK(cg_returnTime==RETURN_BLEND_MSEC);
+   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_RAISE);
+   CHECK(fabs(move->time-time)<.01f && fabs(move->weight-share)<.0001f);
+   Picture(&flowPs,0,&after);
+   ForcedIdlePose(def,WANIM_RAISE,time,(float)elapsed,share,&want);
+   if(RigDistance(&after,&want)>=.002f)
+    fprintf(stderr,"raise blend: gun %d native %d sixth %d at %dms off MW2's mix by %.4f\n",gun,native,sixth,elapsed,RigDistance(&after,&want));
+   CHECK(RigDistance(&after,&want)<.002f);
+   /* The holster's last picture was the raise alone, 8ms earlier. */
+   if(elapsed==8) {
+    ForcedIdlePose(def,WANIM_RAISE,from,0,1,&want);
+    CHECK(RigDistance(&before,&want)<.002f);
+   }
+   FlowStep(); time+=8;
+  }
+  CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_NONE && move->weight==0);
+  /* A shot during it takes the picture at once (MW2 starts the fire animation
+   * with no transition). */
+  FlowSlot(SLOT_PRIMARY);
+  for(t=0;t<10000 && flowPs.weapon==gun;t+=8) FlowStep();
+  FlowSlot(SLOT_SECONDARY);
+  for(t=0;t<10000 && !(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_RAISING &&
+   flowPs.weaponTime<=BG_WeaponRaiseTime(gun)*(6-sixth)/6);t+=8) FlowStep();
+  flow.cmd.buttons=BUTTON_SPRINT; flowPs.pm_flags|=PMF_SPRINTING; FlowStep();
+  FlowSlot(SLOT_PRIMARY); FlowStep();
+  flow.cmd.buttons=0; flowPs.pm_flags&=~PMF_SPRINTING; FlowStep();
+  FlowSlot(SLOT_SECONDARY); FlowStep();
+  CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_RAISE);
+  flow.cmd.buttons=BUTTON_ATTACK; FlowStep(); flow.cmd.buttons=0;
+  CHECK(flowPs.weaponstate==WEAPON_FIRING && move->fit==MOVE_FIT_NONE && move->targetWeight==0);
+  CHECK(cg_weapLayers[LAYER_BASE].clip==WANIM_FIRE && cg_returnTime==RETURN_BLEND_MSEC);
  }
  nativePose=qfalse;
 }
@@ -1342,10 +1574,20 @@ static void TestPictureContinuity(weapAnimDef_t *def,int weapon,const char *path
    Picture(&ps,0,&after);CHECK(PoseDistance(&before,&after)<.001f);
    CHECK(cg_weapLayers[LAYER_MOVE].startFraction>0);
    for(t=0;t<4;t++) { ps.weaponTime-=8;Picture(&ps,8,&before); }
-   /* Reverse again while the first visual blend is still in flight. */
+   /* Reverse again while the first visual blend is still in flight. A shot
+    * holds the pose on screen for that frame; a cancel is MW2's mix from its
+    * first one, where all idle has is the floor. */
    ps.weaponstate=held ? WEAPON_FIRING : WEAPON_READY;
    ps.weaponAnimSeq=ASEQ_FIRE;ps.weaponAnimTime=0;ps.weaponTime=held ? BG_WeaponFireLength(weapon) : 0;
-   Picture(&ps,0,&after);CHECK(PoseDistance(&before,&after)<.001f);
+   Picture(&ps,0,&after);
+   if(held) CHECK(PoseDistance(&before,&after)<.001f);
+   else {
+    modelPose_t want;
+    CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE && cg_weapLayers[LAYER_MOVE].clip==WANIM_RAISE);
+    CHECK(fabs(cg_weapLayers[LAYER_MOVE].weight-ForcedIdleShare(1,0))<.0001f);
+    ForcedIdlePose(def,WANIM_RAISE,cg_weapLayers[LAYER_MOVE].time,0,ForcedIdleShare(1,0),&want);
+    CHECK(RigDistance(&after,&want)<.001f);
+   }
    for(t=0;t<100;t+=10) {
     if(held)ps.weaponAnimTime+=10;
     Picture(&ps,10,&after);
@@ -1459,11 +1701,13 @@ static void TestModeSwitchPicture(void) {
   ps.weaponTime=0; Update(def,&ps,lock/2);
   CHECK(CG_WeapAnim_SampleFrame(def,&cg_weapLayers[LAYER_MOVE],&sample));
   CHECK(sample.frame==clip->firstFrame+clip->numFrames-1);
-  /* cancelled, it comes home along its own clip like any draw */
+  /* its lock run out, it ends on its last frame and hands to idle like any draw */
   Ready(&ps,gun); ps.weaponstate=WEAPON_RAISING; ps.weaponDraw=WDRAW_ALT; ps.weaponTime=lock/2;
   Update(def,&ps,1);
   ps.weaponstate=WEAPON_READY; ps.weaponTime=0; Update(def,&ps,1);
-  CHECK(cg_weapLayers[LAYER_MOVE].clip==WANIM_ALT_RAISE && cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_RETURN);
+  CHECK(cg_weapLayers[LAYER_MOVE].clip==WANIM_ALT_RAISE && cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_NONE);
+  CHECK(cg_weapLayers[LAYER_MOVE].time==CG_WeapAnim_ClipLength(def,WANIM_ALT_RAISE) &&
+   cg_weapLayers[LAYER_MOVE].targetWeight==0);
   /* an ordinary raise of the same gun is its own clip */
   Ready(&ps,gun); ps.weaponstate=WEAPON_RAISING; ps.weaponDraw=WDRAW_NORMAL;
   ps.weaponTime=BG_WeaponDrawTime(&ps);
@@ -1487,13 +1731,14 @@ static void TestModeSwitchPicture(void) {
  * Left with the trigger still down the gun is in hand at once, already firing
  * or being pumped: nothing was on screen to flow from, and MW2 starts that
  * animation with no blend. Left with the trigger let go it is READY at once
- * and only the picture comes home, up the drop it went down, the lowering
- * with it: YY flows, it never snaps. Out of a holster still on screen a shot
+ * and the drop goes into its forced idle, the lowering with its weight: YY
+ * flows, it never snaps. Out of a holster still on screen a shot
  * takes the picture from the pose shown, and a drop that runs on toward
  * another gun keeps its lowering to its end.
- * The ladder grabbed again while a cancelled holster is still coming home (the
- * two AGAIN ways): the new holster takes the gun down from the pose and the
- * lowering on screen, over its own time, never from the top; run out with the
+ * The ladder grabbed again while a cancelled holster is still in its forced
+ * idle (the two AGAIN ways): the new holster starts its drop over from the
+ * pose on screen and takes the lowering down from where it is, over its own
+ * time, never from the top; run out with the
  * trigger up it is WEAPON_LADDER, and the raise after it carries none of the
  * ladder's lowering, also when the ladder is left on the very next command. */
 enum { LADDER_PIC_SHOT, LADDER_PIC_ACTION, LADDER_PIC_LET_GO, LADDER_PIC_SHOT_INSIDE, LADDER_PIC_UP_INSIDE,
@@ -1501,7 +1746,7 @@ enum { LADDER_PIC_SHOT, LADDER_PIC_ACTION, LADDER_PIC_LET_GO, LADDER_PIC_SHOT_IN
 static void TestLadderHeldPicture(weapAnimDef_t *def,int gun) {
  animLayer_t *base=&cg_weapLayers[LAYER_BASE],*move=&cg_weapLayers[LAYER_MOVE];
  float drop=CG_WeapAnim_ClipLength(def,WANIM_DROP),fire=CG_WeapAnim_ClipLength(def,WANIM_FIRE);
- float last,lower,from,step,held;
+ float last,lower,held;
  int open=PickupNoteTime(gun,ASEQ_FIRE,WNOTE_BOLT_OPEN),way,t,n;
  CHECK(drop>0 && fire>0 && open>0 && BG_WeaponFireType(gun)==BG_FIRE_SINGLESHOT);
  for(way=0;way<LADDER_PIC_WAYS;way++) {
@@ -1582,28 +1827,30 @@ static void TestLadderHeldPicture(weapAnimDef_t *def,int gun) {
    flow.cmd.buttons=0; FlowStep();
    CHECK(flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0 && flowPs.weaponShotCount==0);
    CHECK(!(flowPs.stats[STAT_LADDER]&LADDER_HOLSTER) && !BG_LadderHolsterDown(&flowPs));
-   CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_RETURN && move->weight==1 && move->returnTo==0);
-   from=move->returnFrom; CHECK(fabs(from-last)<.01f && from>0 && move->returnLength>0);
-   /* no faster than the drop clip itself comes home (smoothstep's 1.5x peak) */
-   step=lower*8*1.5f/move->returnLength+.001f;
-   CHECK(CG_WeapAnim_LadderLower()>=lower-step && CG_WeapAnim_LadderLower()<=lower);
-   for(held=8,n=0;move->targetWeight>0 && held<=MOVE_RETURN_MS+16 && !(again && n==3);held+=8,n++) {
-    CHECK(fabs(CG_WeapAnim_LadderLower()-lower*move->time/from)<.001f);
+   /* the drop goes into its forced idle: it plays on (the gun is down already
+    * where the holster hung), and the lowering goes with its weight */
+   CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORCED_IDLE && move->time>=last-.01f);
+   for(held=8,n=0;move->fit==MOVE_FIT_FORCED_IDLE && held<=FORCE_IDLE_MS+16 && !(again && n==3);held+=8,n++) {
+    CHECK(fabs(move->weight-ForcedIdleShare(1,held))<.0001f);
+    CHECK(fabs(CG_WeapAnim_LadderLower()-lower*move->weight)<.001f);
     last=CG_WeapAnim_LadderLower(); FlowStep();
     CHECK(flowPs.weaponstate==WEAPON_READY && move->clip==WANIM_DROP);
-    CHECK(CG_WeapAnim_LadderLower()<=last && last-CG_WeapAnim_LadderLower()<=step);
+    CHECK(CG_WeapAnim_LadderLower()<=last);
    }
    if(again) {
-    /* the ladder grabbed again inside the return: the new holster's lowering
-     * and its clip start from what is on screen and go down from there, no
-     * frame moving more than the holster's own step */
-    float shown=CG_WeapAnim_LadderLower(),at=move->time,down=(1.0f-shown)*8/BG_LADDER_DROP_TIME+.001f;
-    CHECK(n==3 && shown>0 && shown<lower && at>0 && move->fit==MOVE_FIT_RETURN && move->targetWeight>0);
+    /* the ladder grabbed again inside the forced idle: the new holster starts
+     * its drop over, released from the pose on screen, and the lowering goes
+     * down from what is on screen, no frame moving more than the holster's
+     * own step */
+    float shown=CG_WeapAnim_LadderLower(),at,down=(1.0f-shown)*8/BG_LADDER_DROP_TIME+.001f;
+    CHECK(n==3 && shown>0 && shown<lower && move->fit==MOVE_FIT_FORCED_IDLE);
     flowPs.stats[STAT_LADDER]|=LADDER_ATTACHED; FlowStep();
     CHECK(flowPs.weaponstate==WEAPON_DROPPING && (flowPs.stats[STAT_LADDER]&LADDER_HOLSTER));
     CHECK(flowPs.weaponTime==BG_LADDER_DROP_TIME && !BG_LadderHolsterDown(&flowPs));
-    CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORWARD && move->weight==1 && fabs(move->time-at)<.01f);
+    CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORWARD && move->time==0);
+    CHECK(move->weight>0 && move->weight<1 && cg_returnTime==0);
     CHECK(CG_WeapAnim_LadderLower()==shown);
+    at=move->time;
     for(n=0,last=shown;;n++) {
      FlowStep();
      if(flowPs.weaponstate!=WEAPON_DROPPING) break;
@@ -1626,7 +1873,7 @@ static void TestLadderHeldPicture(weapAnimDef_t *def,int gun) {
     }
     break;
    }
-   CHECK(move->targetWeight==0 && CG_WeapAnim_LadderLower()==0 && fabs(move->time)<.01f && n>=4);
+   CHECK(move->fit==MOVE_FIT_NONE && move->weight==0 && CG_WeapAnim_LadderLower()==0 && n>=4);
    break;
   case LADDER_PIC_SHOT_INSIDE:
    FlowStep();
@@ -1727,7 +1974,10 @@ static void SFPictureBegin(int gun,int next) {
  * action or its drop ends on the gun in hand (into the drop, READY or back
  * from a drop), the frame is drawn first with no time passed, and must be the
  * frame already on screen. (A shot takes the picture over at once, by design:
- * it is not checked.) The next gun is drawn from its own model. */
+ * it is not checked.) A cancelled drop is MW2's forced idle from that frame,
+ * where idle already has MW2's floor: that much of the way from the drop to
+ * idle is allowed (slerp's at most pi/2 on a rotation component). The next
+ * gun is drawn from its own model. */
 static void SFPictureStep(int buttons) {
  modelPose_t now;
  flow.cmd.buttons=buttons; flow.cmd.serverTime+=sfMsec; PickupWeaponStep(&flow,sfMsec); sfFrames++;
@@ -1737,8 +1987,15 @@ static void SFPictureStep(int buttons) {
  } else if(flowPs.weaponstate!=sfState && (((sfState==WEAPON_BOLTING || sfState==WEAPON_DROPPING) &&
   (flowPs.weaponstate==WEAPON_DROPPING || flowPs.weaponstate==WEAPON_READY)) ||
   (sfState==WEAPON_READY && flowPs.weaponstate==WEAPON_BOLTING))) {
+  float floor=0;
   Picture(&flowPs,0,&now);
-  CHECK(PoseDistance(&sfShown,&now)<.001f);
+  if(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE && cg_weapLayers[LAYER_MOVE].fadeFrom>=1) {
+   modelPose_t under,over;
+   CHECK(CG_WeapAnim_SampleLayer(1,&bg_weapAnimDefs[flowPs.weapon],&cg_weapLayers[LAYER_BASE],&under) &&
+    CG_WeapAnim_SampleLayer(1,&bg_weapAnimDefs[flowPs.weapon],&cg_weapLayers[LAYER_MOVE],&over));
+   floor=FORCE_IDLE_FLOOR*PoseDistance(&under,&over)*1.6f;
+  }
+  CHECK(PoseDistance(&sfShown,&now)<.001f+floor);
  }
  Picture(&flowPs,sfMsec,&sfShown);
  sfState=flowPs.weaponstate;
@@ -1752,10 +2009,10 @@ static void SFPictureAtRest(void) {
  CHECK(cg_weapLayers[LAYER_BASE].clip==WANIM_IDLE && cg_weapLayers[LAYER_BASE].weight==1);
  for(l=LAYER_MOVE;l<ANIM_LAYER_COUNT;l++) CHECK(cg_weapLayers[l].weight==0);
 }
-/* The action begun d commands into the ease home of a sprint YY's drop (a
+/* The action begun d commands into the forced idle of a sprint YY's drop (a
  * sprint, Y, then Y back with the sprint let go): the cancelled holster's
- * picture, handed to the move layer to come home, fades out under the action
- * at the move layer's crossfade (MOVE_BLEND_SPEED), never dropped. In the
+ * picture, handed to the move layer for its forced idle, fades out under the
+ * action at the move layer's crossfade (MOVE_BLEND_SPEED), never dropped. In the
  * pose: no frame moves further than the action's own frames (own) and the
  * ease's own frames (ease) do, plus that crossfade's share of the distance
  * between the two pictures being crossed (slerp's at most pi/2 on a rotation
@@ -1774,10 +2031,10 @@ static float SFPictureEase(int gun,int d,int action,float own,float ease) {
  CHECK(flowPs.weaponstate==WEAPON_DROPPING && cg_retainedActive && cg_retainedDrop);
  flowPs.pm_flags&=~PMF_SPRINTING;
  FlowSlot(SLOT_PRIMARY); SFPictureStep(0);
- CHECK(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_RETURN && move->weight>0);
+ CHECK(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_FORCED_IDLE && move->weight>0);
  for(n=1;n<d;n++) SFPictureStep(0);
  CHECK(flowPs.weaponstate==WEAPON_READY && move->weight>0);
- for(n=0;n<=SFFrames((int)MOVE_RETURN_MS);n++) {
+ for(n=0;n<=SFFrames((int)FORCE_IDLE_MS);n++) {
   w=move->weight; before=sfShown; gap=0;
   if(w>0) {
    CHECK(CG_WeapAnim_SampleLayer(1,def,base,&under) && CG_WeapAnim_SampleLayer(1,def,move,&over));
@@ -1796,7 +2053,7 @@ static float SFPictureEase(int gun,int d,int action,float own,float ease) {
 static float SFPictureOwn(int gun,int next) {
  modelPose_t before; float jump,own=0; int n;
  SFPictureBegin(gun,next);
- for(n=0;n<=SFFrames((int)MOVE_RETURN_MS);n++) {
+ for(n=0;n<=SFFrames((int)FORCE_IDLE_MS);n++) {
   before=sfShown;
   SFPictureStep(!n ? (gun==WP_G19 ? BUTTON_SELECTFIRE : BUTTON_ATTACK) : 0);
   jump=PoseDistance(&before,&sfShown); if(jump>own) own=jump;
@@ -1882,13 +2139,13 @@ static void TestSFPicture(void) {
    continue;
   }
   /* YY: back two commands later; the gun is ready (the pump owed and worked
-   * again, the SF lost) and the picture eases home along the drop */
+   * again, the SF lost) and the drop goes into its forced idle */
   SFPictureStep(0);
   FlowSlot(SLOT_PRIMARY); SFPictureStep(0);
   CHECK(flowPs.weapon==gun && flowPs.weaponstate==(gun==WP_G19 ? WEAPON_READY : WEAPON_BOLTING));
   CHECK(move->clip==WANIM_DROP && move->weight>0);
-  if(gun==WP_G19) CHECK((move->fit==MOVE_FIT_RETURN || move->targetWeight==0) && !(flowPs.slotFlags[0]&BG_GUN_AUTO));
-  for(n=0;n<SFFrames((int)MOVE_RETURN_MS+64);n++) SFPictureStep(0);
+  if(gun==WP_G19) CHECK((move->fit==MOVE_FIT_FORCED_IDLE || move->targetWeight==0) && !(flowPs.slotFlags[0]&BG_GUN_AUTO));
+  for(n=0;n<SFFrames((int)FORCE_IDLE_MS+64);n++) SFPictureStep(0);
   CHECK(move->weight==0);
   /* at rest, the idle: the pump played out, the SF lost */
   SFPictureAtRest();
@@ -1982,27 +2239,329 @@ static void TestCutIn(weapAnimDef_t *def) {
 }
 /* Independent check on the shipped IQM: follow the blade orientation through
  * the full turn, including the quaternion sign change at the catch. */
-static void TestTacticalKnifePoses(void) {
- playerState_t ps; modelPose_t pose; int i, joint;
- double angle=0, previous=0;
- LoadAuthoredPoses("assets/baseq3/models/weapons2/g19/knife_semi.iqm");
- CG_WeapAnim_RegisterClips(WP_G19,4,"assets/baseq3/models/weapons2/g19/view.cfg");
- Ready(&ps,WP_G19); nativePose=qtrue;
- for(i=0;i<=64;i++) {
-  const float *q;
-  cg.knifeTurnWeight=i/64.0f;
-  Picture(&ps,8,&pose);
-  CHECK(pose.numJoints==G19_KNIFE_BLADE_JOINT+1);
-  for(joint=0;joint<G19_KNIFE_ARM_JOINT;joint++)
-   CHECK(!memcmp(&pose.joints[joint],&cg.weaponPose.joints[joint],sizeof(pose.joints[joint])));
-  q=pose.joints[G19_KNIFE_BLADE_JOINT].rotate;
-  angle=2*atan2(q[0]*sin(DEG2RAD(54))-q[1]*cos(DEG2RAD(54)),q[3]);
-  if(angle<previous-.01) angle+=2*M_PI;
-  if(i) CHECK(angle>previous && angle-previous<.11);
-  previous=angle;
+/* The tactical knife's turn. Nothing in cgame knows of it: it is MW2's forced
+ * idle (the weights above) mixed MW2's way (XAnimCalc, iw4x 0x659060; the merge
+ * at 0x6565f0: each animation's rotation normalized, times its weight, added,
+ * with no test of which of q and -q it was stored as) over the G19's clips.
+ *
+ * The blade is held reversed, its joint turned about half way over from its
+ * mesh: a little past the half turn when ready, short of it at the hip and in
+ * the sprint carry. The exporter writes each clip as a continuous track from a
+ * first key with w >= 0 (dev/tools/build_m40a3.py, tracks), so a clip that
+ * starts short of the half turn stores the blade on the other side from idle:
+ * the raise, the sprint loop and the sprint exit. A clip that starts at ready
+ * stores it on idle's side: the drop, the sprint entry, the shot, the reload.
+ * A forced idle out of a far-side clip adds the two and the blade goes the
+ * long way round, the rest of a full turn; out of a near-side clip it goes the
+ * short way. Which holster the forced idle is taken out of is pmove's: a
+ * holster begun in a sprint keeps the sprint loop (or the raise the sprint
+ * never took) on screen, and Y back with the sprint over blends it. */
+static float QuatDot4(const float *a,const float *b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]; }
+/* degrees between two rotations, whichever sign each is stored with */
+static float JointTurn(const float *a,const float *b) {
+ float d=fabs(QuatDot4(a,b))/sqrtf(QuatDot4(a,a)*QuatDot4(b,b));
+ return d>=1 ? 0 : 2*acosf(d)*180/M_PI;
+}
+/* MW2's mix of a clip over idle, by hand. */
+static void TrackMix(const modelPose_t *idle,const modelPose_t *clip,float share,modelPose_t *out) {
+ int j,k;
+ out->numJoints=idle->numJoints;
+ for(j=0;j<idle->numJoints;j++) {
+  float q[4],n=0;
+  for(k=0;k<3;k++) {
+   out->joints[j].translate[k]=idle->joints[j].translate[k]*(1-share)+clip->joints[j].translate[k]*share;
+   out->joints[j].scale[k]=idle->joints[j].scale[k]*(1-share)+clip->joints[j].scale[k]*share;
+  }
+  for(k=0;k<4;k++) {
+   q[k]=idle->joints[j].rotate[k]/sqrtf(QuatDot4(idle->joints[j].rotate,idle->joints[j].rotate))*(1-share)+
+    clip->joints[j].rotate[k]/sqrtf(QuatDot4(clip->joints[j].rotate,clip->joints[j].rotate))*share;
+   n+=q[k]*q[k];
+  }
+  for(k=0;k<4;k++) out->joints[j].rotate[k]=q[k]/sqrtf(n);
  }
- CHECK(fabs(angle-2*M_PI)<.001);
- cg.knifeTurnWeight=0; nativePose=qfalse;
+}
+#define KNIFE_MODEL "assets/baseq3/models/weapons2/g19/knife.iqm"
+/* A G19 in hand on a floor, running forward, with or without the knife. */
+static void KnifeBegin(int attachments) {
+ bg_class_t cl=*BG_Class(0);
+ int t;
+ memset(&flowPs,0,sizeof(flowPs)); memset(&flow,0,sizeof(flow));
+ cl.slot[0]=WP_G19; cl.slot[1]=WP_MACHINEGUN; cl.attachments[0]=attachments; cl.attachments[1]=0;
+ CHECK(BG_ValidateClass(&cl));
+ BG_ApplyClass(&flowPs,&cl);
+ flowPs.slotFlags[0]&=~BG_GUN_FIRST_DRAW; flowPs.slotFlags[1]&=~BG_GUN_FIRST_DRAW;
+ flowPs.stats[STAT_HEALTH]=100; flowPs.pm_type=PM_NORMAL;
+ BG_SelectSlot(&flowPs,0);
+ flowPs.weapon=WP_G19; flowPs.weaponstate=WEAPON_READY; flowPs.weaponAnimTime=-1;
+ flow.ps=&flowPs; flow.cmd.weapon=BG_SLOT_COMMAND+SLOT_PRIMARY;
+ flow.trace=FlowFloorTrace; flow.pointcontents=FlowFloorContents; flow.tracemask=MASK_PLAYERSOLID;
+ flow.cmd.forwardmove=127; flowPs.commandTime=flow.cmd.serverTime;
+ flowPs.speed=BG_PLAYER_SPEED; flowPs.gravity=800; flowPs.origin[2]=24;
+ flowPs.groundEntityNum=ENTITYNUM_WORLD;
+ CG_WeapAnim_Reset();
+ for(t=0;t<200;t+=8) FlowWorldStep(qtrue);
+ CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_READY && flowPs.groundEntityNum==ENTITYNUM_WORLD);
+ CHECK(cg_weapLayers[LAYER_MOVE].weight==0);
+}
+enum { KNIFE_STICK_UP, KNIFE_PRESS_AGAIN, KNIFE_SPRINT_ON, KNIFE_NO_SPRINT, KNIFE_IN_ENTRY, KNIFE_IN_RAISE, KNIFE_WAYS };
+/* One holster and Y back, drawn every command. Returns how far the blade turned
+ * in all, in degrees, with every frame of a forced idle checked against MW2's
+ * mix by hand; *clip is the clip the forced idle took, or -1 for none. */
+static float KnifeYY(int way,int *clip,float *apart) {
+ const weapAnimDef_t *def=&bg_weapAnimDefs[WP_G19];
+ animLayer_t *move=&cg_weapLayers[LAYER_MOVE],*retained=&cg_weapLayers[LAYER_RETAINED];
+ modelPose_t pose,last,idle,source,want;
+ float turned=0,time=0,step;
+ int t,elapsed;
+ KnifeBegin(BG_ATTACHMENT_TACTICAL_KNIFE);
+ *clip=-1; *apart=0;
+ if(way==KNIFE_IN_RAISE) {
+  /* away and back: the G19 is coming up, a sixth of the way */
+  FlowSlot(SLOT_SECONDARY); for(t=0;t<10000 && flowPs.weapon==WP_G19;t+=8) FlowWorldStep(qtrue);
+  FlowSlot(SLOT_PRIMARY);
+  for(t=0;t<10000 && !(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING &&
+   flowPs.weaponTime<=BG_WeaponRaiseTime(WP_G19)*5/6);t+=8) FlowWorldStep(qtrue);
+  CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING && move->clip==WANIM_RAISE);
+  flow.cmd.buttons=BUTTON_SPRINT; FlowWorldStep(qtrue);
+  CHECK((flowPs.pm_flags&PMF_SPRINTING) && flowPs.weaponstate==WEAPON_RAISING);
+ } else if(way!=KNIFE_NO_SPRINT) {
+  flow.cmd.buttons=BUTTON_SPRINT;
+  for(t=0;t<(way==KNIFE_IN_ENTRY ? BG_WeaponSprintInTime(WP_G19)/2 : BG_WeaponSprintInTime(WP_G19)+80);t+=8)
+   FlowWorldStep(qtrue);
+  CHECK(flowPs.weaponstate==(way==KNIFE_IN_ENTRY ? WEAPON_SPRINT_IN : WEAPON_SPRINTING));
+ }
+ /* Y */
+ FlowSlot(SLOT_SECONDARY); FlowWorldStep(qtrue);
+ CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_DROPPING);
+ if(way==KNIFE_NO_SPRINT) {
+  CHECK(!cg_retainedActive && move->clip==WANIM_DROP);
+  for(t=0;t<120;t+=8) FlowWorldStep(qtrue);
+ } else {
+  CHECK(CG_WeapAnim_HoldsDrop() && retained->weight==1);
+  CHECK(retained->clip==(way==KNIFE_IN_RAISE ? WANIM_RAISE : way==KNIFE_IN_ENTRY ? WANIM_SPRINT_IN : WANIM_SPRINT_LOOP));
+  /* the sprint ends: the stick let go, or a fresh press; or it does not */
+  if(way==KNIFE_PRESS_AGAIN) FlowEndSprint();
+  else if(way!=KNIFE_SPRINT_ON) { flow.cmd.forwardmove=0; FlowWorldStep(qtrue); }
+  else FlowWorldStep(qtrue);
+  CHECK(flowPs.weaponstate==WEAPON_DROPPING && CG_WeapAnim_HoldsDrop());
+  CHECK(!(flowPs.pm_flags&PMF_SPRINTING)==(way!=KNIFE_SPRINT_ON));
+  time=retained->time;
+ }
+ Picture(&flowPs,0,&last);
+ /* Y back: ready at once */
+ FlowSlot(SLOT_PRIMARY); FlowWorldStep(qtrue);
+ CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
+ CHECK(move->fit==MOVE_FIT_FORCED_IDLE);
+ *clip=move->clip;
+ if(way==KNIFE_NO_SPRINT) time=move->time; else time+=8;
+ for(elapsed=8;elapsed<FORCE_IDLE_MS+64;elapsed+=8) {
+  Picture(&flowPs,0,&pose);
+  CHECK(pose.numJoints==G19_KNIFE_BLADE_JOINT+1);
+  if(move->fit==MOVE_FIT_FORCED_IDLE) {
+   float share=ForcedIdleShare(1,(float)elapsed),span=CG_WeapAnim_ClockSpan(def,move->clip);
+   if(!def->clips[move->clip].loop && time>span) time=span;
+   CHECK(flowPs.weaponstate==WEAPON_READY && fabs(move->weight-share)<.0001f && fabs(move->time-time)<.01f);
+   ClipPose(def,WANIM_IDLE,(float)elapsed,&idle); ClipPose(def,move->clip,time,&source);
+   TrackMix(&idle,&source,share,&want);
+   CHECK(RigDistance(&pose,&want)<.002f);
+   if(elapsed==8) *apart=JointTurn(source.joints[G19_KNIFE_BLADE_JOINT].rotate,idle.joints[G19_KNIFE_BLADE_JOINT].rotate);
+  }
+  step=JointTurn(pose.joints[G19_KNIFE_BLADE_JOINT].rotate,last.joints[G19_KNIFE_BLADE_JOINT].rotate);
+  turned+=step;
+  /* the arm under it does not turn at all, here or in any clip */
+  CHECK(JointTurn(pose.joints[G19_KNIFE_ARM_JOINT].rotate,last.joints[G19_KNIFE_ARM_JOINT].rotate)<.01f);
+  last=pose;
+  FlowWorldStep(qtrue); time+=8;
+  if(way==KNIFE_SPRINT_ON && elapsed==8) {
+   /* the sprint takes the ready gun on the next command, and the picture with it */
+   CHECK(flowPs.weaponstate==WEAPON_SPRINT_IN && move->fit==MOVE_FIT_NONE && move->weight==0);
+  }
+ }
+ if(way!=KNIFE_SPRINT_ON) {
+  CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_NONE && move->weight==0);
+  ClipPose(def,WANIM_IDLE,0,&idle);
+  CHECK(JointTurn(last.joints[G19_KNIFE_BLADE_JOINT].rotate,idle.joints[G19_KNIFE_BLADE_JOINT].rotate)<.01f);
+ }
+ return turned;
+}
+/* One command and its picture; how far the blade turned in it. */
+static float KnifeStep(modelPose_t *last) {
+ modelPose_t pose; float turned;
+ FlowWorldStep(qtrue);
+ if(flowPs.weapon!=WP_G19) return 0;
+ Picture(&flowPs,0,&pose);
+ turned=JointTurn(pose.joints[G19_KNIFE_BLADE_JOINT].rotate,last->joints[G19_KNIFE_BLADE_JOINT].rotate);
+ *last=pose;
+ return turned;
+}
+/* Everything that is not a forced idle is Peace's own blend, the short way:
+ * the far-side clips play, hand over and fade through an ordinary drop, raise
+ * and sprint with the blade turning only as far as it is authored to. */
+static void KnifeOrdinary(float hip,float carry) {
+ animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
+ modelPose_t last;
+ float turned;
+ int t;
+ KnifeBegin(BG_ATTACHMENT_TACTICAL_KNIFE);
+ Picture(&flowPs,0,&last);
+ /* down: ready to the hip */
+ FlowSlot(SLOT_SECONDARY);
+ for(turned=0,t=0;t<10000 && flowPs.weapon==WP_G19;t+=8) turned+=KnifeStep(&last);
+ CHECK(flowPs.weapon!=WP_G19 && fabs(turned-hip)<2);
+ /* up again: the raise is stored on the far side, and its end hands to idle
+  * with the move layer's crossfade */
+ FlowSlot(SLOT_PRIMARY);
+ for(t=0;t<10000 && !(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING);t+=8) FlowWorldStep(qtrue);
+ Picture(&flowPs,0,&last);
+ for(turned=0,t=0;t<10000 && !(flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=8) turned+=KnifeStep(&last);
+ CHECK(flowPs.weaponstate==WEAPON_READY && fabs(turned-hip)<2);
+ /* a sprint: in, the loop (far side), out (far side), ready */
+ flow.cmd.buttons=BUTTON_SPRINT;
+ for(turned=0,t=0;t<BG_WeaponSprintInTime(WP_G19)+200;t+=8) turned+=KnifeStep(&last);
+ CHECK(flowPs.weaponstate==WEAPON_SPRINTING && fabs(turned-carry)<2);
+ flow.cmd.forwardmove=0;
+ for(t=0;t<BG_WeaponSprintOutTime(WP_G19)+200;t+=8) turned+=KnifeStep(&last);
+ CHECK(flowPs.weaponstate==WEAPON_READY && fabs(turned-2*carry)<2);
+}
+static void TestKnifeTracks(void) {
+ static const char *farSide[]={"raise","sprint_loop","sprint_out"};
+ const weapAnimDef_t *def;
+ playerState_t ps; modelPose_t before,after;
+ int clip,f,j,k,way,taken,found=0,native;
+ float turned,apart,total,hip,carry;
+ /* the config says what the exporter wrote; a model exported frame by frame says nothing */
+ CG_WeapAnim_RegisterClips(WP_G19,4,"assets/baseq3/models/weapons2/g19/view.cfg");
+ CG_WeapAnim_RegisterClips(WP_SHOTGUN,1,"assets/baseq3/models/weapons2/spas12/view.cfg");
+ def=&bg_weapAnimDefs[WP_G19];
+ CHECK(def->tracks && !bg_weapAnimDefs[WP_SHOTGUN].tracks && !bg_weapAnimDefs[WP_M40A3].tracks);
+ LoadAuthoredPoses(KNIFE_MODEL);
+ CHECK(authored[0].numJoints==G19_KNIFE_BLADE_JOINT+1);
+ /* The data. Every clip is a continuous track from a first key with w >= 0,
+  * and the blade sits on the far side of idle in the three clips that start
+  * short of the half turn, and nowhere else. No other joint ever does. */
+ for(clip=0;clip<WANIM_COUNT;clip++) {
+  static const char *names[WANIM_COUNT]={"idle","fire","raise","drop","reload_start","reload_loop","reload_end",
+   "sprint_in","sprint_loop","sprint_out","first_raise","alt_raise","select_auto","select_semi"};
+  const weapAnimClip_t *c=&def->clips[clip];
+  qboolean other=qfalse;
+  if(!c->numFrames) continue;
+  for(k=0;k<ARRAY_LEN(farSide);k++) if(!strcmp(names[clip],farSide[k])) other=qtrue;
+  found+=other;
+  for(j=0;j<authored[0].numJoints;j++) {
+   CHECK(authored[c->firstFrame].joints[j].rotate[3]>=0);
+   for(f=c->firstFrame;f<c->firstFrame+c->numFrames;f++) {
+    float side=QuatDot4(authored[f].joints[j].rotate,authored[def->clips[WANIM_IDLE].firstFrame].joints[j].rotate);
+    if(f>c->firstFrame) CHECK(QuatDot4(authored[f].joints[j].rotate,authored[f-1].joints[j].rotate)>0);
+    if((side<=0) != (other && j==G19_KNIFE_BLADE_JOINT))
+     fprintf(stderr,"knife tracks: clip %s joint %d frame %d is on the %s side of idle\n",names[clip],j,f,side<=0 ? "far" : "near");
+    CHECK((side<=0) == (other && j==G19_KNIFE_BLADE_JOINT));
+   }
+  }
+ }
+ CHECK(found==ARRAY_LEN(farSide));
+ /* how far from ready the blade hangs at the hip and in the carry, the short way */
+ hip=JointTurn(authored[def->clips[WANIM_RAISE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate,
+  authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate);
+ carry=JointTurn(authored[def->clips[WANIM_SPRINT_LOOP].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate,
+  authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate);
+ CHECK(hip>20 && hip<90 && carry>20 && carry<90);
+ /* Through the real Pmove. */
+ nativePose=qtrue;
+ KnifeOrdinary(hip,carry);
+ for(way=0;way<KNIFE_WAYS;way++) {
+  turned=KnifeYY(way,&taken,&apart);
+  switch(way) {
+  case KNIFE_STICK_UP: case KNIFE_PRESS_AGAIN:
+   /* out of the sprint loop, the sprint over: the long way round, the rest of
+    * a full turn from where the carry holds the blade */
+   CHECK(taken==WANIM_SPRINT_LOOP && fabs(apart-carry)<.5f);
+   if(fabs(turned-(360-apart))>=1) fprintf(stderr,"knife way %d: turned %.2f, apart %.2f\n",way,turned,apart);
+   CHECK(fabs(turned-(360-apart))<1);
+   break;
+  case KNIFE_IN_RAISE:
+   /* out of a raise the sprint never took: the raise is on the far side too,
+    * and comes on up while it is blended */
+   CHECK(taken==WANIM_RAISE && apart>hip/2 && apart<=hip && turned>360-hip && turned<360);
+   break;
+  case KNIFE_SPRINT_ON:
+   /* the sprint still on: one picture of the forced idle, then the entry,
+    * released from that pose: back to ready the short way and out to the
+    * carry again, never round */
+   CHECK(taken==WANIM_SPRINT_LOOP && turned<2*apart+2);
+   break;
+  case KNIFE_NO_SPRINT:
+   /* no sprint: the holster drew its drop, which is on idle's side. It runs
+    * on down toward the hip while it is blended: out and back the short way */
+   CHECK(taken==WANIM_DROP && turned<2*hip);
+   break;
+  case KNIFE_IN_ENTRY:
+   /* Y inside the sprint entry: the entry started at ready, on idle's side,
+    * and runs on to the carry while it is blended: out and back the short way */
+   CHECK(taken==WANIM_SPRINT_IN && turned<2*carry);
+   break;
+  }
+ }
+ /* The raise's end hands to idle with Peace's crossfade, the short way, at a
+  * frame length that puts the two at equal weight, where MW2's mix of the
+  * far-side raise and idle would be nothing at all; and so after a forced
+  * idle has been and gone on the same layer. */
+ LoadAuthoredPoses(KNIFE_MODEL);
+ def=&bg_weapAnimDefs[WP_G19];
+ for(k=0;k<3;k++) {
+  Ready(&ps,WP_G19);
+  if(k) {
+   ps.weaponstate=WEAPON_RAISING; ps.weaponTime=BG_WeaponRaiseTime(WP_G19)/2; Picture(&ps,8,&before);
+   ps.weaponstate=WEAPON_DROPPING; ps.weaponTime=BG_WeaponDropTime(WP_G19); Picture(&ps,8,&before);
+   ps.weaponstate=WEAPON_READY; ps.weaponTime=0; Picture(&ps,8,&before);
+   CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE && cg_weapLayers[LAYER_MOVE].mixTracks);
+   for(f=0;f<FORCE_IDLE_MS+40;f+=8) Picture(&ps,8,&before);
+   CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_NONE && cg_weapLayers[LAYER_MOVE].weight==0);
+  }
+  if(k<2) {
+   ps.weaponstate=WEAPON_RAISING; ps.weaponTime=20; Picture(&ps,8,&before);
+   CHECK(cg_weapLayers[LAYER_MOVE].clip==WANIM_RAISE && cg_weapLayers[LAYER_MOVE].weight==1);
+   ps.weaponstate=WEAPON_READY; ps.weaponTime=0; Picture(&ps,20,&after);
+   CHECK(cg_weapLayers[LAYER_MOVE].weight==.5f);
+   CHECK(JointTurn(after.joints[G19_KNIFE_BLADE_JOINT].rotate,
+    authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate)<1);
+  } else {
+   /* and a holster fading in from rest, were its drop stored on the far side
+    * (none is; the carry's frames stand in for one here) */
+   weapAnimClip_t drop=bg_weapAnimDefs[WP_G19].clips[WANIM_DROP];
+   bg_weapAnimDefs[WP_G19].clips[WANIM_DROP]=bg_weapAnimDefs[WP_G19].clips[WANIM_SPRINT_LOOP];
+   ps.weaponstate=WEAPON_DROPPING; ps.weaponTime=BG_WeaponDropTime(WP_G19); Picture(&ps,20,&after);
+   CHECK(cg_weapLayers[LAYER_MOVE].clip==WANIM_DROP && cg_weapLayers[LAYER_MOVE].weight==.5f);
+   CHECK(JointTurn(after.joints[G19_KNIFE_BLADE_JOINT].rotate,
+    authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate)<carry);
+   bg_weapAnimDefs[WP_G19].clips[WANIM_DROP]=drop;
+  }
+ }
+ /* A model that does not say tracks is mixed the short way whatever it stores.
+  * The SPAS was exported frame by frame: its sprint loop stores a forearm on
+  * the far side of idle, and the forced idle out of the loop still turns it
+  * the short way. */
+ LoadAuthoredPoses("assets/baseq3/models/weapons2/spas12/view.iqm");
+ def=&bg_weapAnimDefs[WP_SHOTGUN];
+ for(j=0,found=-1;j<authored[0].numJoints;j++)
+  if(QuatDot4(authored[def->clips[WANIM_SPRINT_LOOP].firstFrame].joints[j].rotate,
+   authored[def->clips[WANIM_IDLE].firstFrame].joints[j].rotate)<0) found=j;
+ CHECK(found>=0);
+ for(native=1;native<2;native++) {
+  SprintPosture(&ps,WP_SHOTGUN,POSTURE_LOOP,1);
+  ps.weaponstate=WEAPON_DROPPING;ps.weaponTime=BG_WeaponDropTime(WP_SHOTGUN);
+  Picture(&ps,0,&before);CHECK(CG_WeapAnim_HoldsDrop());
+  ps.pm_flags=0;ps.weaponstate=WEAPON_READY;ps.weaponTime=0;
+  Picture(&ps,0,&after);
+  CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE);
+  apart=JointTurn(before.joints[found].rotate,authored[def->clips[WANIM_IDLE].firstFrame].joints[found].rotate);
+  for(total=0,f=0;f<FORCE_IDLE_MS+16;f+=8) {
+   before=after; Picture(&ps,8,&after);
+   total+=JointTurn(before.joints[found].rotate,after.joints[found].rotate);
+  }
+  CHECK(apart>90 && total<180);
+ }
+ nativePose=qfalse;
+ CG_WeapAnim_RegisterClips(WP_G19,0,NULL);
 }
 
 int main(void) {
@@ -2041,8 +2600,10 @@ int main(void) {
  TestSprintAfterTheCycle(WP_SHOTGUN);
  TestShotPictureAcrossReady(WP_SHOTGUN);
  TestDryFirePicture(WP_SHOTGUN);
- TestSprintReturnLikeExit(def,WP_SHOTGUN,"assets/baseq3/models/weapons2/spas12/view.iqm");
- TestSprintReturnUnmoved(WP_SHOTGUN,"assets/baseq3/models/weapons2/spas12/view.iqm");
+ TestForcedIdlePicture(def,WP_SHOTGUN,"assets/baseq3/models/weapons2/spas12/view.iqm");
+ TestForcedIdleFromUnmovedEntry(def,WP_SHOTGUN,"assets/baseq3/models/weapons2/spas12/view.iqm");
+ TestLoopWrapIsFinished(def,WP_SHOTGUN);
+ TestRaiseKeptThroughSprintHolster(def,WP_SHOTGUN,"assets/baseq3/models/weapons2/spas12/view.iqm");
  TestSprintReentry(def);
  TestPictureContinuity(def,WP_SHOTGUN,"assets/baseq3/models/weapons2/spas12/view.iqm");
  TestActionHandoff(WP_SHOTGUN);
@@ -2052,8 +2613,10 @@ int main(void) {
  TestLadderKeepsDrop(def,WP_M40A3);
  TestLadderHeldPicture(def,WP_M40A3);
  TestSprint(def,WP_M40A3); TestFirstDraw(def,WP_M40A3);
- TestSprintReturnLikeExit(def,WP_M40A3,"assets/baseq3/models/weapons2/m40a3/view.iqm");
- TestSprintReturnUnmoved(WP_M40A3,"assets/baseq3/models/weapons2/m40a3/view.iqm");
+ TestForcedIdlePicture(def,WP_M40A3,"assets/baseq3/models/weapons2/m40a3/view.iqm");
+ TestForcedIdleFromUnmovedEntry(def,WP_M40A3,"assets/baseq3/models/weapons2/m40a3/view.iqm");
+ TestLoopWrapIsFinished(def,WP_M40A3);
+ TestRaiseKeptThroughSprintHolster(def,WP_M40A3,"assets/baseq3/models/weapons2/m40a3/view.iqm");
  TestReloadPerk(def,WP_M40A3);
  TestOwnership(def); TestExclusions(def);
  TestPictureContinuity(def,WP_M40A3,"assets/baseq3/models/weapons2/m40a3/view.iqm");
@@ -2063,6 +2626,6 @@ int main(void) {
  TestDryFirePicture(WP_M40A3);
  TestModeSwitchPicture();
  TestSFPicture();
- TestTacticalKnifePoses();
+ TestKnifeTracks();
  printf("PASS: %d weapon presentation ownership checks\n",checks); return 0;
 }

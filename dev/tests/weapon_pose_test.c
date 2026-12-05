@@ -2799,6 +2799,14 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
   CHECK(JointTurn(q,rest)<1);	/* home, but for idle's breathing */
  }
 }
+/* POSE_GUN_TURNS=1 prints what TestGunTracks measured, for tuning draw.json and gun.json. */
+static void GunPrint(const char *when,qboolean first,const gunTurn_t *turn) {
+ if(!getenv("POSE_GUN_TURNS")) return;
+ printf("%2dms commands, %s draw, %-22s %5.1f from rest, turned %5.1f, furthest %5.1f, barrel %5.1f off its line, ",
+  gunMsec,first ? "first" : "later",when,turn->apart,turn->turned,turn->far,turn->stray);
+ if(turn->round) printf("past the half turn %dms after ready, %dms over a quarter turn from rest\n",turn->cross,turn->wide);
+ else printf("the short way\n");
+}
 static void TestGunTracks(void) {
  static const int rates[]={8,16,33};
  weapAnimDef_t *def=&bg_weapAnimDefs[WP_SHOTGUN];
@@ -2849,6 +2857,8 @@ static void TestGunTracks(void) {
    GunYY(GUN_STICK_UP,first,5,0,-1,&late);
    clip=first ? WANIM_FIRST_RAISE : WANIM_RAISE;
    CHECK(soonest.clip==clip && early.clip==clip && mid.clip==clip && late.clip==clip);
+   GunPrint("at once:",first,&soonest); GunPrint("a sixth of the way up:",first,&early);
+   GunPrint("half way up:",first,&mid); GunPrint("five sixths up:",first,&late);
    /* Round: through half a turn from rest, which no clip holds it near, and
     * on round, the rest of a full turn at the least. */
    CHECK(soonest.round && soonest.far>reach+2 && soonest.turned>360-soonest.apart-1);
@@ -2867,6 +2877,7 @@ static void TestGunTracks(void) {
   /* Left longer before the second Y, the raise has come further up: less of a turn. */
   GunYY(GUN_STICK_UP,qfalse,1,BG_WeaponRaiseTime(WP_SHOTGUN)/6,-1,&turn);
   CHECK(turn.round && turn.wide<=early.wide && turn.stray<early.stray);
+  GunPrint("a slower second Y:",qfalse,&turn);
   /* The sprint ended by a fresh press is the same turn. */
   GunYY(GUN_PRESS_AGAIN,qfalse,1,0,-1,&turn);
   CHECK(turn.clip==WANIM_RAISE && turn.round && turn.far>reach+2 && turn.turned>360-turn.apart-1);

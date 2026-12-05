@@ -180,9 +180,11 @@ which blends that animation into idle over half a second.
 | A loop on the update that wrapped it | counts as finished | the same |
 | Bone rotations in the forced idle | added with no sign test | the same for a model whose clip config says `tracks` (`CG_WeapAnim_MixTracks`); the short way for any other |
 | Something else takes the picture (holster, sprint, reload) | starts with no transition: a cut | starts over, released from the pose on screen over 100ms |
-| A shot during it | cut | the move layer fades out over 40ms, as before |
+| A shot during it | cut: nothing of the forced idle is left | the move layer fades out over 40ms; over tracks each rotation of that fade is taken on the side nearer the shot's (`CG_WeapAnim_MixTracks`, `nearest`), so a turn under way is not made |
 | A raise's lock runs out | idle starts when the raise has finished, no blend | the raise is put on its last frame and handed to idle over 40ms |
 | Holster during a raise, not sprinting | cuts to the drop's first frame | the draw runs backwards from where it was (owner's rule) |
+| Sprint begun in that holster | nothing: the sprint check returns in DROPPING (0x578060) and the drop animation runs on | the draw goes on down on the move layer; the retained layer never carries a draw run backwards (`CG_WeapAnim_UpdateRetention`) |
+| Y back out of that holster | forced idle over the drop animation, which starts where idle stands | forced idle over the draw run backwards, blended the short way even over tracks: its keys are not what MW2 would be adding (`CG_WeapAnim_BeginForcedIdle`, `reversed`) |
 
 Still different, and why:
 
@@ -200,13 +202,18 @@ Still different, and why:
 ## Tracks: what the mix needs from a model
 
 MW2's sum is only meaningful over continuous tracks, and which side a track
-sits on is the converter's doing. Peace's generated guns go through one
-exporter (`dev/tools/build_m40a3.py`, `tracks`): each clip's first key is
-written with w >= 0 and every later key on the side of the one before it. A
-clip config with the one-word line `tracks` says so, and only such a model's
-forced idle is mixed MW2's way. That convention is Peace's: MW2's converter is
-not in the executable and was not read. What the executable does show is that
-its keys must be continuous and that nothing aligns one animation to another.
+sits on is the converter's doing. Peace's exporters write every key on the
+side of the one before it and choose each clip's first key by a rule of their
+own. The generated guns go through one exporter (`dev/tools/build_m40a3.py`,
+`tracks`), which writes the first key with w >= 0. The SPAS's baker
+(`dev/tools/build_spas_sprint.py`, `tracks`) writes it within half a turn of
+its joint's zero: where idle's first frame holds the joint, except the gun's
+own joint, whose zero is `assets/source/spas12/gun.json`'s. A clip config with
+the one-word line `tracks` says the clips are such tracks, and only such a
+model's forced idle is mixed MW2's way. Both conventions are Peace's: MW2's
+converter is not in the executable and was not read. What the executable does
+show is that its keys must be continuous and that nothing aligns one animation
+to another.
 
 - **The G19 with the tactical knife** (`dev/tools/build_g19.py`). The blade is
   held reversed: its joint is turned over, end for end, from the way its mesh
@@ -223,23 +230,51 @@ its keys must be continuous and that nothing aligns one animation to another.
 - **The M300 and the M16** go through the same exporter and store nothing on
   the far side; their configs do not say `tracks` yet, which changes nothing
   they show.
-- **The SPAS** is a Blender export that stores each frame by itself (w >= 0
-  every frame, with sign breaks inside its sprint entry and exit). Its sprint
-  loop stores the left forearm and hand on the far side of idle. Mixed MW2's
-  way its glide would swing that forearm the long way round (the hand up to 15
-  units off its path). It does not say `tracks`, so it is mixed the short way.
-  Its draw starts 47 degrees from idle with nothing on the far side: a forced
-  idle out of its raise is that swing, not a roll. MW2's own SPAS roll is in
-  MW2's `spas12` pullout, which is in the game's fastfiles and in no
-  repository read here.
+- **The SPAS** (`dev/tools/build_spas_sprint.py`). Its Blender export stored
+  each frame by itself (w >= 0 every frame, with sign breaks inside its sprint
+  entry and exit, and the left forearm and hand of its sprint loop on the far
+  side of idle); the baker now writes every clip as tracks, each starting
+  within half a turn of its joint's zero, and `view.cfg` says `tracks`. A
+  joint's zero is idle's first frame, so every clip starts every joint on
+  idle's side and the glide still blends the short way. The one exception is
+  the gun's own joint (`Base`, parentless, the model's first), whose zero
+  `gun.json` puts 140 degrees round the barrel's axis from idle's hold: a clip
+  that starts with the gun canted more than half a turn from there (about that
+  axis alone, more than 40 degrees the other way from idle) is stored on the
+  far side of idle. The pullout is Peace's own (`draw.json`, in place of the
+  pack's): the gun and both hands, as idle holds them, come up from below the
+  view muzzle-up, tip forward, and roll upright last. It starts 90 degrees
+  from rest, canted 65 that way, so `raise` and `first_raise` store the gun on
+  the far side, and they alone. A forced idle out of a raise kept through a
+  sprint holster (while the gun comes up: sprint, Y, end the sprint, Y)
+  therefore takes the gun the long way round, the rest of a full turn about
+  its barrel while it settles: the barrel roll. At 8ms commands, a sixth of
+  the way up, the gun is 86 degrees from rest when it is readied, turns 305,
+  and passes the half turn 232ms later; half way up it is a quick flick (65
+  degrees from rest, 295 turned, 80ms over on its side); five sixths up
+  nothing turns, because a raise that ends before idle has half the weight
+  hands idle a key on its own side again. Done at once the muzzle swings up to
+  97 degrees off its line: the flip. A shot stops it (the table above), and
+  Y, Y with no sprint, YY from rest, the glide and a sprint still on at the
+  second Y go the short way. Only the gun's joint goes round: the hands blend
+  the short way and meet it. MW2's own roll is in MW2's `spas12` pullout and
+  its converter's tracks, which are in the game's fastfiles and in no
+  repository read here; `draw.json` and `gun.json` are where Peace's is tuned.
 
 ## Tests
 
 `dev/tests/weapon_pose_test.c` (in `run-loadouts`): `TestFlow`,
 `TestSprintFlow`, `TestForcedIdlePicture`, `TestForcedIdleFromUnmovedEntry`,
 `TestLoopWrapIsFinished`, `TestRaiseKeptThroughSprintHolster`,
-`TestSprintReentry`, `TestLadderHeldPicture`, `TestSFPicture` and
-`TestKnifeTracks`. The weights and the mix are worked out by hand in the test
-(`ForcedIdleShare`, `TrackMix`) from the numbers above, never by the code's own
-formula, and every picture of every forced idle is compared with them from the
-shipped poses. 32 mutations of the rule were each caught.
+`TestSprintReentry`, `TestLadderHeldPicture`, `TestSFPicture`,
+`TestKnifeTracks` and `TestGunTracks`. The weights and the mix are worked out
+by hand in the test (`ForcedIdleShare`, `TrackMix`) from the numbers above,
+never by the code's own formula, and every picture of every forced idle is
+compared with them from the shipped poses. 32 mutations of the rule were each
+caught, and five more for the SPAS: never mixing tracks, a draw run backwards
+mixing them, a draw run backwards carried by a sprint, a shot's fade keeping
+MW2's mix, and a forced idle always taking the nearer side.
+`dev/tests/spas_asset_test.py` checks what the SPAS's clips store (every key
+on the side of the one before, the far side of idle exactly `raise` and
+`first_raise` on the gun's joint) and that some of the gun is in view on every
+frame of its draw and drop.

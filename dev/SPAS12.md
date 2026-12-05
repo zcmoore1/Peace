@@ -36,14 +36,42 @@
   in and re-arms the start's shell from that command, 151ms later, as MW2's
   reload delayed action does: at 8 and 16ms commands a command after an
   ordinary reload's shell.
-- Pump completion eases from the last rendered pose over **100ms**. YY follows
-  the current draw/drop clip back to ready, with an eased return capped at
-  **250ms** and a 40ms fade to idle. Interrupting a draw reverses that same clip
-  from its current position. These are presentation only: holding fire still
+- Pump completion eases from the last rendered pose over **100ms**. A
+  cancelled holster (YY) is MW2's forced idle: the gun is ready on that
+  command, and whatever the holster was showing (its drop, the draw it was
+  running back down, or what a sprint kept on screen) plays on at its own
+  speed while idle takes its weight over **500ms** (`CLAUDE.md`, "A cancelled
+  holster is MW2's forced idle"; `dev/MW2_VIEWMODEL_ANIM.md`). Interrupting a
+  draw reverses that same clip from its current position. These are
+  presentation only: holding fire still
   fires on the second Y when the gun is chambered and gameplay permits it,
   even a trigger held from the last shot: YY readies the gun with its time
   zeroed, and the held-trigger lock is only that time (MW2's
   `PM_Weapon_Idle`).
+- **The barrel roll.** While the SPAS is coming up (its first draw or any
+  later one): sprint, Y, end the sprint, Y. The sprint never takes a gun that
+  is being raised, so the raise runs on; the holster begun in the sprint draws
+  nothing, so the raise is still what is on screen; the second Y cancels that
+  holster, the gun is READY on that command, and the forced idle adds the
+  raise, still playing, to idle. The pullout stores the gun's joint on the far
+  side of idle's (`gun.json`, below), so that sum takes the gun the long way
+  round: it rolls the rest of a full turn about its barrel while it settles.
+  The sprint has to be over at the second Y. It latches, as MW2's: let go of
+  forward (the stick), press sprint again, or aim; with it still on, the gun
+  is ready for one command and then lowered into the sprint. The sprint has to
+  be on before the first Y: Y first is the ordinary holster, which runs the
+  draw back down, and that does not roll. The earlier in the raise and the
+  sooner the second Y, the further over the gun still is, and the longer and
+  wider the roll; done at once the muzzle swings over the top (the flip). At
+  125fps, a sixth of the way up: 86 degrees from rest when it is readied, 305
+  turned, past the half turn 232ms later. Past about three quarters of the
+  raise nothing rolls (the raise is over before idle has half the weight).
+  A shot fires on its command, the gun being ready, and stops the roll. Some
+  of the gun stays on screen throughout. Nothing in the code names any of
+  this: it is the raise's stored rotations under MW2's mix
+  (`dev/MW2_VIEWMODEL_ANIM.md`, "Tracks"; `TestGunTracks` in
+  `dev/tests/weapon_pose_test.c`, where `POSE_GUN_TURNS=1` prints the turn
+  each timing gives).
 - The SPAS is single shot (`spas12_mp`'s fireType): it fires once a pull of
   the trigger. Held through the shot, MW2's lock (`PM_Weapon_WeaponTimeAdjust`)
   makes it READY on the shot's last command and the pump starts there, a command
@@ -64,6 +92,13 @@
   loop at once, in the start only past 0.4 of it (a press before 400ms is
   forgotten), and a trigger down as a segment ends; then the end plays
   (`dev/tests/trigger_test.c`).
+- The pullout is Peace's own, authored in `assets/source/spas12/draw.json` in
+  place of the pack's `draw.smd`: the gun and both hands, as idle holds them,
+  come up from below the view muzzle-up, tip forward, and roll upright last,
+  over the **1075ms**. Some of the gun is in view on every frame. MW2's own
+  pullout is in its fastfiles and was not read; this one is tuned in
+  `draw.json` (where the gun starts, and when each part of the move happens)
+  and `gun.json` (which side of idle a clip is stored on).
 - The synthetic holster still follows the draw backwards, but samples that
   path with ease-out progress `f*(2-f)`. This gives the start of a quick YY
   noticeable movement instead of lingering in the draw's near-still final
@@ -72,15 +107,12 @@
   stdlib animation baker preserve this curve.
 - For the sprint glide: start sprint and press Y quickly, end the sprint (a
   sprint latches, as in MW2: tap sprint again, aim, or let go of forward),
-  then press Y again. The gun comes back to ready exactly as it does when a
-  sprint stops, using the existing transition return: from the carry (entry
-  finished, or the carry loop) it plays the **300ms** sprint-out; a partial
-  entry runs back over the same 300ms, as a sprint tap reverses it; an exit
-  already under way keeps its pace. The authored easing is used once, on a
-  linear clock, so it leaves the carry at the exit's pace and settles into
-  ready as gently. Gameplay is ready immediately; firing takes over the
-  picture at once. Aiming during the return looks like aiming out of a
-  sprint: the 200ms aim finishes while the gun is still settling.
+  then press Y again. It is the same forced idle out of whatever the sprint
+  had on screen: the carry keeps looping while it fades into idle over
+  **500ms**, a sprint entry or exit plays on to its end, and one that has
+  already finished hands idle the picture at once. Gameplay is ready
+  immediately; firing takes over the picture at once. Aiming during it is
+  the ordinary 200ms aim, finished while the gun is still settling.
 - Sprint can begin or continue in the air, as in MW2. Its entry/carry/exit
   animations use the same weapon states as on the ground. Holding jump ends a
   sprint (MW2), and a held sprint button sprints again once jump is let go.
@@ -170,7 +202,8 @@ sprint-in plays to its last frame and holds, while the full carry keeps
 looping. No movement speeds, gameplay locks, reload notes, swap logic, or
 client/server state fields changed.
 
-Tune `assets/source/spas12/sprint.json`, then run:
+Tune `assets/source/spas12/sprint.json` (the sprint), `draw.json` (the
+pullout) or `gun.json` (the gun's joint and its zero), then run:
 
 ```sh
 python dev/tools/build_spas_sprint.py
@@ -183,8 +216,13 @@ The bake rebuilds source animation channels without cumulative quantization,
 preserving geometry, UVs, bind skeleton, skin weights and original clip ranges.
 Non-sprint clip-table rates and comments remain hand-editable. The Blender
 importer calls the same bake after exporting geometry; its `.blend` preview
-still contains the supplied SMD actions, with sprint authored in the JSON.
-CI checks reproducibility, endpoint/cycle continuity, and sprint/swap poses.
+still contains the supplied SMD actions (the pack's draw among them, which the
+shipped IQM no longer uses), with the sprint and the pullout authored in the
+JSON. Every clip's rotations are written as continuous tracks, each starting
+within half a turn of its joint's zero, and `view.cfg` ends with the line
+`tracks` (its header says what that means).
+CI checks reproducibility, endpoint/cycle continuity, the tracks, the gun in
+view through the draw and the drop, and sprint/swap poses.
 
 ## Playtest
 
@@ -204,3 +242,22 @@ then tap sprint again (or aim) to return to hip/ADS. Also try swapping during
 entry, and swapping during the full loop. The first swap should hold the final
 entry pose; the second should keep moving throughout the holster.
 Rebuild both engine and game modules together as usual.
+
+The barrel roll: with the other gun out, press Y for the SPAS and, as it comes
+up, sprint, Y, end the sprint (let go of the stick, or press sprint again), Y.
+To see it with the timing taken out, hold forward with the Assault class's
+Machinegun out and press a key bound like this:
+
+```
+bind F5 "weapnext; wait 70; +sprint; wait 4; -sprint; wait 12; weapnext; wait 12; +sprint; wait 4; -sprint; wait 12; weapnext"
+```
+
+The client runs its command buffer twice a frame, so a `wait` is half a frame:
+4ms at `com_maxfps 125`, which these numbers are for. The first wait is the
+Machinegun's 200ms drop and 80ms of the SPAS's raise; after another gun it is
+that gun's drop time plus 80, over 4. Down to `wait 52` the sprint comes
+earlier in the raise and the turn is wider. This script, and the same inputs
+with forward let go in place of the second sprint press, were run in the real
+client (a Linux build, 8ms frames, a state dump and a screenshot a frame):
+READY on the second Y's command, the gun turning on screen from there, and a
+shot on its command with the fire clip in place of the turn.

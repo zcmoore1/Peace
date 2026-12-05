@@ -652,7 +652,12 @@ source for MW2 behaviour; the owner rejects it.
   `moveSpeedScale` 1.2 is not ported: MW2 keeps the gun in `ps->weapon` through
   an offhand and Peace does not. Sprint and aim are decided before the stance
   and the move, as MW2's PmoveSingle (0x574A20-0x574A26): the command that
-  presses or ends either already moves with it (`move_order_test.c`). The
+  presses or ends either already moves with it (`move_order_test.c`), except
+  lying down, where MW2's walk reads the aim from its aim fraction, which
+  only `PM_Weapon` moves, after the walk: `PM_WalkAimed` is MW2's walking flag
+  (0x5726C0: the aim just decided, the last command not prone) or, prone, the
+  aim the last command left, Peace's stand-in for the fraction (MW2 eases out
+  over the gun's aim-out time; Peace for one command). The
   sprint check runs before the aim check (MW2's runs after; its
   `PM_IsAdsAllowed` has no sprint test and `BG_CanAimDownSights` has, so this
   order gives MW2's flags). GAME_VERSION -26, protocol 95 unchanged: modules
@@ -1967,14 +1972,21 @@ command), a fresh sprint press, the sprint's time run out (ceil(BG_SPRINT_TIME
 on an unscoped gun's aim. In the air a sprint press drops the aim before that
 command's air move; off a sprint the jump ends it before the take-off, which
 clears the button's wait. The first command after a freeze lifts moves with
-what it decides; a 132ms command chopped into two Pmove steps ends where two
-66ms commands do; and from the state after any command of a script that runs
-all of these (crouch and sprint on one command, a sprint out of the crouch, a
-jump and its landing included), written and read through the real codec, the
+what it decides, a sprint held through the freeze starting on it; a 132ms
+command chopped into two Pmove steps ends where two 66ms commands do; and
+from the state after any command of a script that runs all of these
+(crouch and sprint on one command, a sprint out of the crouch, a jump and its
+landing included), written and read through the real codec, the
 commands after it replay to the server's states exactly. The stance half is
 `stance_test.c`'s `TestSprintStanceOrder` (crouch and sprint on one command
 end crouched; out of a crouch or prone, `EV_STANCE_FORCE_STAND` and a standing
-sprint's first push), the ladder's `ladder_test.c`'s `TestLadderEndsSprint`
+sprint's first push), `TestAimStanceOrder` (an aim refused in a crawl stays
+refused on the command a crouch lifts the body out of prone, and aims on the
+next) and `TestProneAimWalk` (MW2's aim in the walk, `PM_WalkAimed`, on the
+Machinegun and the M300: unaimed on the command an aim begins in a crawl,
+aimed on the one it ends on or a push drops it on, aimed on the command that
+lies down with the aim pressed, unaimed on the one a crouch lifts an aimed
+crawl out of prone), the ladder's `ladder_test.c`'s `TestLadderEndsSprint`
 (the grab's command still sprints, the next ends it, the command that leaves
 starts none, and a grab by that command's own ladder check comes after a
 sprint begun on it) and `TestJumpSprint`, at 8, 16 and 33ms.
@@ -2005,7 +2017,9 @@ through every volume, every frame the over-box lasts on a crouch-to-prone leg
 reached by its state and as many after (each volume must be hit; every wait
 is for a state, never a written time). Test harnesses that
 call pmove pieces directly copy the command's moves into `pml.forwardmove`
-and `pml.rightmove` first, as `PmoveSingle` does; crouch with `BUTTON_CROUCH`,
+and `pml.rightmove` first, as `PmoveSingle` does, and before a walk the aim
+and the stance the last step left (`pml.aimedBefore`, `pml.proneBefore`,
+`pml.adsWalking`, which `PM_WalkAimed` reads); crouch with `BUTTON_CROUCH`,
 never `upmove`.
 
 `dev/tests/run-sights.cmd` builds `sights_test.c` with the shared bg code:
@@ -2277,15 +2291,19 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   hand, which is thrown) and nothing new starts; the aim and the sprint end and
   the legs idle. MW2 masks only that command, never the one before it
   (oldcmd), so what is held stays held: after a frozen Pmove the player
-  state's button records (weaponAction's held bits and Y, `PMF_JUMP_HELD`,
-  `PWF_SPRINT_RELEASE`) are written again from the command as it came
-  (`PM_KeepHeldThroughFreeze`), and a knife, grenade, jump or sprint held
-  through the countdown waits for a fresh press. Never update a button
-  record from the masked command alone. A floor gun's hold neither counts
-  nor, let go, reloads while frozen. The server reads the command as it came,
-  as MW2's does (no frozen test; its use code reads the raw buttons): the
-  frozen Pmove drops any use/reload request. The client asks for no Y, alt
-  toggle or weapon number while frozen (MW2's `WeaponCycleAllowed` 0x59D590,
+  state's button records (weaponAction's held bits and Y, `PMF_JUMP_HELD`) are
+  written again from the command as it came (`PM_KeepHeldThroughFreeze`), and
+  a knife, grenade or jump held through the countdown waits for a fresh press.
+  Never update one of those records from the masked command alone. The sprint
+  is not one of them: MW2's sprint start reads no oldcmd, only
+  `sprintButtonUpRequired` (0x56EFB0), which its masked command clears every
+  frozen command (0x56EE4D-0x56EE5B, 0x574419), so a sprint held through the
+  countdown starts on the first command after it (`PWF_SPRINT_RELEASE` stays
+  as the frozen command left it). A floor gun's hold neither counts nor, let
+  go, reloads while frozen. The server reads the command as it came, as MW2's
+  does (no frozen test; its use code reads the raw buttons): the frozen Pmove
+  drops any use/reload request. The client asks for no Y, alt toggle or weapon
+  number while frozen (MW2's `WeaponCycleAllowed` 0x59D590,
   `ActionSlotUsageAllowed` 0x59D6F0), so nothing waits to begin when it lifts.
   The client takes no look input while its last snapshot says frozen
   (`CL_CreateCmd`; MW2's mouse, keyboard and pad turns all return), nor

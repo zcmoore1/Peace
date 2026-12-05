@@ -115,7 +115,8 @@ Then:
 1. the crawl rules (`PM_ProneMoveOverride`) and the prone view (`PM_ProneViewAngles`), on the
    stance the last command left; a stopped crawl zeroes the copies;
 2. sprint and aim (`PM_CheckSprint`, `PM_CheckADS`; MW2's 0x574A20-0x574A26), on the ladder,
-   stance and jump the last command left;
+   stance and jump the last command left, then MW2's walking flag (0x574A2D, `pml.adsWalking`:
+   the aim just decided, the last command not prone);
 3. `PM_CheckDuck`, before the ground trace, so prone asked for in the air comes on the command
    after the one whose move lands; a sprint just started out of a crouch or prone is stood up
    here;
@@ -175,6 +176,16 @@ the curve, so on the way down the eye is above the new box for 110ms of stand to
   READY on its last command, as MW2's, and that READY command is quiet (MW2's 0x572AA0), so the
   crawl comes back there with no push; its pump or bolt, like MW2's rechamber, stops nothing. An unscoped aim stops it;
   an aim held since the command before does not start while crawling; a scoped gun crawls aimed.
+- *The aim in the crawl*: MW2's walk slows for the aim lying down only while its aim fraction is
+  above 0 (`fWeaponPosFrac`, which `PM_Weapon` moves after the walk), and standing or crouched
+  by its walking flag, the aim just decided on a stance the last command left not prone
+  (`PM_UpdatePlayerWalkingFlag` 0x5726C0, before `PM_CheckDuck`). Peace has no gameplay aim
+  fraction: the aim the last command left stands in for it (`PM_WalkAimed`). So the command an
+  aim is pressed on in a crawl moves at the crawl's speed, and the command it ends on (let go, or
+  dropped by a push) still at the aimed one; the command that lies down moves with the aim it
+  decided, though moving drops that aim; and the command a crouch lifts an aimed scoped gun out of
+  prone moves unaimed. MW2 stays slowed until the fraction is back at 0 (the M300's 600ms aim
+  out), Peace for that one command (`TestProneAimWalk`).
 - *Water* is sampled from the standing eye in every stance (`BG_WATER_SAMPLE_EYE`), so neither a
   crouch nor prone swims or drowns where standing wades.
 

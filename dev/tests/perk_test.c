@@ -190,7 +190,11 @@ static void TestMovement(void) {
   if(mode>=7 && mode<=8)pml.walking=pml.groundPlane=qfalse;
   if(mode==8)VectorSet(pml.ladderNormal,-1,0,0);
   for(j=0;j<300;j++) {
+   /* this Pmove step's copies, as PmoveSingle sets them: the moves, and the
+    * aim and the stance the last step left (PM_WalkAimed), a steady state */
    pml.rightmove=move.cmd.rightmove; pml.forwardmove=move.cmd.forwardmove;
+   pml.aimedBefore=(ps.pm_flags&PMF_ADS)!=0; pml.proneBefore=(ps.pm_flags&PMF_PRONE)!=0;
+   pml.adsWalking=pml.aimedBefore && !pml.proneBefore;
    if(mode==8)PM_LadderMove();else if(mode==7)PM_WaterMove();else PM_WalkMove();
    CHECK(ps.speed==BG_PLAYER_SPEED && ps.gravity==800);
    CHECK(ps.weaponstate==WEAPON_READY && ps.weaponTime==0);

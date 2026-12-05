@@ -72,6 +72,15 @@ typedef struct {
 	// copies, so a chopped command's next step still reads the real one.
 	int			forwardmove;
 
+	// The aim as the walk reads it (PM_WalkAimed). aimedBefore and proneBefore
+	// are the aim and the stance the last Pmove step left; the aim stands in
+	// for MW2's aim fraction (fWeaponPosFrac), which only PM_Weapon moves.
+	// adsWalking is MW2's walking flag (PM_UpdatePlayerWalkingFlag, 0x5726C0),
+	// set once the aim is decided, before the stance.
+	qboolean	aimedBefore;
+	qboolean	proneBefore;
+	qboolean	adsWalking;
+
 	// PM_Weapon's own facts about this Pmove step, set by it before
 	// anything reads them. delayedAction is MW2's (PM_Weapon_WeaponTimeAdjust's
 	// return, 0x578B7B-0x578BAB): a weapon delay runs out on this command.

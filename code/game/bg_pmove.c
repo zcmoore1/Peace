@@ -489,20 +489,46 @@ static float BG_StanceScale( const playerState_t *ps ) {
 
 /*
 ============
+PM_WalkAimed
+
+Whether the walk is aimed, as MW2's PM_CmdScale_Walk asks it (0x572DC0-0x572EF0,
+0x572F6B-0x572F80): its walking flag (PM_UpdatePlayerWalkingFlag, 0x5726C0: the
+aim just decided, on a stance the last command left standing or crouched) or,
+lying down, an aim fraction above 0 (fWeaponPosFrac, which only PM_Weapon's
+lerp moves, after the walk: 0x44C3E8 -> 0x4A8370). Peace has no gameplay aim
+fraction; the aim the last Pmove step left stands in for it, as in
+PM_UsingSniperScope. So lying down, the command an aim begins on walks unaimed
+and the command it ends on still aimed; the command that lies down walks with
+the aim it decided, though lying down while moving drops that aim
+(PM_ProneEntry, whose exit leaves MW2's walking flag set); and the command that
+lifts the body out of prone walks unaimed. Standing or crouched otherwise, the
+walk is this command's aim.
+============
+*/
+static qboolean PM_WalkAimed( void ) {
+	if ( pm->ps->pm_flags & PMF_PRONE ) {
+		return pml.adsWalking || pml.aimedBefore;
+	}
+	return ( pm->ps->pm_flags & PMF_ADS ) && !pml.proneBefore;
+}
+
+/*
+============
 PM_WalkScale
 
 MW2's PM_CmdScale_Walk (0x572DB0), the walk's only scale. The stick alone
 counts (MW2's jump is a button): a backward forwardmove is worth
 BG_BACK_SPEED_SCALE of itself and a rightmove BG_STRAFE_SPEED_SCALE, and the
 larger sets the magnitude, so the scales never turn the direction. Then
-aiming, the sprint, the stance (BG_StanceScale: crouch, prone and the ramps
-between) and the aimed gun's adsMoveSpeedScale, each a float multiply, and the
-class speed last (0x572FD0). The result is this command's; nothing is written
-into ps.speed or the command.
+aiming (PM_WalkAimed), the sprint, the stance (BG_StanceScale: crouch, prone
+and the ramps between) and the aimed gun's adsMoveSpeedScale, each a float
+multiply, and the class speed last (0x572FD0). The result is this command's;
+nothing is written into ps.speed or the command.
 ============
 */
 static float PM_WalkScale( int forwardmove, int rightmove ) {
-	float	f, r, m, scale;
+	float		f, r, m, scale;
+	qboolean	aimed;
 
 	f = forwardmove < 0 ? (float)fabs( BG_BACK_SPEED_SCALE * forwardmove ) : (float)abs( forwardmove );
 	r = (float)fabs( BG_STRAFE_SPEED_SCALE * rightmove );
@@ -513,7 +539,8 @@ static float PM_WalkScale( int forwardmove, int rightmove ) {
 
 	scale = pm->ps->speed * m /
 		( (float)sqrt( forwardmove * forwardmove + rightmove * rightmove ) * 127.0f );
-	if ( pm->ps->pm_flags & PMF_ADS ) {
+	aimed = PM_WalkAimed();
+	if ( aimed ) {
 		scale *= BG_ADS_SPEED_SCALE;
 	}
 	if ( pm->ps->pm_flags & PMF_SPRINTING ) {
@@ -522,7 +549,7 @@ static float PM_WalkScale( int forwardmove, int rightmove ) {
 	scale *= BG_StanceScale( pm->ps );
 	// MW2 takes the gun's moveSpeedScale at the hip (1 on every gun Peace
 	// models) and its adsMoveSpeedScale while aiming.
-	if ( pm->ps->pm_flags & PMF_ADS ) {
+	if ( aimed ) {
 		scale *= BG_WeaponAdsMoveScale( pm->ps->weapon );
 	}
 	return scale * BG_MoveClassScale( pm->ps );
@@ -1180,9 +1207,10 @@ static void PM_WalkMove( void ) {
 	}
 
 	// MW2's sprint strafe (0x573262-0x573286): while sprinting, rightmove is
-	// scaled and truncated (127 becomes 84) before the jump check, so the
-	// walk and a take-off's air move both read it. It bends the direction;
-	// the speed is the walk scale's.
+	// scaled and truncated (127 becomes 84) before the jump check, MW2's
+	// place; a jump press ends the sprint before the move (PM_CheckSprint,
+	// MW2's 0xCF35), so no take-off is sprinting and only the walk reads it.
+	// It bends the direction; the speed is the walk scale's.
 	if ( pm->ps->pm_flags & PMF_SPRINTING ) {
 		pml.rightmove = (int)( pml.rightmove * BG_SPRINT_STRAFE_SCALE );
 	}
@@ -7541,6 +7569,10 @@ void PmoveSingle (pmove_t *pmove) {
 	// save old velocity for crashlanding
 	VectorCopy (pm->ps->velocity, pml.previous_velocity);
 
+	// the aim and the stance the last Pmove step left, as the walk reads them
+	pml.aimedBefore = ( pm->ps->pm_flags & PMF_ADS ) != 0;
+	pml.proneBefore = ( pm->ps->pm_flags & PMF_PRONE ) != 0;
+
 	pml.frametime = pml.msec * 0.001;
 	if ( pm->ps->pm_type != PM_NORMAL || pm->ps->stats[STAT_HEALTH] <= 0 ) {
 		pm->ps->stats[STAT_LADDER] = 0;
@@ -7627,6 +7659,8 @@ void PmoveSingle (pmove_t *pmove) {
 	// sprint for a command.
 	PM_CheckSprint();
 	PM_CheckADS();
+	// MW2's walking flag (PM_UpdatePlayerWalkingFlag, called at 0x574A2D)
+	pml.adsWalking = ( pm->ps->pm_flags & PMF_ADS ) && !pml.proneBefore;
 
 	// set mins, maxs, and viewheight
 	PM_CheckDuck ();
@@ -7721,9 +7755,14 @@ press. Peace keeps that record in the player state, written from every
 command; a frozen command wrote it from the mask, which reads every held
 button as let go. So after a frozen command the record is written again from
 the command as it came: the knife and equipment buttons, Y and the trigger
-(weaponAction), jump (PMF_JUMP_HELD) and sprint (PWF_SPRINT_RELEASE). A knife,
-grenade, jump or sprint held through the countdown waits for a fresh press, as
-MW2's does, and a trigger held through it is no fresh press to a reload.
+(weaponAction) and jump (PMF_JUMP_HELD). A knife, grenade or jump held through
+the countdown waits for a fresh press, as MW2's does, and a trigger held
+through it is no fresh press to a reload. The sprint's record is not one of
+them: MW2's sprint start reads no oldcmd, only its sprintButtonUpRequired
+(0x56EFB0), which PM_UpdateSprint clears on every command its masked command
+lacks the button (0x56EE4D-0x56EE5B; the mask, 0x574419, always takes it), so
+a sprint held through the freeze starts on the first command after it, and
+PWF_SPRINT_RELEASE stays as the frozen command left it.
 ================
 */
 static void PM_KeepHeldThroughFreeze( playerState_t *ps ) {
@@ -7733,9 +7772,6 @@ static void PM_KeepHeldThroughFreeze( playerState_t *ps ) {
 		( ( pm_rawButtons & BUTTON_ATTACK ) ? WA_ATTACK_HELD : 0 );
 	if ( pm_rawUpmove >= 10 ) {
 		ps->pm_flags |= PMF_JUMP_HELD;
-	}
-	if ( pm_rawButtons & BUTTON_SPRINT ) {
-		ps->weapFlags |= PWF_SPRINT_RELEASE;
 	}
 }
 

@@ -145,9 +145,10 @@ static void TestAirOrder(void) {
 
 /* MW2's freeze masks the command before the decisions (0x57440D, before
  * 0x574A20): a frozen command ends the sprint and the aim, and the first
- * command after it lifts moves with what it decides. A button held through
- * the freeze is no new press for the sprint (PM_KeepHeldThroughFreeze), and
- * the aim, a level, is aimed on that first command. */
+ * command after it lifts moves with what it decides. A sprint held through
+ * the freeze starts on that first command (MW2's masked commands clear its
+ * sprintButtonUpRequired, 0x56EE4D-0x56EE5B, and its start reads no oldcmd),
+ * and the aim, a level, is aimed on it. */
 static void FreezeCmd(int frozen, int buttons, int m) {
  if(frozen) ps.pm_flags|=PMF_FROZEN; else ps.pm_flags&=~PMF_FROZEN;
  move.cmd.forwardmove=127; move.cmd.rightmove=0; move.cmd.upmove=0; move.cmd.buttons=buttons;
@@ -169,10 +170,16 @@ static void TestFreezeOrder(void) {
   CHECK(Aimed() && FlatSpeed()==Ground(0,aim,pm_accelerate,dt));
   FlatReady(WP_M40A3,WP_MACHINEGUN);
   for(t=0;t<3;t++) FreezeCmd(1,BUTTON_SPRINT,m);
-  CHECK(ps.weapFlags&PWF_SPRINT_RELEASE);
+  CHECK(!Sprinting() && !(ps.weapFlags&PWF_SPRINT_RELEASE));
   FreezeCmd(0,BUTTON_SPRINT,m);
-  CHECK(!Sprinting() && FlatSpeed()==Ground(0,walk,pm_accelerate,dt));
-  FreezeCmd(0,0,m); v=FlatSpeed(); FreezeCmd(0,BUTTON_SPRINT,m);
+  CHECK(Sprinting() && FlatSpeed()==Ground(0,sprint,pm_accelerate,dt));
+  /* out of a sprint the freeze ended, the button held throughout */
+  FlatReady(WP_M40A3,WP_MACHINEGUN); Run2s(BUTTON_SPRINT,BUTTON_SPRINT,m); CHECK(Sprinting());
+  for(t=0;t<3;t++) FreezeCmd(1,BUTTON_SPRINT,m);
+  CHECK(!Sprinting() && FlatSpeed()==0);
+  FreezeCmd(0,BUTTON_SPRINT,m);
+  CHECK(Sprinting() && FlatSpeed()==Ground(0,sprint,pm_accelerate,dt));
+  v=FlatSpeed(); FreezeCmd(0,BUTTON_SPRINT,m);
   CHECK(Sprinting() && FlatSpeed()==Ground(v,sprint,pm_accelerate,dt));
  }
 }

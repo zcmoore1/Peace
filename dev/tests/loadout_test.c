@@ -2761,8 +2761,8 @@ static void TestFrozen(void) {
  /* The talk balloon still shows. */
  FlatReady(WP_MACHINEGUN,WP_SHOTGUN); FrozenMove(0,0,BUTTON_TALK); CHECK(ps.eFlags&EF_TALK);
 
- /* Held through the lift: the knife and equipment buttons, sprint and jump
-  * wait for a fresh press, as before a freeze. */
+ /* Held through the lift: the knife and equipment buttons and jump wait for
+  * a fresh press, as before a freeze. */
  for(i=0;i<ARRAY_LEN(held);i++) {
   FlatReady(WP_MACHINEGUN,WP_SHOTGUN);
   for(t=0;t<5;t++) FrozenMove(0,0,held[i]);
@@ -2770,11 +2770,19 @@ static void TestFrozen(void) {
   for(t=0;t<40;t++) { LiveMove(0,0,held[i]); CHECK(!(ps.weaponAction&WA_TYPE_MASK)); }
   LiveMove(0,0,0); LiveMove(0,0,held[i]); CHECK((ps.weaponAction&WA_TYPE_MASK)==actions[i]);
  }
- FlatReady(WP_MACHINEGUN,WP_SHOTGUN);
- for(t=0;t<5;t++) FrozenMove(127,0,BUTTON_SPRINT);
- CHECK(ps.weapFlags&PWF_SPRINT_RELEASE);
- for(t=0;t<40;t++) { LiveMove(127,0,BUTTON_SPRINT); CHECK(!(ps.pm_flags&PMF_SPRINTING)); }
- LiveMove(127,0,0); LiveMove(127,0,BUTTON_SPRINT); CHECK(ps.pm_flags&PMF_SPRINTING);
+ /* The sprint does not: MW2's sprint start reads no oldcmd, only its
+  * sprintButtonUpRequired, which every masked command clears (0x56EE4D-0x56EE5B,
+  * 0x574419), so a sprint held through the freeze starts on the first command
+  * after it, from rest or out of a sprint the freeze ended, and stays on while
+  * the button is held. */
+ for(i=0;i<2;i++) {
+  FlatReady(WP_MACHINEGUN,WP_SHOTGUN);
+  if(i) { for(t=0;t<40;t++) LiveMove(127,0,BUTTON_SPRINT); CHECK(ps.pm_flags&PMF_SPRINTING); }
+  for(t=0;t<5;t++) { FrozenMove(127,0,BUTTON_SPRINT); CHECK(!(ps.pm_flags&PMF_SPRINTING)); }
+  CHECK(!(ps.weapFlags&PWF_SPRINT_RELEASE));
+  LiveMove(127,0,BUTTON_SPRINT); CHECK(ps.pm_flags&PMF_SPRINTING);
+  for(t=0;t<40;t++) { LiveMove(127,0,BUTTON_SPRINT); CHECK(ps.pm_flags&PMF_SPRINTING); }
+ }
  FlatReady(WP_MACHINEGUN,WP_SHOTGUN);
  for(t=0;t<5;t++) FrozenMove(0,127,0);
  CHECK(ps.pm_flags&PMF_JUMP_HELD);

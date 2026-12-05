@@ -284,134 +284,84 @@
 }
 // entity 8
 {
-"classname" "weapon_rocketlauncher"
+"classname" "weapon_m40a3"
 "origin" "0 0 120"
 }
 // entity 9
 {
-"classname" "weapon_railgun"
+"classname" "weapon_m16"
 "origin" "-440 0 40"
 }
 // entity 10
 {
-"classname" "weapon_shotgun"
-"origin" "0 -368 80"
+"classname" "weapon_m16"
+"origin" "440 0 40"
 }
 // entity 11
 {
-"classname" "weapon_machinegun"
-"origin" "0 368 80"
+"classname" "weapon_g19"
+"origin" "0 -368 80"
 }
 // entity 12
 {
-"classname" "weapon_grenadelauncher"
-"origin" "440 0 40"
+"classname" "weapon_g19"
+"origin" "0 368 80"
 }
 // entity 13
-{
-"classname" "item_armor_combat"
-"origin" "-388 -388 64"
-}
-// entity 14
-{
-"classname" "item_health_large"
-"origin" "388 388 64"
-}
-// entity 15
-{
-"classname" "item_health"
-"origin" "368 -144 24"
-}
-// entity 16
-{
-"classname" "item_health"
-"origin" "144 368 24"
-}
-// entity 17
-{
-"classname" "item_health"
-"origin" "-368 144 24"
-}
-// entity 18
-{
-"classname" "item_health"
-"origin" "-144 -368 24"
-}
-// entity 19
-{
-"classname" "item_armor_shard"
-"origin" "-240 -240 24"
-}
-// entity 20
-{
-"classname" "item_armor_shard"
-"origin" "240 240 24"
-}
-// entity 21
-{
-"classname" "item_armor_shard"
-"origin" "-240 240 24"
-}
-// entity 22
-{
-"classname" "item_armor_shard"
-"origin" "240 -240 24"
-}
-// entity 23
 {
 "classname" "light"
 "origin" "-320 -320 400"
 "light" "300"
 }
-// entity 24
+// entity 14
 {
 "classname" "light"
 "origin" "-320 0 400"
 "light" "300"
 }
-// entity 25
+// entity 15
 {
 "classname" "light"
 "origin" "-320 320 400"
 "light" "300"
 }
-// entity 26
+// entity 16
 {
 "classname" "light"
 "origin" "0 -320 400"
 "light" "300"
 }
-// entity 27
+// entity 17
 {
 "classname" "light"
 "origin" "0 0 400"
 "light" "300"
 }
-// entity 28
+// entity 18
 {
 "classname" "light"
 "origin" "0 320 400"
 "light" "300"
 }
-// entity 29
+// entity 19
 {
 "classname" "light"
 "origin" "320 -320 400"
 "light" "300"
 }
-// entity 30
+// entity 20
 {
 "classname" "light"
 "origin" "320 0 400"
 "light" "300"
 }
-// entity 31
+// entity 21
 {
 "classname" "light"
 "origin" "320 320 400"
 "light" "300"
 }
-// entity 32
+// entity 22
 {
 "classname" "light"
 "origin" "0 0 256"

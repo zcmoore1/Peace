@@ -16,9 +16,9 @@ platform: the only arithmetic is on integers, or IEEE +, -, *, / on floats
 (no sin, exp or pow, whose last bits differ between C libraries), and the
 "random" cloud and grain patterns come from an integer hash.
 
-    python mapping/tools/make_textures.py            # write into assets/baseq3
-    python mapping/tools/make_textures.py --out DIR  # write into DIR (a baseq3)
-    python mapping/tools/make_textures.py --check    # verify the committed files
+    python3 mapping/tools/make_textures.py            # write into assets/baseq3
+    python3 mapping/tools/make_textures.py --out DIR  # write into DIR (a baseq3)
+    python3 mapping/tools/make_textures.py --check    # verify the committed files
 
 --check regenerates every image in memory, compares it with the file on disk,
 and checks that each shader in the two scripts names its image with

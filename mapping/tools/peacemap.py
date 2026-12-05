@@ -6,31 +6,41 @@ Peace-only data, checks them the way the game uses them and starts the game
 on them. Standard library only, Python 3.8 or later, Linux first (the owner
 maps on Linux) and Windows. Paths may hold spaces.
 
-  python3 mapping/tools/peacemap.py COMMAND ...
+  python3 mapping/tools/peacemap.py COMMAND ...      (python on Windows)
 
   config [--nrc DIR] [--game DIR] [--homepath DIR]   write or print mapping/peacemap.local.json
   editor [--dir DIR] [--build] [--force]   get NetRadiant-custom 20260114 and record it
   stage                                    refresh mapping/.stage, the Peace-only data Radiant sees
   radiant [MAP]                            install the Peace gamepack and start Radiant
-  compile MAP [--bsp-only|--quick|--final] [--threads N] [--connect ADDR]
+  compile MAP [--bsp-only|--quick|--final] [--threads N]
   lint MAP|BSP                             every shader, model, sound the map names is Peace's
-  rules MAP|BSP [--gametype sd|ffa|tdm|all]   entity rules read from the game code
-  physics BSP [--gametype ...]             mapping/check's mapcheck: the real Pmove on the map
-  check MAP|BSP [--gametype ...]           lint + rules + physics
+  rules MAP|BSP [--gametype GT]            entity rules read from the game code
+  physics BSP [--gametype GT]              mapping/check's mapcheck: the real Pmove on the map
+  check MAP|BSP [--gametype GT]            lint + rules + physics
   test MAP|BSP [--gametype sd|ffa|tdm] [--dedicated] [--seconds N]
-  install MAP [--into DIR]                 copy a finished map into assets/baseq3
+  playtest MAP [--gametype sd|ffa|tdm] [--dedicated]   compile --quick, check, then test
+  install MAP|BSP [--into DIR]             check a finished map, then copy it into assets/baseq3
   ci                                       compile and check every mapping/src/*.map
+
+GT is sd, ffa, tdm, all, or arena (the default): the game types the map's
+.arena lists in its "type" (snd -> sd, ffa -> ffa, team -> tdm), S&D when
+there is no .arena.
 
 Exit status: 0 ok, 1 problems found, 2 usage or environment error.
 
 Findings read
   ERROR entity 12 peace_bombsite (256 256 40): [sd] what is wrong - how to fix it
 where the entity number is Radiant's (the order in the .map, worldspawn 0)
-and [..] names the game types the line is about. lint, rules, check and
-test also take --connect ADDR, which Radiant's Build menu passes as
-[MonitorAddress]: the lines then go to Radiant's console, an ERROR stops the
-rest of the build, and a finding about an entity or brush selects it when
-it is clicked in Radiant's compile feedback list.
+and [..] names the game types the line is about. Every command but config,
+editor, stage, radiant, install and ci also takes --connect ADDR, which
+Radiant's Build menu passes as [MonitorAddress]: the lines then go to
+Radiant's console, a failure stops the rest of the build, and a finding
+about an entity or brush selects it when it is clicked in Radiant's
+compile feedback list.
+
+Maps live in mapping/src (or anywhere outside mapping/.stage). The stage's
+baseq3/maps is a link to mapping/src, so Radiant's File, Save puts a new map
+there.
 
 Settings (mapping/peacemap.local.json, gitignored; the environment wins):
   nrc       PEACE_NRC       the NetRadiant-custom folder (the one holding radiant,
@@ -43,7 +53,6 @@ Settings (mapping/peacemap.local.json, gitignored; the environment wins):
 import argparse
 import hashlib
 import json
-import lzma
 import os
 import platform
 import re
@@ -92,7 +101,7 @@ NRC_DOWNLOADS = {
 }
 # Debian/Ubuntu packages for building NRC (its .github/workflows/build.yml,
 # plus the compilers: Ubuntu 24.04's gcc 13 cannot build q3map2).
-NRC_APT = ("git make pkg-config gcc-14 g++-14 qtbase5-dev libqt5svg5-dev libglib2.0-dev "
+NRC_APT = ("git make pkg-config unzip wget gcc-14 g++-14 qtbase5-dev libqt5svg5-dev libglib2.0-dev "
            "libxml2-dev libpng-dev libjpeg-dev libassimp-dev mesa-common-dev")
 NRC_PKGCONFIG = ["Qt5Core", "Qt5Gui", "Qt5Widgets", "Qt5Svg", "glib-2.0", "libxml-2.0",
                  "libpng", "libjpeg", "assimp"]
@@ -171,19 +180,65 @@ class RadiantLink:
 
 
 class Output:
-    link = None
+    """Prints every line and, with --connect, sends it to Radiant.
 
-    def line(self, text, level=1):
+    Radiant stops reading the build monitor at the end of the first message
+    of level 3 and stops the rest of the build there (watchbsp.cpp
+    MessageOutputStream::write sets stop_depth, saxEndElement then
+    EndMonitoringLoop). So a level-3 line is held back: when another line
+    follows it goes as level 2 (a warning's colour), and only the last line
+    of the run goes as level 3 (red), which ends the build after everything
+    was shown. A finding with a <select> is sent as the select alone:
+    Radiant prints its text itself (feedback.cpp CSelectMsg) and lists it in
+    the compile feedback window, where a click selects the primitive."""
+    link = None
+    held = None
+
+    def line(self, text, level=1, select=None):
         print(text, flush=True)
-        if self.link:
+        if not self.link:
+            return
+        self._flush(2)
+        if select is not None:
+            self.link.select(text, select[0], select[1])
+        elif level >= 3:
+            self.held = text
+        else:
             self.link.message(level, text)
+
+    def error(self, text):
+        """An error that ends the run: stderr, and Radiant's last line."""
+        print(text, file=sys.stderr, flush=True)
+        if self.link:
+            self._flush(2)
+            self.held = text
+
+    def _flush(self, level):
+        if self.held is not None:
+            text, self.held = self.held, None
+            self.link.message(level, text)
+
+    def close(self, status, command):
+        """status: the command's exit status. A failing run always ends on a
+        level-3 line, so the rest of a Build-menu entry does not run."""
+        if not self.link:
+            return
+        try:
+            if self.held is not None:
+                self._flush(3 if status else 2)
+            elif status:
+                self.link.message(3, "peacemap %s: failed (exit %d)" % (command, status))
+        except OSError:
+            pass
+        self.link.close()
+        self.link = None
 
 
 OUT = Output()
 
 
-def say(text, level=1):
-    OUT.line(text, level)
+def say(text, level=1, select=None):
+    OUT.line(text, level, select)
 
 
 def note(text):
@@ -218,7 +273,7 @@ class Findings:
     def __init__(self, gametypes=None):
         self.items = []
         self.index = {}
-        self.order = gametypes or []
+        self.order = ["sd", "ffa", "tdm"]       # the tags' order
 
     def add(self, level, ent, text, gt=None, brushes=None, physics=False):
         """physics: mapcheck reports the same finding (check prints it once)."""
@@ -264,14 +319,16 @@ class Findings:
                                                   i["ent"].num if i["ent"] is not None else -1))
         for item in items:
             text = self.render(item)
-            say(text, LEVELS[item["level"]])
             ent = item["ent"]
             # a <select> selects the primitive when clicked in Radiant's
             # feedback list: an entity, or a brush of one; nothing for
             # findings about the map as a whole (worldspawn without brushes)
-            if (select and OUT.link and ent is not None and ent.radiant and item["level"] != "OK"
+            # or numbered as the BSP numbers them
+            pick = None
+            if (select and ent is not None and ent.radiant and item["level"] != "OK"
                     and (ent.num > 0 or item["brushes"])):
-                OUT.link.select(text, ent.num, item["brushes"][0] if item["brushes"] else 0)
+                pick = (ent.num, item["brushes"][0] if item["brushes"] else 0)
+            say(text, LEVELS[item["level"]], pick)
 
 
 # ---------------------------------------------------------------------------
@@ -410,11 +467,40 @@ def game_binaries(folder):
     return [folder / (n + EXE) for n in ("ioquake3", "ioq3ded") if (folder / (n + EXE)).is_file()]
 
 
-def game_candidates():
-    """Peace game folders built from this repo: CMake puts the binaries in
-    <build>/<Config>/ beside baseq3/ (cmake/utils/set_output_dirs.cmake)."""
+GAME_BUILD_HINT = ("build the game: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GAME_QVMS=OFF && "
+                   "cmake --build build -j4 (the game folder is then build/Release), or name a folder with "
+                   "'peacemap.py config --game DIR'")
+
+# The modules a map needs (cmake/identity.cmake GAME_MODULE, CGAME_MODULE,
+# UI_MODULE): the server's alone, or the client's three
+SERVER_MODULES = ["qagame"]
+CLIENT_MODULES = ["qagame", "cgame", "ui"]
+DLL_EXT = ".dll" if WINDOWS else ".dylib" if MACOS else ".so"     # q_platform.h DLL_EXT
+ARCH_STRINGS = ("", "x86_64", "x86", "arm64", "arm", "ppc64", "ppc", "alpha", "mips", "sparc", "wasm32")
+
+
+def missing_modules(game, homepath, names):
+    """The modules of names the engine finds in neither the game folder's
+    nor the homepath's baseq3: FS_FindVM (code/qcommon/files.c) takes
+    <name>DLL_EXT or <name><ARCH_STRING>DLL_EXT from a folder, else
+    vm/<name>.qvm, loose or in a .pk3."""
+    dirs = [game / BASEGAME] + ([homepath / BASEGAME] if homepath else [])
+    missing = []
+    for name in names:
+        native = any((d / (name + arch + DLL_EXT)).is_file() for d in dirs for arch in ARCH_STRINGS)
+        if not native and not in_game_data(game, homepath, ["vm/%s.qvm" % name]):
+            missing.append(name)
+    return missing
+
+
+def game_candidates(binary=None):
+    """Peace game folders built from this repo, newest first: CMake puts the
+    binaries in <build>/<Config>/ beside baseq3/ (cmake/utils/
+    set_output_dirs.cmake). binary: only folders holding it (ioquake3 or
+    ioq3ded) and the modules it runs a map with."""
     found = []
-    roots = [REPO / "out" / "build", REPO / "build"] + sorted(REPO.glob("build-*"))
+    roots = ([REPO / "out" / "build", REPO / "build"] + sorted(REPO.glob("build-*"))
+             + sorted(REPO.glob("cmake-build-*")))          # CLion's default build folders
     for root in roots:
         if not root.is_dir():
             continue
@@ -431,29 +517,41 @@ def game_candidates():
                     pass
             level = nxt
     found = list(dict.fromkeys(found))
+    if binary:
+        mods = CLIENT_MODULES if binary == "ioquake3" else SERVER_MODULES
+        found = [d for d in found if (d / (binary + EXE)).is_file() and not missing_modules(d, None, mods)]
     found.sort(key=lambda d: -max(b.stat().st_mtime for b in game_binaries(d)))
     return found
 
 
-def resolve_game(required=True, report=True):
+def resolve_game(required=True, report=True, binary=None):
+    """The game folder: the configured one, the Windows MSVC default, or the
+    newest Peace build found in the repo that holds binary (when given)."""
     value, source = setting("game", "PEACE_GAME")
     if value:
         return value, source
     default = REPO / "out" / "build" / "x64-Debug" / "Debug"
-    if game_binaries(default):
+    if game_binaries(default) and (not binary or (default / (binary + EXE)).is_file()):
         return default, "the default (Windows MSVC build)"
-    cands = game_candidates()
+    cands = game_candidates(binary)
     if cands:
         if report:
-            note("game folder not configured; found %d Peace build%s, using the newest:"
-                 % (len(cands), "" if len(cands) == 1 else "s"))
+            note("game folder not configured; found %d Peace build%s%s, using the newest:"
+                 % (len(cands), "" if len(cands) == 1 else "s", " with %s%s" % (binary, EXE) if binary else ""))
             for c in cands:
                 note("  %s (%s)" % (c, ", ".join(b.name for b in game_binaries(c))))
             note("set one with: peacemap.py config --game DIR")
         return cands[0], "detected"
     if required:
-        raise EnvError("no Peace game folder: build the game (CMake puts ioquake3/ioq3ded and baseq3/ in "
-                       "out/build/<preset>/<Config>/), or 'peacemap.py config --game DIR'")
+        others = game_candidates() if binary else []
+        if others:
+            raise EnvError("no Peace build in this repo has %s%s and its game modules (found only %s): build "
+                           "the whole project (with -DBUILD_CLIENT=ON for the client), or name a folder with "
+                           "'peacemap.py config --game DIR'%s"
+                           % (binary, EXE, ", ".join(str(o) for o in others),
+                              "; 'test --dedicated' needs only ioq3ded" if binary == "ioquake3" else ""))
+        raise EnvError("no Peace game folder with %s%s found under out/build, build, build-* or cmake-build-*: %s"
+                       % (binary or "ioquake3 or ioq3ded", EXE if binary else "", GAME_BUILD_HINT))
     return None, None
 
 
@@ -472,8 +570,14 @@ def cmd_config(args):
             cfg.pop(key, None)
         else:
             p = Path(val).expanduser().resolve()
-            if not p.exists():
+            if key == "homepath" and not p.exists():
+                # the engine makes its homepath on its first run, and test
+                # makes the baseq3/maps it copies into
+                note("homepath: %s does not exist yet; the game (or 'test') creates it" % p)
+            elif not p.exists():
                 raise EnvError("%s: %s does not exist" % (key, p))
+            elif key == "homepath" and not p.is_dir():
+                raise EnvError("homepath: %s is not a folder" % p)
             if key == "nrc" and not nrc_layout(p):
                 raise EnvError("no radiant%s in %s: give the folder that holds radiant, q3map2 and "
                                "gamepacks/ (or an extracted AppImage)" % (EXE, p))
@@ -512,10 +616,13 @@ def cmd_config(args):
             problems += 1
         if not has_default_cfg(game, None):
             say("          no default.cfg in its baseq3 (Peace-only data): 'test' adds a temporary one")
+        if not player_model(game, None):
+            say("          no player model in its baseq3: only 'test --dedicated' works (see 'test')")
     else:
-        say("game      not found: build the game or config --game DIR")
+        say("game      not found: %s" % GAME_BUILD_HINT)
     home, hsrc, _ = resolve_homepath()
-    say("homepath  %s  [%s]" % (home, hsrc))
+    say("homepath  %s  [%s]%s" % (home, hsrc, "" if WINDOWS or MACOS else
+                                  "  (the engine's data folder: test puts maps in its baseq3/maps)"))
     say("stage     %s" % STAGE)
     return 1 if problems else 0
 
@@ -524,20 +631,120 @@ def cmd_config(args):
 # stage
 # ---------------------------------------------------------------------------
 
+STAGE_MANIFEST = STAGE / ".peacemap-staged"     # the files stage() copied, one path a line
+SOURCE_MAPS = MAPPING / "src"
+
+
+def is_link(p):
+    """A symlink, or on Windows a junction (os.path.islink misses those
+    before Python 3.12)."""
+    if os.path.islink(str(p)):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction:
+        return isjunction(str(p))
+    if WINDOWS:
+        try:
+            return bool(os.lstat(str(p)).st_file_attributes & 0x400)     # FILE_ATTRIBUTE_REPARSE_POINT
+        except (OSError, AttributeError):
+            return False
+    return False
+
+
+def same_folder(a, b):
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def link_stage_maps(maps_dir, staged):
+    """Makes the stage's baseq3/maps a link to mapping/src. It is Radiant's
+    maps folder (NRC has no prefix for Peace, so userGamePath is the stage's
+    baseq3/: map.cpp MapModuleObserver, mainframe.cpp), where File, Save,
+    Open and the autosave of an unnamed map go (map.cpp map_save,
+    autosave.cpp). Through the link a new map lands in mapping/src, under
+    version control, and nothing of the stage's own is ever written there.
+    A real maps folder left by an older stage is emptied first: its staged
+    BSPs are deleted and the mapper's own files are moved to mapping/src
+    (never over one there). Returns a reason when no link could be made."""
+    def ours(p):
+        # staged (the manifest), or, for a stage made before the manifest
+        # existed, the same file as the one in assets/baseq3/maps
+        rel = p.relative_to(maps_dir.parent).as_posix()
+        if rel in staged:
+            return True
+        src = ASSETS / rel
+        return not staged and src.is_file() and src.stat().st_size == p.stat().st_size
+
+    if is_link(maps_dir):
+        if same_folder(maps_dir, SOURCE_MAPS):
+            return None
+        if WINDOWS:
+            os.rmdir(str(maps_dir))            # removes a junction, not what it points at
+        else:
+            os.unlink(str(maps_dir))
+    elif maps_dir.is_dir():
+        for p in sorted(maps_dir.rglob("*"), reverse=True):
+            if p.is_file() and ours(p):
+                p.unlink()
+            elif p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+        for p in sorted(maps_dir.iterdir()):
+            dest = SOURCE_MAPS / p.name
+            if dest.exists():
+                return ("%s holds %s, and mapping/src already has one of that name: move your files out of %s "
+                        "by hand (into mapping/src, renamed), then run peacemap again" % (maps_dir, p.name, maps_dir))
+        for p in sorted(maps_dir.iterdir()):
+            shutil.move(str(p), str(SOURCE_MAPS / p.name))
+            warn("moved %s out of the stage into %s: maps live in mapping/src" % (p.name, SOURCE_MAPS))
+        maps_dir.rmdir()
+    elif maps_dir.exists():
+        return "%s is a file, not a folder: delete it" % maps_dir
+    SOURCE_MAPS.mkdir(parents=True, exist_ok=True)
+    try:
+        # relative, so the repo can move: mapping/.stage/baseq3/maps -> ../../src
+        os.symlink(os.path.relpath(str(SOURCE_MAPS), str(maps_dir.parent)), str(maps_dir),
+                   target_is_directory=True)
+        return None
+    except (OSError, NotImplementedError) as e:
+        reason = str(e)
+    if WINDOWS:
+        # a symlink needs Developer Mode; a junction needs nothing
+        r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(maps_dir), str(SOURCE_MAPS)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if r.returncode == 0:
+            return None
+        reason = r.stderr.decode("utf-8", "replace").strip() or reason
+    maps_dir.mkdir()
+    return "cannot link %s to mapping/src (%s): Radiant's Save dialog starts in the stage; save maps in " \
+           "mapping/src instead" % (maps_dir, reason)
+
+
 def stage(quiet=False):
     """Mirrors assets/baseq3 into mapping/.stage/baseq3: what Radiant's
     EnginePath and q3map2's -fs_basepath see. Nothing retail ever: no .pk3 is
     copied (Peace ships none), so a retail pak dropped into assets by mistake
-    never reaches the editor or the compiler."""
+    never reaches the editor or the compiler. assets' maps/ (compiled BSPs,
+    which neither Radiant nor q3map2 reads) is not mirrored: the stage's
+    maps is a link to mapping/src (link_stage_maps).
+
+    Only files stage() itself copied are ever deleted (the manifest names
+    them): Radiant writes into its engine path, and whatever else is in the
+    stage is the mapper's, kept and reported."""
     if not ASSETS.is_dir():
         raise EnvError("%s is missing" % ASSETS)
     dst_root = STAGE / BASEGAME
     dst_root.mkdir(parents=True, exist_ok=True)
+    try:
+        staged = set(STAGE_MANIFEST.read_text(encoding="utf-8").split("\n")) - {""}
+    except OSError:
+        staged = set()
     wanted = set()
     copied = removed = 0
     for root, dirs, files in os.walk(str(ASSETS)):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         rel_root = Path(root).relative_to(ASSETS)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (rel_root == Path(".") and d == "maps"))
         for name in sorted(files):
             if name.startswith("."):
                 continue
@@ -550,28 +757,49 @@ def stage(quiet=False):
             src = ASSETS / rel
             dst = dst_root / rel
             st = src.stat()
-            if dst.is_file():
+            if dst.is_file() and not dst.is_symlink():
                 dt = dst.stat()
                 if dt.st_size == st.st_size and abs(dt.st_mtime - st.st_mtime) < 2:
                     continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(src), str(dst))
             copied += 1
+    maps_dir = dst_root / "maps"
+    problem = link_stage_maps(maps_dir, staged)
+    # the manifest first, so an interrupted run still knows what is ours
+    STAGE_MANIFEST.write_text("\n".join(sorted(wanted | staged)) + "\n", encoding="utf-8")
+    for rel in sorted(staged - wanted):
+        p = dst_root / rel
+        if p.is_file() and not rel.startswith("maps/"):
+            p.unlink()
+            removed += 1
+    STAGE_MANIFEST.write_text("\n".join(sorted(wanted)) + "\n", encoding="utf-8")
+    foreign = []
     for root, dirs, files in os.walk(str(dst_root), topdown=False):
+        r = Path(root)
+        if r == maps_dir or maps_dir in r.parents:
+            continue                    # mapping/src, if a junction was walked into
         for name in files:
-            rel = (Path(root) / name).relative_to(dst_root)
-            if rel.as_posix() not in wanted:
-                (Path(root) / name).unlink()
-                removed += 1
+            rel = (r / name).relative_to(dst_root).as_posix()
+            if rel not in wanted:
+                foreign.append(rel)
         for name in dirs:
-            p = Path(root) / name
+            p = r / name
             try:
-                if p.is_dir() and not any(p.iterdir()):
+                if p != maps_dir and p.is_dir() and not is_link(p) and not any(p.iterdir()):
                     p.rmdir()
             except OSError:
                 pass
+    if problem:
+        warn(problem)
+    if foreign:
+        warn("%d file%s in the stage did not come from assets/baseq3 and %s kept: %s%s - maps belong in "
+             "mapping/src, assets in assets/baseq3; delete stale ones by hand"
+             % (len(foreign), "" if len(foreign) == 1 else "s", "is" if len(foreign) == 1 else "are",
+                ", ".join(foreign[:5]), " ..." if len(foreign) > 5 else ""))
     if not quiet:
-        note("stage %s: %d files, %d copied, %d removed" % (STAGE, len(wanted), copied, removed))
+        note("stage %s: %d files, %d copied, %d removed; baseq3/maps -> %s"
+             % (STAGE, len(wanted), copied, removed, SOURCE_MAPS if not problem else "(a plain folder)"))
     return STAGE
 
 
@@ -668,11 +896,22 @@ def cmd_editor(args):
     if nrc_layout(target) and not args.force:
         note("NetRadiant-custom %s is already in %s (--force gets it again)" % (NRC_TAG, target))
         return finish_editor(target)
+    check_glibc()
+    name = NRC_DOWNLOADS["linux"][0]
     try:
         archive = fetch_release(dirpath, "linux")
-    except (urllib.error.URLError, OSError, EnvError) as e:
+    except urllib.error.HTTPError as e:
+        # the release itself is gone or refused: the same tag, built here
         warn("the download failed (%s): building NetRadiant-custom %s from source instead" % (e, NRC_TAG))
         return finish_editor(build_nrc(dirpath, args.force))
+    except EnvError as e:
+        warn("%s: building NetRadiant-custom %s from source instead" % (e, NRC_TAG))
+        return finish_editor(build_nrc(dirpath, args.force))
+    except (urllib.error.URLError, OSError) as e:
+        # no network: building needs github.com as well
+        raise EnvError("the download of %s failed (%s): check the network and run 'editor' again, or download "
+                       "%s%s by hand into %s and run 'editor' again (its SHA-256 is checked)"
+                       % (name, getattr(e, "reason", e), NRC_RELEASE, name, dirpath / "downloads"))
     unpacked = dirpath / "downloads" / "unpacked"
     if unpacked.exists():
         shutil.rmtree(str(unpacked))
@@ -685,14 +924,33 @@ def cmd_editor(args):
     return finish_editor(target)
 
 
+GLIBC_HINT = ("upstream's Linux release needs glibc 2.38 and GCC 13's libstdc++ (Ubuntu 24.04, Debian 13, "
+              "Fedora 39, current Arch or newer), and 'editor --build' needs gcc 14: upgrade, or run the editor in "
+              "an Ubuntu 24.04 container (distrobox or toolbox)")
+
+
+def check_glibc():
+    """The pinned release's binaries need GLIBC_2.38 and GLIBCXX_3.4.32 from
+    the system (their bundled usr/lib has no libstdc++; objdump -T)."""
+    try:
+        version = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (AttributeError, ValueError, OSError):
+        return
+    m = re.match(r"glibc (\d+)\.(\d+)", version)
+    if m and (int(m.group(1)), int(m.group(2))) < (2, 38):
+        raise EnvError("this system has %s: %s" % (version, GLIBC_HINT))
+
+
 def finish_editor(folder):
     layout = nrc_layout(folder)
     if not layout or not layout["q3map2"]:
         raise EnvError("%s holds no radiant and q3map2 after installing" % folder)
     r = subprocess.run([str(layout["q3map2"]), "-help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    first = (r.stdout.decode("utf-8", "replace").strip().splitlines() or ["(nothing)"])[0]
-    if r.returncode != 0 or "q3map2" not in r.stdout.decode("utf-8", "replace").lower():
-        raise EnvError("%s -help did not run (exit %d): %s" % (layout["q3map2"], r.returncode, first))
+    text = r.stdout.decode("utf-8", "replace")
+    first = (text.strip().splitlines() or ["(nothing)"])[0]
+    if r.returncode != 0 or "q3map2" not in text.lower():
+        hint = (": " + GLIBC_HINT) if ("GLIBC_" in text or "GLIBCXX_" in text) else ""
+        raise EnvError("%s -help did not run (exit %d): %s%s" % (layout["q3map2"], r.returncode, first, hint))
     note("q3map2 runs: %s (version %s)" % (layout["q3map2"], first))
     cfg = load_config()
     cfg["nrc"] = str(folder)
@@ -781,18 +1039,44 @@ def extract_appimage(appimage, target):
     note("extracted to %s" % target)
 
 
+def nrc_compilers():
+    """(CC, CXX) for building NRC: CC/CXX from the environment, else the
+    plain gcc/g++ when they are version 14 or newer (Fedora, Arch), else
+    gcc-14/g++-14 (Debian, Ubuntu); gcc 13 cannot build q3map2. (None, None)
+    when there is none."""
+    if os.environ.get("CC") and os.environ.get("CXX"):
+        return os.environ["CC"], os.environ["CXX"]
+    for cc, cxx in (("gcc", "g++"), ("gcc-14", "g++-14"), ("gcc-15", "g++-15")):
+        if not (shutil.which(cc) and shutil.which(cxx)):
+            continue
+        try:
+            r = subprocess.run([cxx, "-dumpversion"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            major = int(r.stdout.decode("ascii", "replace").strip().split(".")[0])
+        except (OSError, ValueError):
+            continue
+        if major >= 14:
+            return cc, cxx
+    return None, None
+
+
 def build_nrc(dirpath, force):
     """Builds NetRadiant-custom at NRC_TAG from source: the release's own
     commands (.github/workflows/build.yml) with gcc-14, which q3map2 needs."""
     if WINDOWS or MACOS:
         raise EnvError("building NetRadiant-custom is supported on Linux only")
-    missing = [t for t in ("git", "make", "pkg-config", "gcc-14", "g++-14") if not shutil.which(t)]
+    cc, cxx = nrc_compilers()
+    # the Makefile's dependencies-check also wants unzip and wget, gamepacks
+    # or not (its Makefile, dependencies-check)
+    missing = [t for t in ("git", "make", "pkg-config", "unzip", "wget") if not shutil.which(t)]
+    if not cc:
+        missing += ["gcc 14 or newer (gcc-14, g++-14)"]
     if shutil.which("pkg-config"):
         missing += [m for m in NRC_PKGCONFIG
                     if subprocess.run(["pkg-config", "--exists", m]).returncode != 0]
     if missing:
-        raise EnvError("building NetRadiant-custom needs: %s\n  on Debian/Ubuntu: sudo apt install %s"
-                       % (", ".join(missing), NRC_APT))
+        raise EnvError("building NetRadiant-custom needs: %s\n  on Debian/Ubuntu: sudo apt install %s\n  "
+                       "(Fedora/Arch: the same tools and the Qt5, glib, libxml2, libpng, libjpeg and assimp "
+                       "development packages)" % (", ".join(missing), NRC_APT))
     src = dirpath / "src"
     if force and src.exists():
         shutil.rmtree(str(src))
@@ -801,7 +1085,7 @@ def build_nrc(dirpath, force):
         subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--depth", "1", "--branch", NRC_TAG,
                         "--recurse-submodules",
                         NRC_GIT, str(src)], check=True)
-    cmd = ["make", "-C", str(src), "CC=gcc-14", "CXX=g++-14",
+    cmd = ["make", "-C", str(src), "CC=" + cc, "CXX=" + cxx,
            "CXXFLAGS=-Wno-deprecated-copy", "DOWNLOAD_GAMEPACKS=no", "BUILD=release"]
     if "-j" not in os.environ.get("MAKEFLAGS", ""):       # MAKEFLAGS=-jN chooses for you
         cmd.insert(3, "-j%d" % max(1, os.cpu_count() or 2))
@@ -916,7 +1200,19 @@ class SevenZip:
         self.path = Path(path)
 
     @staticmethod
+    def _lzma():
+        # imported here: a Python built without liblzma (pyenv, asdf without
+        # liblzma-dev) still runs every other command
+        try:
+            import lzma
+        except ImportError:
+            raise SevenZipError("this Python has no lzma module (install 7zip, or use a Python built "
+                                "with liblzma)")
+        return lzma
+
+    @staticmethod
     def _filter(coder):
+        lzma = SevenZip._lzma()
         method, props = coder["id"], coder["props"]
         if method == b"\x21":
             p = props[0]
@@ -1044,6 +1340,7 @@ class SevenZip:
                 break
             index = nxt[0]
         # decode order is the reverse of liblzma's chain (whose last filter is LZMA)
+        lzma = self._lzma()
         filters = [self._filter(c) for c in reversed(order) if c["id"] != b"\x00"]
         dec = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=filters) if filters else None
         fh.seek(offset)
@@ -1387,6 +1684,13 @@ class Entity:
         except ValueError:
             return 0
 
+    @staticmethod
+    def only(ent, key):
+        """A copy of ent holding only its key pairs (which key does what)."""
+        e = Entity(ent.num)
+        e.pairs = [(k, v) for k, v in ent.pairs if k.lower() == key.lower()]
+        return e
+
 
 def tokens(text):
     """q3map2's script tokens (common/scriplib.cpp GetToken): whitespace
@@ -1442,27 +1746,38 @@ def read_map(path):
         return toks[pos[0]][0] if pos[0] < len(toks) else None
 
     def group():
-        # ( ... ), nested groups allowed; returns the numbers of a flat group
-        nums, depth, flat = [], 0, True
+        # ( ... ) with groups nested in it: a list of numbers and sub-lists
+        out = []
+        stack = [out]
+        nxt()                                   # the (
         while True:
             t, _ = nxt()
             if t == "(":
-                depth += 1
-                if depth > 1:
-                    flat = False
+                inner = []
+                stack[-1].append(inner)
+                stack.append(inner)
             elif t == ")":
-                depth -= 1
-                if depth == 0:
-                    return nums if flat else None
-            elif depth == 1:
+                stack.pop()
+                if not stack:
+                    return out
+            else:
                 try:
-                    nums.append(float(t))
+                    stack[-1].append(float(t))
                 except ValueError:
                     pass
 
+    def leaves(g):
+        # the innermost groups: a patch's control points ( x y z s t )
+        subs = [x for x in g if isinstance(x, list)]
+        if not subs:
+            return [g]
+        return [leaf for s in subs for leaf in leaves(s)]
+
     def shader_name(t):
-        t = t.replace("\\", "/")
-        return t if t.lower().startswith("textures/") else "textures/" + t
+        # q3map2 puts "textures/" before every face's and patch's shader name,
+        # one already starting with it included (map.cpp ParseRawBrush,
+        # patch.cpp ParsePatch): "textures/x" in a .map is textures/textures/x
+        return "textures/" + t.replace("\\", "/")
 
     def faces(ent, prim):
         while peek() != "}":
@@ -1471,7 +1786,7 @@ def read_map(path):
             pts = []
             while peek() == "(":
                 g = group()
-                if g is not None and len(g) >= 3:
+                if len(g) >= 3 and not any(isinstance(x, list) for x in g):
                     pts.append(tuple(g[:3]))
             t, _ = nxt()
             prim["shaders"].append(shader_name(t))
@@ -1506,13 +1821,20 @@ def read_map(path):
                         raise MapReadError("patchDef without {")
                     prim["kind"] = "patch"
                     prim["shaders"].append(shader_name(nxt()[0]))
+                    # ( width height contents flags value ), then the
+                    # control points ( ( x y z s t ) ... ) ... )
+                    size_seen = False
                     while peek() != "}":
                         if peek() is None:
                             raise MapReadError("the file ends inside a patch")
                         if peek() == "(":
                             g = group()
-                            if g is not None and len(g) >= 3:
-                                ent.points.append(tuple(g[:3]))
+                            if not size_seen:
+                                size_seen = True
+                                continue
+                            for leaf in leaves(g):
+                                if len(leaf) >= 3:
+                                    ent.points.append(tuple(leaf[:3]))
                         else:
                             nxt()
                     nxt()
@@ -1530,14 +1852,13 @@ def read_map(path):
     return ents
 
 
-BSP_LUMPS = {"entities": 0, "shaders": 1, "models": 7, "brushes": 8, "brushsides": 9, "fogs": 12,
-             "surfaces": 13}
+# code/qcommon/qfiles.h's lumps
+BSP_LUMPS = {"entities": 0, "shaders": 1, "planes": 2, "nodes": 3, "leafs": 4, "models": 7, "brushes": 8,
+             "brushsides": 9, "fogs": 12, "surfaces": 13, "lightmaps": 14, "lightgrid": 15, "visibility": 16}
 
 
-def read_bsp(path):
-    """An IBSP 46 file (code/qcommon/qfiles.h): its entities, and which
-    shaders each inline model's surfaces, brushes and brush sides use (model
-    0 is worldspawn's; model *N belongs to the entity whose "model" is *N)."""
+def bsp_lumps(path):
+    """The 17 lumps of an IBSP 46 file (code/qcommon/qfiles.h), as bytes."""
     try:
         data = Path(path).read_bytes()
     except OSError as e:
@@ -1550,6 +1871,92 @@ def read_bsp(path):
         if ofs < 0 or ln < 0 or ofs + ln > len(data):
             raise EnvError("%s is cut short (lump %d runs past its end)" % (path, i))
         lumps.append(data[ofs:ofs + ln])
+    return lumps
+
+
+def bsp_leaked(path):
+    """Whether the compile that wrote this BSP found the map leaking.
+
+    q3map2 writes a BSP after a leak too, with no portal file, so no vis can
+    follow (bsp.cpp ProcessWorldModel). It marks opaque the leaves inside
+    structural brushes and every leaf the flood from the entities does not
+    reach, which in a sealed map is all of the void outside; an opaque leaf
+    gets cluster -1 (portals.cpp FloodEntities, FillOutside_r; NumberClusters).
+    After a leak the flood reached the void, so the void keeps clusters: a
+    point beyond the world's bounds lies in a leaf with a cluster >= 0.
+    A BSP with no opaque leaf at all cannot show this (dev/tools/
+    build_*_map.py write one cluster for everything); for those, a <name>.lin
+    beside it and not newer does (q3map2 deletes the .lin as each compile
+    starts and writes one only on a leak, just before the BSP: bsp.cpp
+    BSPMain, leakfile.cpp)."""
+    lumps = bsp_lumps(path)
+
+    def records(name, size, fmt):
+        b = lumps[BSP_LUMPS[name]]
+        return [struct.unpack_from(fmt, b, i) for i in range(0, len(b) - size + 1, size)]
+
+    planes = records("planes", 16, "<4f")          # dplane_t: normal[3], dist
+    nodes = records("nodes", 36, "<3i")            # dnode_t: planeNum, children[2], ...
+    leafs = records("leafs", 48, "<i")             # dleaf_t: cluster, ...
+    models = records("models", 40, "<6f")          # dmodel_t: mins[3], maxs[3], ...
+    if any(c < 0 for (c,) in leafs):
+        if not (nodes and models):
+            return False
+
+        def cluster(p):
+            i = 0
+            for _ in range(len(nodes) + 1):
+                if i < 0:
+                    leaf = -1 - i
+                    return leafs[leaf][0] if leaf < len(leafs) else -1
+                if i >= len(nodes) or not 0 <= nodes[i][0] < len(planes):
+                    return -1                              # a broken tree: say nothing
+                nx, ny, nz, dist = planes[nodes[i][0]]
+                i = nodes[i][1] if nx * p[0] + ny * p[1] + nz * p[2] - dist >= 0 else nodes[i][2]
+            return -1
+        lo, hi = models[0][:3], models[0][3:]
+        corners = [(x, y, z) for x in (lo[0] - 64, hi[0] + 64) for y in (lo[1] - 64, hi[1] + 64)
+                   for z in (lo[2] - 64, hi[2] + 64)]
+        return any(cluster(c) >= 0 for c in corners)
+    lin = Path(path).with_suffix(".lin")
+    return lin.is_file() and lin.stat().st_mtime <= Path(path).stat().st_mtime
+
+
+def bsp_vis_light(path):
+    """(vis, light): whether q3map2's -vis and -light stages ran on a BSP.
+    The BSP stage writes no visibility, lightmaps or light grid; -vis writes
+    the visibility lump and -light the light grid, and lightmaps unless every
+    surface is vertex lit (vis.cpp, light.cpp)."""
+    lumps = bsp_lumps(path)
+    return (len(lumps[BSP_LUMPS["visibility"]]) > 0,
+            len(lumps[BSP_LUMPS["lightmaps"]]) > 0 or len(lumps[BSP_LUMPS["lightgrid"]]) > 0)
+
+
+def leak_error(bsp):
+    """The ERROR line for a BSP whose compile leaked, or None."""
+    bsp = Path(bsp)
+    if not bsp_leaked(bsp):
+        return None
+    lin = bsp.with_suffix(".lin")
+    ents = read_bsp(bsp)["entities"]
+    if lin.is_file():
+        how = "open %s with Radiant's File, Pointfile to see the leak's line" % lin.name
+    elif ents and any(ents[0].get(k, "0") not in ("0", "") for k in ("_ignoreleaks", "ignoreleaks")):
+        # q3map2 then neither reports the leak nor writes the .lin
+        how = ("worldspawn's _ignoreleaks only stops q3map2 saying so: remove it, compile (Peace: compile BSP "
+               "only) and use Radiant's File, Pointfile to see the leak's line")
+    else:
+        how = "compile it (Peace: compile BSP only) and use Radiant's File, Pointfile to see the leak's line"
+    return ("ERROR map: %s leaks: when it was compiled, the void outside the map reached an entity, so q3map2 "
+            "could not tell inside from outside (no working vis, broken light) - %s, seal the hole with a "
+            "structural brush and compile again" % (bsp.name, how))
+
+
+def read_bsp(path):
+    """An IBSP 46 file (code/qcommon/qfiles.h): its entities, and which
+    shaders each inline model's surfaces, brushes and brush sides use (model
+    0 is worldspawn's; model *N belongs to the entity whose "model" is *N)."""
+    lumps = bsp_lumps(path)
 
     def records(name, size):
         b = lumps[BSP_LUMPS[name]]
@@ -1791,6 +2198,23 @@ class AssetIndex:
                     prev = t if depth == 0 else None
             except ValueError:
                 pass
+        self.images = {}
+        for script in sorted((root / "scripts").glob("*.shader")):
+            for name, imgs in shader_images(script.read_text(encoding="utf-8", errors="replace")):
+                self.images.setdefault(name, (script.name, imgs))
+
+    def image(self, name):
+        """Whether an image a shader stage names exists: the renderers try
+        the name's own extension, then .tga/.jpg/.png (R_FindImageFile).
+        Returns (found, other-case path)."""
+        stem = norm(name)
+        other = None
+        for ext in IMAGE_EXTS:
+            exact, oc = self.file(stem + ext)
+            if exact:
+                return True, None
+            other = other or oc
+        return False, other
 
     def file(self, rel):
         """(exact, other-case) path of rel in assets, or (None, None)."""
@@ -1822,6 +2246,63 @@ def norm(name):
         if n.endswith(ext):
             return n[:-len(ext)]
     return n
+
+
+# Shader keywords that name images (the renderers' ParseStage and ParseSkyParms,
+# q3map2's shaders.cpp): how many image arguments each takes
+IMAGE_KEYWORDS = {"map": 1, "clampmap": 1, "qer_editorimage": 1, "q3map_lightimage": 1,
+                  "q3map_normalimage": 1, "implicitmap": 1, "implicitmask": 1, "implicitblend": 1,
+                  "animmap": "anim", "skyparms": "sky"}
+SKY_SIDES = ("rt", "bk", "lf", "ft", "up", "dn")
+
+
+def shader_images(text):
+    """(shader name, [image names]) for each shader of a .shader script:
+    the images its stages, editor image and sky name. $lightmap,
+    $whiteimage and the like are the renderer's own; "-" is none (or, for
+    implicit*, the shader's own name)."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    out = []
+    depth, pending, cur = 0, None, None
+    for raw in text.splitlines():
+        toks = raw.split("//", 1)[0].replace('"', " ").split()
+        i = 0
+        while i < len(toks):
+            t = toks[i]
+            if t == "{":
+                if depth == 0 and pending:
+                    cur = (norm(pending), [])
+                    out.append(cur)
+                depth += 1
+                i += 1
+                continue
+            if t == "}":
+                depth = max(0, depth - 1)
+                i += 1
+                continue
+            if depth == 0:
+                pending = t
+                i += 1
+                continue
+            args = []
+            j = i + 1
+            while j < len(toks) and toks[j] not in ("{", "}"):
+                args.append(toks[j])
+                j += 1
+            kind = IMAGE_KEYWORDS.get(t.lower())
+            if cur is not None and kind:
+                if kind == "anim":
+                    imgs = args[1:]                         # animMap <frequency> <image> ...
+                elif kind == "sky":
+                    imgs = []
+                    for box in (args[0:1] + args[2:3]):     # skyparms <farbox> <height> <nearbox>
+                        if box != "-":
+                            imgs += ["%s_%s" % (box, s) for s in SKY_SIDES]
+                else:
+                    imgs = args[:1]
+                cur[1].extend(n for n in imgs if n and n != "-" and not n.startswith(("$", "*")))
+            i = j
+    return out
 
 
 def model_shaders(path):
@@ -1859,17 +2340,41 @@ def model_shaders(path):
     return None
 
 
-def lint(path, findings=None, assets=None):
+def lint(path, findings=None, assets=None, compiled=None):
     """Every shader, texture, model, sound and music file the map names must
-    be in assets/baseq3: anything else is retail or missing. Returns Findings."""
+    be in assets/baseq3: anything else is retail or missing. compiled: a BSP
+    of this .map, whose shaders are linted too (fog hulls, metashaders and
+    baked models exist only there; names the .map's own lines already
+    reported are not repeated). Returns Findings."""
     path = Path(path)
     ents, bsp, _ = load_entities(path)
     assets = assets or AssetIndex()
     f = findings or Findings()
     facts = game_facts()
+    images_done = set()
+    shaders_seen = set()
 
     def shader_problem(ent, name, brushes=None, count=None, what="shader"):
+        shaders_seen.add(norm(name))
         found, other = assets.shader(name)
+        if found == "script" and norm(name) not in images_done:
+            images_done.add(norm(name))
+            script, imgs = assets.images.get(norm(name), ("", []))
+            missing, cased = [], []
+            for img in dict.fromkeys(imgs):
+                ok, oc = assets.image(img)
+                if oc:
+                    cased.append("%s (assets has %s)" % (img, oc))
+                elif not ok:
+                    missing.append(img)
+            if missing:
+                f.add("ERROR", ent, '%s "%s" (scripts/%s) uses image%s not in assets/baseq3 (retail or missing): '
+                      '%s - add them to assets/baseq3 or change the shader'
+                      % (what, name, script, "s" if len(missing) > 1 else "", ", ".join(missing)))
+            if cased:
+                f.add("ERROR", ent, '%s "%s" (scripts/%s) names image%s whose case differs from the file, so '
+                      'Linux does not find them: %s - make them match'
+                      % (what, name, script, "s" if len(cased) > 1 else "", ", ".join(cased)))
         if found:
             return
         used = " (%d uses)" % count if count and count > 1 else ""
@@ -1929,8 +2434,12 @@ def lint(path, findings=None, assets=None):
                 remaps[norm(frm)] = to.strip()
                 shader_problem(ent, to.strip(), what='"%s" shader' % k)
             elif kl == "_celshader":
-                shader_problem(ent, "textures/" + v if not v.lower().startswith("textures/") else v,
-                               what='"_celshader"')
+                # q3map2 always prefixes it (map.cpp: String64( "textures/", value ))
+                shader_problem(ent, "textures/" + v, what='"_celshader"')
+            elif kl == "targetshadernewname" and v:
+                # the game's remap when the entity fires (g_spawn.c:111, g_utils.c:242-244): drawn
+                # from whatever the game folder holds, a retail pak included
+                shader_problem(ent, v, what='"targetShaderNewName"')
         model = ent.field("model")
         if model and not model.startswith("*"):
             file_problem(ent, "model", model, "model")
@@ -1965,10 +2474,21 @@ def lint(path, findings=None, assets=None):
                 f.add("WARN", ent, "the game draws this item with %s, which is not in assets/baseq3 "
                       "(bg_misc.c bg_itemlist): retail art, so a Peace-only install shows nothing there - "
                       "place a Peace item or accept it" % world)
+    if compiled is not None and not bsp:
+        data = read_bsp(compiled)
+        world_ent = ents[0] if ents else None
+        for m in data["models"]:
+            for name, count in sorted(m["shaders"].items()):
+                if norm(name) not in shaders_seen:
+                    shader_problem(world_ent, name, count=count, what="shader (in the compiled %s)" % compiled.name)
+        for name in data["fogs"]:
+            if norm(name) not in shaders_seen:
+                shader_problem(world_ent, name, what="fog shader (in the compiled %s)" % compiled.name)
     return f
 
 
 def cmd_lint(args):
+    bsp_numbering_note(args.map)
     f = lint(args.map)
     return finish_step("lint", f)
 
@@ -2014,6 +2534,17 @@ def spawned_in(ent, gt):
     if value is not None and GT_KEY_NAMES[gt] not in value:
         return False
     return True
+
+
+def removed_by(ent, gt):
+    """The key that keeps the entity out of game type gt (spawned_in's
+    rules), for a finding."""
+    for key in ("notsingle", "notteam", "notfree", "notq3a"):
+        if ent.get(key) not in (None, "", "0") and not spawned_in(Entity.only(ent, key), gt):
+            return '"%s" "%s"' % (key, ent.get(key))
+    if ent.get("gametype") is not None:
+        return '"gametype" "%s"' % ent.get("gametype")
+    return "its keys"
 
 
 def find_beside(mapfile, folder, name, exts):
@@ -2110,6 +2641,22 @@ def rules(path, gametypes, findings=None):
         if low == "target_speaker" and e.get("noise") is None:
             f.add("ERROR", e, "a target_speaker without \"noise\" stops the map loading with G_Error "
                   "(g_target.c:205-206) - give it a sound")
+        gtkey = e.get("gametype")
+        if gtkey is not None:
+            # the game keeps the entity only where the value holds the game
+            # type's name (strstr, g_spawn.c:402,453-464); a word holding no
+            # name, such as this tool's own sd and tdm, matches nothing
+            words = [w for w in re.split(r"[\s,;|/]+", gtkey) if w]
+            wrong = [w for w in words if not any(n in w for n in GT_KEY_NAMES)]
+            if not any(n in gtkey for n in GT_KEY_NAMES):
+                f.add("WARN", e, "\"gametype\" \"%s\" names no game type, so the game removes this entity in "
+                      "every mode (it looks for ffa, tournament, team, snd ... in the value, g_spawn.c:"
+                      "453-464) - write snd for S&D, team for TDM, ffa for FFA (space-separated), or remove "
+                      "the key" % gtkey)
+            elif wrong:
+                f.add("WARN", e, "\"gametype\" \"%s\": %s match%s no game type name and count%s for nothing "
+                      "(g_spawn.c:453-464) - S&D is snd, TDM is team, FFA is ffa"
+                      % (gtkey, ", ".join(wrong), "es" if len(wrong) == 1 else "", "s" if len(wrong) == 1 else ""))
     if facts["note"]:
         warn(facts["note"])
 
@@ -2130,6 +2677,16 @@ def rules(path, gametypes, findings=None):
         rules_for(ents, g, f)
     rules_arena(path, ents, gametypes, f)
     return f
+
+
+def report_removed(ents, g, f, classes, what):
+    """When a game type has none of what it needs, the entities of those
+    classes its keys removed there (spawned_in) are why: name each."""
+    gt = GAMETYPES[g]
+    for e in ents[1:]:
+        if e.classname in classes and not spawned_in(e, gt):
+            f.add("WARN", e, "removed in this game type by %s (g_spawn.c:411-464), so the map has no %s here - "
+                  "fix or remove the key" % (removed_by(e, gt), what), g)
 
 
 def pool(e):
@@ -2163,6 +2720,7 @@ def rules_for(ents, g, f):
                       "g_team.c:1018-1024)%s - place %s starts for the %s"
                       % (side, role, "" if dm else ", and there are none: the server stops with G_Error "
                          "\"Couldn't find a spawn point\" (g_client.c:244)", side, role), g, physics=True)
+                report_removed(ents, g, f, (side,), side)
             elif len(lst) < 4:
                 f.add("WARN", world, "only %d %s (%s' starts): S&D puts a whole team on its starts at once - "
                       "dev/SEARCH_AND_DESTROY.md asks for 4 or more a side" % (len(lst), side, role), g, physics=True)
@@ -2174,6 +2732,7 @@ def rules_for(ents, g, f):
         if not dm:
             f.add("ERROR", world, "no info_player_deathmatch: the first player to spawn stops the server with "
                   "G_Error \"Couldn't find a spawn point\" (g_client.c:241-245) - place some", g, physics=True)
+            report_removed(ents, g, f, ("info_player_deathmatch", "info_player_start"), "info_player_deathmatch")
         elif len(dm) == 1:
             f.add("WARN", world, "only one info_player_deathmatch: a second player spawns onto the first and "
                   "kills them (SelectRandomFurthestSpawnPoint g_client.c:239-250, G_KillBox) - place more",
@@ -2248,6 +2807,7 @@ def rules_for(ents, g, f):
         f.add("ERROR", world, "no peace_bombsite: S&D never starts a round on this map (\"SND: map has no "
               "peace_bombsite\", g_snd.c:155) - place site A (\"site\" \"0\") and site B (\"site\" \"1\")",
               g, physics=True)
+        report_removed(ents, g, f, ("peace_bombsite",), "peace_bombsite")
     elif len(sites) == 1:
         f.add("WARN", world, "only one peace_bombsite: S&D plays with a single site (SND_MAX_SITES is 2: A and "
               "B) - place the other", g, physics=True)
@@ -2271,21 +2831,75 @@ def rules_arena(path, ents, gametypes, f):
               "set map \"%s\"" % (arena, name, name))
         return
     types = blocks[0].get("type", "").lower().split()
+    offered = arena_types(types)
     words = {"sd": "snd", "ffa": "ffa", "tdm": "team"}
-    menu = {"sd": "Search and Destroy", "ffa": "Free For All", "tdm": "Team Deathmatch"}
     for g in gametypes:
-        if words[g] not in types:
+        if g not in offered:
             f.add("WARN", world, "%s's type \"%s\" lacks \"%s\": the Start Server menu does not offer the map "
-                  "in %s (ui_startserver.c:264-278) - add it" % (arena.name, " ".join(types), words[g], menu[g]),
+                  "in %s (ui_startserver.c:264-278) - add it" % (arena.name, " ".join(types), words[g], MENU[g]),
                   g)
+    if not offered:
+        f.add("WARN", world, "%s's type \"%s\" names no game type Peace's menu offers (snd, ffa, team; "
+              "ui_startserver.c GametypeBits) - set it, e.g. \"snd team ffa\"" % (arena.name, " ".join(types)))
+    # the game types the menu offers the map in but this run does not check:
+    # whatever stops the server there is reported here too
+    for g in offered:
+        if g in gametypes:
+            continue
+        extra = Findings([g])
+        rules_for(ents, g, extra)
+        for item in extra.items:
+            if item["level"] == "ERROR":
+                f.add("WARN", item["ent"], "%s offers the map in this game type too, where: %s (check without "
+                      "--gametype checks every type the arena lists)" % (arena.name, item["text"]), g)
 
 
-def gametype_list(value):
-    return ["sd", "ffa", "tdm"] if value == "all" else [value]
+MENU = {"sd": "Search and Destroy", "ffa": "Free For All", "tdm": "Team Deathmatch"}
+GAMETYPE_ORDER = ["sd", "ffa", "tdm"]
+# an .arena's "type" words (GametypeBits, ui_startserver.c:114-158) as this
+# tool's game types; the menu lists "single" maps under FFA (264-268), and a
+# tournament uses the FFA spawns (g_client.c:1133-1147)
+ARENA_WORDS = {"snd": "sd", "ffa": "ffa", "single": "ffa", "tourney": "ffa", "team": "tdm"}
+
+
+def arena_types(words):
+    found = {ARENA_WORDS[w] for w in words if w in ARENA_WORDS}
+    return [g for g in GAMETYPE_ORDER if g in found]
+
+
+def arena_block(mapfile):
+    """(arena file, the block whose map is this map) or (file|None, None)."""
+    name = Path(mapfile).stem
+    arena = find_beside(mapfile, "scripts", name, (".arena",))
+    if not arena:
+        return None, None
+    for b in parse_arena(arena):
+        if b.get("map", "").lower() == name.lower():
+            return arena, b
+    return arena, None
+
+
+def gametype_list(value, path=None):
+    """The game types a --gametype value means, and where they came from."""
+    if value == "all":
+        return list(GAMETYPE_ORDER), "all"
+    if value != "arena":
+        return [value], "asked"
+    arena, block = arena_block(path)
+    types = arena_types(block.get("type", "").lower().split()) if block else []
+    if types:
+        return types, arena.name
+    return ["sd"], "S&D: no .arena lists the map's game types"
+
+
+def gametypes_note(gts, how):
+    return "[%s]%s" % (",".join(gts), "" if how in ("asked", "all") else " (%s)" % how)
 
 
 def cmd_rules(args):
-    gts = gametype_list(args.gametype)
+    gts, how = gametype_list(args.gametype, args.map)
+    say("== rules %s %s" % (args.map, gametypes_note(gts, how)))
+    bsp_numbering_note(args.map)
     f = rules(args.map, gts)
     return finish_step("rules", f)
 
@@ -2370,10 +2984,26 @@ def ensure_mapcheck():
 MAPCHECK_LINE = re.compile(r"^(ERROR|WARN|OK) (\d+) (\S+) (\([^)]*\)): (.*)$")
 
 
-def physics(bsp, gametype, mapfile=None, verbose=False):
-    """Runs mapcheck; returns (errors, warnings, ok_lines)."""
+BSP_NUMBERS_NOTE = ("note: entity numbers below are the BSP's own order: Radiant's are larger by the lights, "
+                    "func_groups and misc_models before them - keep the .map beside the .bsp to get Radiant's")
+
+
+def bsp_numbering_note(path):
+    """Says so once when a BSP's findings cannot use Radiant's numbers (no
+    matching .map beside it)."""
+    if Path(path).suffix.lower() == ".bsp" and not load_entities(path)[2]:
+        say(BSP_NUMBERS_NOTE)
+
+
+def physics(bsp, gametypes, mapfile=None, verbose=False, note=True, extra_errors=0):
+    """Runs mapcheck for the game types; returns (errors, warnings, ok_lines).
+    mapfile: the .map the BSP was compiled from, for Radiant's numbers.
+    extra_errors: ERRORs about the BSP already printed (stale, leaked), which
+    the summary line counts with mapcheck's."""
     exe = ensure_mapcheck()
-    cmd = [str(exe), "--gametype", gametype]
+    cmd = [str(exe)]
+    for g in gametypes:
+        cmd += ["--gametype", g]                  # mapcheck takes several
     if mapfile:
         cmd += ["--map", str(mapfile)]
     cmd.append(str(bsp))
@@ -2382,7 +3012,10 @@ def physics(bsp, gametype, mapfile=None, verbose=False):
     if r.returncode == 2:
         raise EnvError("mapcheck cannot load %s: %s" % (bsp, r.stderr.decode("utf-8", "replace").strip()))
     radiant = bool(mapfile) and not any("does not match the BSP" in s or "cannot be read" in s for s in out)
+    if not radiant and note:
+        say(BSP_NUMBERS_NOTE)
     errors = warnings = oks = 0
+    summary = None
     for line in out:
         m = MAPCHECK_LINE.match(line)
         if m:
@@ -2397,16 +3030,44 @@ def physics(bsp, gametype, mapfile=None, verbose=False):
                 errors += 1
             else:
                 warnings += 1
-            say(text, LEVELS[level])
-            if OUT.link and radiant and int(num) > 0:
-                OUT.link.select(text, int(num), 0)
+            say(text, LEVELS[level], (int(num), 0) if radiant and int(num) > 0 else None)
         elif line.startswith(("PASS", "FAIL")):
-            say("physics: " + line, 3 if line.startswith("FAIL") else 1)
+            summary = line                       # mapcheck's last line
         elif verbose and line.strip():
             say(line)
     if r.returncode not in (0, 1):
         raise EnvError("mapcheck exited %d: %s" % (r.returncode, r.stderr.decode("utf-8", "replace").strip()))
+    if extra_errors:
+        say("physics: FAIL (%d errors, %d warnings)" % (errors + extra_errors, warnings), 3)
+    elif summary:
+        say("physics: " + summary, 3 if summary.startswith("FAIL") else 1)
     return errors, warnings, oks
+
+
+def newer_source(bsp):
+    """The .map beside a BSP when it was saved after the BSP was compiled."""
+    src = Path(bsp).with_suffix(".map")
+    if src.is_file() and src.stat().st_mtime > Path(bsp).stat().st_mtime:
+        return src
+    return None
+
+
+def stale_error(bsp, src):
+    return ("ERROR map: %s was saved after %s was compiled: the BSP is stale, so this does not check the "
+            "map as it is now - compile again" % (src.name, bsp.name))
+
+
+def bsp_problems(bsp, stale=True):
+    """The ERROR lines about a compiled BSP itself: older than its .map
+    (stale: whether to ask), or left by a compile that leaked."""
+    found = []
+    src = newer_source(bsp) if stale else None
+    if src:
+        found.append(stale_error(Path(bsp), src))
+    leak = leak_error(bsp)
+    if leak:
+        found.append(leak)
+    return found
 
 
 def cmd_physics(args):
@@ -2416,21 +3077,54 @@ def cmd_physics(args):
     if not bsp.is_file():
         raise EnvError("%s does not exist: compile the map first" % bsp)
     mapfile = bsp.with_suffix(".map")
-    e, w, _ = physics(bsp, args.gametype, mapfile if mapfile.is_file() else None, args.verbose)
-    return 1 if e else 0
+    gts, how = gametype_list(args.gametype, bsp)
+    say("== physics %s %s" % (bsp, gametypes_note(gts, how)))
+    problems = bsp_problems(bsp)
+    for text in problems:
+        say(text, 3)
+    e, w, _ = physics(bsp, gts, mapfile if mapfile.is_file() else None, args.verbose,
+                      extra_errors=len(problems))
+    return 1 if e or problems else 0
 
 
 # ---------------------------------------------------------------------------
 # check
 # ---------------------------------------------------------------------------
 
+def scratch_compile(mapfile):
+    """A geometry-only compile of the .map as it is now, in a temporary
+    folder, so check never runs physics on a stale BSP and never touches the
+    mapper's own (lit) .bsp. Returns (temp folder, bsp); raises EnvError."""
+    tmp = Path(tempfile.mkdtemp(prefix="peacemap-check-"))
+    copy = tmp / mapfile.name
+    shutil.copy2(str(mapfile), str(copy))
+    try:
+        rc = compile_map(copy, "bsp-only", quiet=True, relay=False)
+    except EnvError:
+        shutil.rmtree(str(tmp), ignore_errors=True)
+        raise
+    bsp = copy.with_suffix(".bsp")
+    if rc or not bsp.is_file():
+        lin = copy.with_suffix(".lin")
+        if lin.is_file():
+            # the leak's line, where Radiant's File, Pointfile looks for it
+            shutil.copy2(str(lin), str(mapfile.with_suffix(".lin")))
+            note("the leak's line is in %s: open it with Radiant's File, Pointfile" % mapfile.with_suffix(".lin"))
+        shutil.rmtree(str(tmp), ignore_errors=True)
+        return None, None
+    return tmp, bsp
+
+
 def check(path, gametype, verbose=False):
-    """lint + rules + physics. Where physics runs, the rules mapcheck also
-    reports (the counts and the sites' keys) are printed once, by physics."""
+    """lint + rules + physics, for the map as it is now. For a .map whose
+    BSP is missing or older, physics runs on a geometry-only compile made in
+    a temporary folder. Where physics runs, the rules mapcheck also reports
+    (the counts and the sites' keys) are printed once, by physics. A check
+    whose physics could not run is INCOMPLETE (exit 1), never a PASS."""
     path = Path(path)
     if not path.is_file():
         raise EnvError("%s does not exist" % path)
-    gts = gametype_list(gametype)
+    gts, how = gametype_list(gametype, path)
     ext = path.suffix.lower()
     if ext in (".map", ".reg"):
         mapfile, bsp = path, path.with_suffix(".bsp")
@@ -2440,48 +3134,70 @@ def check(path, gametype, verbose=False):
         raise EnvError("%s: give a .map or a .bsp" % path)
     source = mapfile if mapfile.suffix.lower() == ".map" and mapfile.is_file() else None
     errors = warnings = 0
-    say("== lint %s" % path)
-    f = lint(path)
-    finish_step("lint", f, summary=False)
-    errors += f.count("ERROR")
-    warnings += f.count("WARN")
+    incomplete = None
+    tmp = None
+    compiled = True             # bsp is the map's compile: not one that failed
+    bsp_numbering_note(path)
+    try:
+        if ext != ".bsp" and (not bsp.is_file() or bsp.stat().st_mtime < mapfile.stat().st_mtime):
+            note("%s %s: checking a geometry-only compile of the .map as it is now (your .bsp is left alone)"
+                 % (bsp.name, "is older than the .map" if bsp.is_file() else "does not exist yet"))
+            try:
+                tmp, bsp = scratch_compile(mapfile)
+                if bsp is None:
+                    errors += 1                       # compile_map printed the ERROR
+                    incomplete = "the map did not compile"
+                    bsp = mapfile.with_suffix(".bsp")
+                    compiled = False
+            except EnvError as err:
+                incomplete = "the map could not be compiled to check its physics: %s" % err
+                compiled = False
+        # the BSP's own problems: stale (a .bsp given), or its compile leaked
+        problems = bsp_problems(bsp, stale=ext == ".bsp") if compiled and bsp.is_file() else []
+        say("== lint %s" % path)
+        f = lint(path, compiled=bsp if ext != ".bsp" and not incomplete and bsp.is_file() else None)
+        finish_step("lint", f, summary=False)
+        errors += f.count("ERROR")
+        warnings += f.count("WARN")
 
-    skip = None
-    if not bsp.is_file():
-        skip = "no %s: physics skipped - compile the map, then check again" % bsp.name
-    elif ext != ".bsp" and bsp.stat().st_mtime < mapfile.stat().st_mtime:
-        skip = "%s is older than %s: physics skipped - compile again, then check" % (bsp.name, mapfile.name)
-    else:
-        try:
-            ensure_mapcheck()
-        except EnvError as err:
-            skip = "physics skipped: %s" % err
+        if not incomplete:
+            try:
+                ensure_mapcheck()
+            except EnvError as err:
+                incomplete = "the map checker is missing: %s" % err
 
-    say("== rules %s [%s]" % (path, ",".join(gts)))
-    f = rules(path, gts)
-    shared = f if skip else f.without_physics()
-    finish_step("rules", shared, summary=False)
-    errors += shared.count("ERROR")
-    warnings += shared.count("WARN")
-    say("== physics %s [%s]" % (bsp, ",".join(gts)))
-    if skip:
-        say("WARN map: " + skip, 2)
-        warnings += 1
-    else:
-        try:
-            e, w, _ = physics(bsp, gametype, source, verbose)
-            errors += e
-            warnings += w
-        except EnvError as err:
-            say("WARN map: physics failed to run: %s" % err, 2)
-            warnings += 1
-            rest = Findings(gts)
-            rest.items = [i for i in f.items if i["physics"]]
-            finish_step("rules", rest, summary=False)
-            errors += rest.count("ERROR")
-            warnings += rest.count("WARN")
+        say("== rules %s %s" % (path, gametypes_note(gts, how)))
+        f = rules(path, gts)
+        shared = f if incomplete else f.without_physics()
+        finish_step("rules", shared, summary=False)
+        errors += shared.count("ERROR")
+        warnings += shared.count("WARN")
+        say("== physics %s %s" % (path if tmp else bsp, gametypes_note(gts, how)))
+        for text in problems:
+            say(text, 3)
+        errors += len(problems)
+        if not incomplete:
+            try:
+                e, w, _ = physics(bsp, gts, source, verbose, note=ext != ".bsp", extra_errors=len(problems))
+                errors += e
+                warnings += w
+            except EnvError as err:
+                incomplete = "the map checker did not run: %s" % err
+                rest = Findings(gts)
+                rest.items = [i for i in f.items if i["physics"]]
+                finish_step("rules", rest, summary=False)
+                errors += rest.count("ERROR")
+                warnings += rest.count("WARN")
+    finally:
+        if tmp:
+            shutil.rmtree(str(tmp), ignore_errors=True)
     if errors:
-        say("check: FAIL (%d errors, %d warnings)" % (errors, warnings), 3)
+        say("check: FAIL (%d errors, %d warnings)%s"
+            % (errors, warnings, "; physics did not run" if incomplete else ""), 3)
+        return 1
+    if incomplete:
+        say("check: INCOMPLETE (%d warnings): %s - so spawns, items, sites and ladders are unchecked" %
+            (warnings, incomplete), 3)
         return 1
     say("check: PASS (%d warnings)" % warnings)
     return 0
@@ -2503,26 +3219,49 @@ COMPILE_STAGES = {
 }
 
 
-def run_q3map2(cmd, relay):
-    """Runs one q3map2 stage; echoes its output, relays its monitor frames to
-    Radiant over our one connection (Radiant counts a monitored line as done
-    when ITS connection closes, so each stage gets -connect to us instead),
-    and notes a leak. Returns (exit code, leaked)."""
+def start(cmd, what, **kw):
+    """subprocess.Popen, with a program that cannot be run (not executable,
+    another platform's, missing) reported as an environment error."""
+    try:
+        return subprocess.Popen(cmd, **kw)
+    except OSError as e:
+        raise EnvError("cannot run %s %s: %s - check that it is this platform's program and executable "
+                       "(chmod +x)" % (what, cmd[0], e))
+
+
+# q3map2's line for a leak (leakfile.cpp LeakFile); it is printed only then,
+# and a leak is the only time it writes <map>.lin
+LEAK_LINE = "******* leaked *******"
+
+
+def run_q3map2(cmd, relay, quiet=False):
+    """Runs one q3map2 stage; echoes its output (quiet: keeps it, to show
+    only on failure), relays its monitor frames to Radiant over our one
+    connection (Radiant counts a monitored line as done when ITS connection
+    closes, so each stage gets -connect to us instead), and notes a leak.
+    Returns (exit code, leaked, output lines)."""
     listener = None
     if relay:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         cmd = [cmd[0], "-connect", "127.0.0.1:%d" % listener.getsockname()[1]] + cmd[1:]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    state = {"leaked": False}
+    try:
+        p = start(cmd, "q3map2", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except EnvError:
+        if listener:
+            listener.close()
+        raise
+    state = {"leaked": False, "lines": []}
 
     def pump():
         for raw in p.stdout:
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
-            if "leaked" in line.lower():
+            if line.strip() == LEAK_LINE:
                 state["leaked"] = True
-            print(line, flush=True)
+            state["lines"].append(line)
+            if not quiet:
+                print(line, flush=True)
 
     t = threading.Thread(target=pump, daemon=True)
     t.start()
@@ -2554,7 +3293,7 @@ def run_q3map2(cmd, relay):
             conn.close()
     rc = p.wait()
     t.join(5)
-    return rc, state["leaked"]
+    return rc, state["leaked"], state["lines"]
 
 
 def recv_exact(conn, n):
@@ -2570,12 +3309,35 @@ def recv_exact(conn, n):
     return buf
 
 
-def compile_map(path, mode="quick", threads=None):
+def in_stage(path):
+    try:
+        Path(path).resolve().relative_to(STAGE.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def compile_map(path, mode="quick", threads=None, quiet=False, relay=True):
+    """q3map2 on the stage; the .bsp lands beside the map. quiet: q3map2's
+    output only on a failure (check's scratch compile)."""
     mapfile = Path(path).resolve()
     if mapfile.suffix.lower() not in (".map", ".reg"):
         raise EnvError("%s: compile takes a .map (or a Radiant region .reg)" % path)
     if not mapfile.is_file():
         raise EnvError("%s does not exist" % mapfile)
+    if in_stage(mapfile):
+        warn("%s is inside mapping/.stage, which is not under version control: save it in mapping/src "
+             "(File, Save as)" % mapfile)
+    try:
+        ents = read_map(mapfile)
+    except (MapReadError, ValueError) as e:
+        say("ERROR map: %s cannot be read as a .map (%s) - save it again from Radiant" % (mapfile.name, e), 3)
+        return 1
+    if not ents or not any(e.prims for e in ents):
+        # q3map2 crashes on a map with no brushes (exit -11)
+        say("ERROR map: %s has no brushes, so there is nothing to compile - build a sealed room (or start from "
+            "mapping/src/peace_sd_starter.map, File, Save as), save, then compile" % mapfile.name, 3)
+        return 1
     q3map2, source = resolve_q3map2()
     stage(quiet=True)
     home = q3map2_home()
@@ -2583,15 +3345,21 @@ def compile_map(path, mode="quick", threads=None):
     if threads:
         base += ["-threads", str(threads)]
     stages = COMPILE_STAGES[mode]
-    note("compile %s (%s, %d stage%s) with %s [%s] on the Peace-only stage %s"
-         % (mapfile.name, mode, len(stages), "" if len(stages) == 1 else "s", q3map2, source, STAGE))
+    if not quiet:
+        note("compile %s (%s, %d stage%s) with %s [%s] on the Peace-only stage %s"
+             % (mapfile.name, mode, len(stages), "" if len(stages) == 1 else "s", q3map2, source, STAGE))
     started = time.time()
     for n, extra in enumerate(stages):
         cmd = base[:1] + extra[:1] + base[1:] + extra[1:] + [str(mapfile)]
-        note("stage %d/%d: q3map2 %s" % (n + 1, len(stages), " ".join(extra)))
-        rc, leaked = run_q3map2(cmd, OUT.link)
+        if not quiet:
+            note("stage %d/%d: q3map2 %s" % (n + 1, len(stages), " ".join(extra)))
+        rc, leaked, lines = run_q3map2(cmd, OUT.link if relay else None, quiet)
         if rc != 0:
-            say("ERROR map: q3map2 %s failed (exit %d) - read its output above" % (extra[0], rc), 3)
+            if quiet:
+                for line in lines[-40:]:
+                    print(line, flush=True)
+            say("ERROR map: q3map2 %s %s - read its output above" % (
+                extra[0], "crashed (signal %d)" % -rc if rc < 0 else "failed (exit %d)" % rc), 3)
             return 1
         if leaked:
             say("ERROR map: the map leaks: the void outside reaches an entity, so q3map2 cannot tell inside "
@@ -2599,7 +3367,8 @@ def compile_map(path, mode="quick", threads=None):
                 "(%s) and seal the hole with a structural brush" % mapfile.with_suffix(".lin").name, 3)
             return 1
     bsp = mapfile.with_suffix(".bsp")
-    note("compiled %s in %.1f s" % (bsp, time.time() - started))
+    if not quiet:
+        note("compiled %s in %.1f s" % (bsp, time.time() - started))
     return 0
 
 
@@ -2627,6 +3396,33 @@ def has_default_cfg(game, homepath):
             except (OSError, zipfile.BadZipFile):
                 continue
     return False
+
+
+def in_game_data(game, homepath, rels):
+    """Whether any of rels (paths under baseq3/) is in the game folder or the
+    homepath, loose or inside a .pk3."""
+    wanted = {r.lower() for r in rels}
+    for d in [game / BASEGAME] + ([homepath / BASEGAME] if homepath else []):
+        if any((d / r).is_file() for r in rels):
+            return True
+        for pk3 in sorted(d.glob("*.pk3")) if d.is_dir() else []:
+            try:
+                with zipfile.ZipFile(str(pk3)) as z:
+                    if any(n.lower() in wanted for n in z.namelist()):
+                        return True
+            except (OSError, zipfile.BadZipFile):
+                continue
+    return False
+
+
+# cgame registers DEFAULT_MODEL "sarge" (DEFAULT_TEAM_MODEL in team games)
+# and stops the client with CG_Error when it cannot (cg_local.h:119-124,
+# cg_players.c:692-697). Peace ships no player model yet.
+PLAYER_MODEL = ["models/players/sarge/lower.md3", "models/players/sarge/lower.mdr"]
+
+
+def player_model(game, homepath):
+    return in_game_data(game, homepath, PLAYER_MODEL)
 
 
 def temp_basepath(game):
@@ -2676,12 +3472,26 @@ LOG_PROBLEMS = [
 ]
 
 
+NO_DISPLAY = re.compile(r"SDL_Init\( SDL_INIT_VIDEO \) FAILED|GLimp_Init\(\) - could not load OpenGL")
+# a module that is there but does not load (another platform's, a broken
+# build): sv_game.c, cl_cgame.c and cl_ui.c stop with this
+NO_MODULE = re.compile(r"VM_Create on (\w+) failed")
+
+
 def scan_log(lines, name, gt, dedicated):
     problems = []
     loaded = False
     begun = 0
     for raw in lines:
         line = COLOR.sub("", raw).strip()
+        if NO_DISPLAY.search(line):
+            raise EnvError("the client could not open a window (%s): run test from your desktop session, or "
+                           "use 'test --dedicated', which needs no display" % line)
+        m = NO_MODULE.search(line)
+        if m:
+            raise EnvError("the engine could not load its %s module (\"%s\"; the lines above say why): rebuild "
+                           "the game, or name a working build with 'peacemap.py config --game DIR'"
+                           % (m.group(1), m.group(0)))
         if line == "------- Game Initialization -------":
             loaded = True
         if line.startswith("ClientBegin: "):
@@ -2706,23 +3516,63 @@ def scan_log(lines, name, gt, dedicated):
     return problems
 
 
-def cmd_test(args):
+def test_setup(args):
+    """What test needs besides the map, checked before anything runs (so
+    playtest finds a setup problem before it compiles): the game folder with
+    the binary and its modules, the homepath and, for the client, a display
+    and a player model. Returns (game, binary, homepath, homepath explicit)."""
+    want = "ioq3ded" if args.dedicated else "ioquake3"
+    game, gsource = resolve_game(binary=want)
+    binary = game / (want + EXE)
+    if not binary.is_file():
+        others = [str(c) for c in game_candidates(want) if not same_folder(c, game)]
+        raise EnvError("no %s in the game folder %s [%s]: %s" % (
+            binary.name, game, gsource,
+            "Peace builds that have one: %s (peacemap.py config --game DIR)" % ", ".join(others) if others else
+            "build the client too (-DBUILD_CLIENT=ON)%s" % ("" if args.dedicated else
+                                                            ", or use 'test --dedicated', which needs ioq3ded")))
+    home, hsource, explicit = resolve_homepath()
+    if not home:
+        raise EnvError("no homepath: set one with 'peacemap.py config --homepath DIR'")
+    missing = missing_modules(game, home, SERVER_MODULES if args.dedicated else CLIENT_MODULES)
+    if missing:
+        raise EnvError("the game folder %s [%s] has no %s in its baseq3, so the engine cannot run a map: build the "
+                       "whole project (cmake --build), or name a complete build with 'peacemap.py config --game DIR'"
+                       % (game, gsource, ", ".join("%s module (%s%s or vm/%s.qvm)" % (m, m, DLL_EXT, m)
+                                                   for m in missing)))
+    if not args.dedicated:
+        if not (WINDOWS or MACOS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            raise EnvError("no display (DISPLAY and WAYLAND_DISPLAY are unset): run test from your desktop "
+                           "session, or use 'test --dedicated', which needs no display")
+        if not player_model(game, home):
+            raise EnvError(
+                "the client cannot start a map here: cgame needs a player model, models/players/sarge/ "
+                "(DEFAULT_MODEL, code/cgame/cg_local.h:119; it stops with \"DEFAULT_MODEL ... failed to "
+                "register\"), and neither %s nor %s has one, loose or in a .pk3. Peace ships no player model "
+                "(nor fonts and menu art) yet. Put your own Quake 3 pak0.pk3 in %s - the game folder only, never "
+                "assets/baseq3 or the stage - or check the map without a client: 'test --dedicated'"
+                % (game / BASEGAME, home / BASEGAME, game / BASEGAME))
+    return game, binary, home, explicit
+
+
+def cmd_test(args, setup=None):
     target = Path(args.map).resolve()
     bsp = target if target.suffix.lower() == ".bsp" else target.with_suffix(".bsp")
     if not bsp.is_file():
         raise EnvError("%s does not exist: compile the map first" % bsp)
     src = bsp.with_suffix(".map")
+    # about the BSP, not the run: counted in the verdict with scan_log's
+    pre = []
     if src.is_file() and src.stat().st_mtime > bsp.stat().st_mtime:
-        warn("%s is older than %s: testing the old compile" % (bsp.name, src.name))
+        pre.append(("WARN", "%s is older than %s: testing the old compile" % (bsp.name, src.name)))
+    if bsp_leaked(bsp):
+        pre.append(("WARN", "%s leaks: it loads, but q3map2 could not tell inside from outside - "
+                            "'check' says how to find the hole" % bsp.name))
+    for level, msg in pre:
+        say("%s map: %s" % (level, msg), LEVELS[level])
     name = bsp.stem
     gt = GAMETYPES[args.gametype]
-    game, gsource = resolve_game()
-    binary = game / (("ioq3ded" if args.dedicated else "ioquake3") + EXE)
-    if not binary.is_file():
-        raise EnvError("no %s in the game folder %s [%s]" % (binary.name, game, gsource))
-    home, hsource, explicit = resolve_homepath()
-    if not home:
-        raise EnvError("no homepath: set one with 'peacemap.py config --homepath DIR'")
+    game, binary, home, explicit = setup or test_setup(args)
     # the engine searches the homepath before the basepath, so this copy wins
     copies = [(bsp, home / BASEGAME / "maps" / bsp.name)]
     arena = find_beside(bsp, "scripts", name, (".arena",))
@@ -2746,12 +3596,21 @@ def cmd_test(args):
         note("%s has no default.cfg (Peace-only data): using the temporary basepath %s" % (game / BASEGAME, tmp))
     cmd = [str(binary), "+set", "fs_basepath", str(basepath)]
     if explicit or args.dedicated:
-        cmd += ["+set", "fs_homepath", str(home)]
+        if WINDOWS or MACOS:
+            cmd += ["+set", "fs_homepath", str(home)]
+        else:
+            # On Linux fs_homepath would move the config and state folders
+            # too (~/.config/Quake3 with q3config.cfg, the binds); maps are
+            # read from the data folder, which fs_homedatapath alone moves
+            # (code/qcommon/files.c FS_Startup and FS_InitFilesystem)
+            cmd += ["+set", "fs_homedatapath", str(home)]
+    # no botlib: Peace ships no bot files, and the client would print
+    # "bot library used before being setup" every frame
+    cmd += ["+set", "bot_enable", "0"]
     if args.dedicated:
-        # no network ports and no botlib (Peace ships no bot files); two
-        # training dummies (g_svcmds.c Svcmd_SpawnDummy_f) so spawns and the
-        # S&D round really start
-        cmd += ["+set", "net_enabled", "0", "+set", "bot_enable", "0"]
+        # no network ports; two training dummies (g_svcmds.c
+        # Svcmd_SpawnDummy_f) so spawns and the S&D round really start
+        cmd += ["+set", "net_enabled", "0"]
     cmd += ["+set", "sv_pure", "0", "+set", "vm_game", "0", "+set", "vm_cgame", "0", "+set", "vm_ui", "0",
             "+set", "g_gametype", str(gt), "+devmap", name]
     if args.dedicated:
@@ -2759,8 +3618,8 @@ def cmd_test(args):
     note("starting %s" % " ".join('"%s"' % c if " " in c else c for c in cmd))
     lines = []
     try:
-        p = subprocess.Popen(cmd, cwd=str(game), stdin=subprocess.PIPE if args.dedicated else None,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = start(cmd, "the game", cwd=str(game), stdin=subprocess.PIPE if args.dedicated else None,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         def pump():
             for raw in p.stdout:
@@ -2792,6 +3651,7 @@ def cmd_test(args):
     problems = scan_log(lines, name, gt, args.dedicated)
     for level, msg in problems:
         say("%s map: %s" % (level, msg), LEVELS[level])
+    problems = pre + problems
     errors = sum(1 for level, _ in problems if level == "ERROR")
     if args.dedicated:
         if errors:
@@ -2801,7 +3661,12 @@ def cmd_test(args):
         say("test: PASS (%d warnings): %s loaded in %s and ran %d s" %
             (len(problems), name, args.gametype, args.seconds))
         return 0
-    return 1 if errors else 0
+    if errors:
+        say("test: FAIL (%d errors, %d warnings): read the game's output above" % (errors, len(problems) - errors), 3)
+        return 1
+    say("test: PASS (%d warnings): %s loaded in %s; the game exited (code %s)"
+        % (len(problems), name, args.gametype, p.returncode))
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -2815,11 +3680,27 @@ def cmd_install(args):
         raise EnvError("%s does not exist: compile the map first" % bsp)
     into = Path(args.into).resolve() if args.into else ASSETS
     name = bsp.stem
-    f = lint(bsp)
-    if f.count("ERROR"):
-        f.emit()
-        say("install: refused: %s names assets that are not Peace's (above) - fix them, compile and "
-            "install again" % bsp.name, 3)
+    stale = newer_source(bsp)
+    if stale:
+        say("install: refused: %s was saved after %s was compiled - compile it again (Peace: compile final), "
+            "then install" % (stale.name, bsp.name), 3)
+        return 1
+    leak = leak_error(bsp)
+    if leak:
+        say(leak, 3)
+        say("install: refused: %s leaks (above)" % bsp.name, 3)
+        return 1
+    vis, light = bsp_vis_light(bsp)
+    if not (vis and light):
+        say("install: refused: %s has no %s: it was compiled --bsp-only, or its compile stopped - compile it "
+            "with 'compile --final' (Peace: compile final), then install"
+            % (bsp.name, "vis or light" if not (vis or light) else "vis" if not vis else "light"), 3)
+        return 1
+    # the compiled map, checked as it will be played: lint (the BSP's own
+    # shaders), rules and physics for the game types its .arena lists
+    if check(bsp, "arena"):
+        say("install: refused: %s does not pass check (above) - fix the map, compile and install again"
+            % bsp.name, 3)
         return 1
     copies = [(bsp, into / "maps" / bsp.name)]
     arena = find_beside(bsp, "scripts", name, (".arena",))
@@ -2847,35 +3728,56 @@ def cmd_install(args):
     return 0
 
 
-def arena_gametype(mapfile):
-    arena = find_beside(mapfile, "scripts", Path(mapfile).stem, (".arena",))
-    if arena:
-        for b in parse_arena(arena):
-            if b.get("map", "").lower() == Path(mapfile).stem.lower():
-                return "sd" if "snd" in b.get("type", "").lower().split() else "ffa"
-    return "ffa"
+def cmd_playtest(args):
+    """compile --quick, check, then test: the Build menu's one-step entry.
+    One command, so the steps are gated the same way whether or not Radiant
+    monitors the build (a monitored line has no shell for &&)."""
+    mapfile = Path(args.map)
+    setup = test_setup(args)            # a setup problem stops it before the compile
+    if compile_map(mapfile, "quick"):
+        return 1
+    if check(mapfile, args.gametype):
+        say("playtest: stopped: the check failed (above) - the game was not started", 3)
+        return 1
+    args.map = str(mapfile.with_suffix(".bsp"))
+    return cmd_test(args, setup)
+
+
+def is_autosave(path):
+    """Radiant's autosaves: <name>.autosave.map beside a named map, and
+    maps/autosave.map for an unnamed one (radiant/autosave.cpp)."""
+    n = Path(path).name.lower()
+    return n == "autosave.map" or n.endswith(".autosave.map")
 
 
 def cmd_ci(args):
     stage()
     ensure_mapcheck()
     resolve_q3map2()
-    maps = sorted((MAPPING / "src").glob("*.map"))
+    maps = sorted(m for m in SOURCE_MAPS.glob("*.map") if not is_autosave(m))
     if not maps:
-        raise EnvError("no maps in %s" % (MAPPING / "src"))
+        raise EnvError("no maps in %s" % SOURCE_MAPS)
     results = []
     for m in maps:
-        gt = arena_gametype(m)
-        say("==== %s (%s)" % (m.name, gt))
+        arena, block = arena_block(m)
+        if not block:
+            say("==== %s" % m.name)
+            say("ERROR map: no mapping/scripts/%s.arena with a block for map \"%s\": ci checks a map in the game "
+                "types its .arena lists - add one (map, longname, type)" % (m.stem, m.stem), 2)
+            results.append((m.name, "-", "FAILED (no .arena)"))
+            continue
+        gts, _ = gametype_list("arena", m)
+        label = ",".join(gts)
+        say("==== %s (%s, from %s)" % (m.name, label, arena.name))
         rc = compile_map(m, "quick", args.threads)
         if rc:
-            results.append((m.name, gt, "compile FAILED"))
+            results.append((m.name, label, "compile FAILED"))
             continue
-        rc = check(m, gt)
-        results.append((m.name, gt, "FAILED" if rc else "passed"))
+        rc = check(m, "arena")
+        results.append((m.name, label, "FAILED" if rc else "passed"))
     say("==== ci summary")
     for name, gt, result in results:
-        say("  %-28s %-4s %s" % (name, gt, result), 3 if "FAIL" in result else 1)
+        say("  %-28s %-11s %s" % (name, gt, result), 2 if "FAIL" in result else 1)
     failed = sum(1 for r in results if "FAIL" in r[2])
     say("ci: %s (%d of %d maps failed)" % ("FAIL" if failed else "PASS", failed, len(results)))
     return 1 if failed else 0
@@ -2886,16 +3788,19 @@ def cmd_ci(args):
 # ---------------------------------------------------------------------------
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="peacemap.py", description="Peace's map tool (see the module doc).")
+    ap = argparse.ArgumentParser(prog="peacemap.py", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", metavar="COMMAND")
 
     def add(name, help_text, connect=False, gametype=None):
-        p = sub.add_parser(name, help=help_text)
+        p = sub.add_parser(name, help=help_text, description=help_text)
         if connect:
             p.add_argument("--connect", metavar="ADDR",
                            help="send the output to Radiant's build monitor ([MonitorAddress])")
         if gametype:
-            p.add_argument("--gametype", choices=gametype, default=gametype[0])
+            p.add_argument("--gametype", choices=gametype, default=gametype[0],
+                           help="default %s%s" % (gametype[0], ": the game types the map's .arena lists (S&D "
+                                                  "without one)" if gametype[0] == "arena" else ""))
         return p
 
     p = add("config", "write or print mapping/peacemap.local.json")
@@ -2930,7 +3835,7 @@ def main(argv=None):
     p.add_argument("map", metavar="MAP|BSP")
     p.set_defaults(func=cmd_lint)
 
-    gts = ["sd", "ffa", "tdm", "all"]
+    gts = ["arena", "sd", "ffa", "tdm", "all"]
     p = add("rules", "entity rules from the game code", connect=True, gametype=gts)
     p.add_argument("map", metavar="MAP|BSP")
     p.set_defaults(func=cmd_rules)
@@ -2952,7 +3857,14 @@ def main(argv=None):
     p.add_argument("--seconds", type=int, default=15, metavar="N", help="how long --dedicated runs (15)")
     p.set_defaults(func=cmd_test)
 
-    p = add("install", "copy a finished map into assets/baseq3")
+    p = add("playtest", "compile --quick, check, then test (stops at the first failure)", connect=True,
+            gametype=["sd", "ffa", "tdm"])
+    p.add_argument("map", metavar="MAP")
+    p.add_argument("--dedicated", action="store_true", help="test on a dedicated server instead")
+    p.add_argument("--seconds", type=int, default=15, metavar="N", help="how long --dedicated runs (15)")
+    p.set_defaults(func=cmd_playtest)
+
+    p = add("install", "check a finished map, then copy it into assets/baseq3")
     p.add_argument("map", metavar="MAP|BSP")
     p.add_argument("--into", metavar="DIR", help="another baseq3 folder to install into")
     p.set_defaults(func=cmd_install)
@@ -2965,22 +3877,28 @@ def main(argv=None):
     if not getattr(args, "func", None):
         ap.print_help()
         return 2
+    status = 2
     try:
         if getattr(args, "connect", None):
             OUT.link = RadiantLink(args.connect)
-        return args.func(args)
+        status = args.func(args)
+        return status
     except EnvError as e:
         msg = "peacemap: error: %s" % e
-        print(msg, file=sys.stderr, flush=True)
-        if OUT.link:
-            OUT.link.message(3, msg)      # level 3: Radiant stops the rest of the build
-        return 2
+        OUT.error(msg)
+        status = 2
+        return status
+    except subprocess.CalledProcessError as e:
+        msg = "peacemap: error: %s failed (exit %d): read its output above" % (
+            " ".join(str(c) for c in e.cmd) if isinstance(e.cmd, (list, tuple)) else e.cmd, e.returncode)
+        OUT.error(msg)
+        status = 2
+        return status
     except KeyboardInterrupt:
-        return 2
+        status = 2
+        return status
     finally:
-        if OUT.link:
-            OUT.link.close()
-            OUT.link = None
+        OUT.close(status, args.command)
 
 
 if __name__ == "__main__":

@@ -69,6 +69,12 @@ mapping/src/*.prt
 mapping/src/*.srf
 mapping/src/*.lin
 mapping/src/*/
+# NetRadiant-custom's autosaves and region files beside a map (autosave.cpp:
+# <name>.autosave.map, and maps/autosave.map for an unnamed map, which the
+# stage's maps link puts here; a region compile writes <name>.reg)
+mapping/src/*.autosave.map
+mapping/src/autosave.map
+mapping/src/*.reg
 
 # Python caches
 __pycache__/

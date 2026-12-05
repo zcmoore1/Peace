@@ -16,10 +16,10 @@ renders the Build menu and starts Radiant on the Peace-only stage.
 
 ## Regenerating
 
-    python mapping/radiant/make_entities.py           # write entities.ent and the guide
-    python mapping/radiant/make_entities.py --check   # exit 1 if either is out of date
-    python mapping/radiant/make_entities.py --json    # which classnames are documented or hidden, and why
-    python mapping/radiant/make_entities.py --refs    # every file:line the text cites, with the line
+    python3 mapping/radiant/make_entities.py           # write entities.ent and the guide
+    python3 mapping/radiant/make_entities.py --check   # exit 1 if either is out of date
+    python3 mapping/radiant/make_entities.py --json    # which classnames are documented or hidden, and why
+    python3 mapping/radiant/make_entities.py --refs    # every file:line the text cites, with the line
 
 The class list comes from `spawns[]` (`code/game/g_spawn.c`) and `bg_itemlist[]`
 (`code/game/bg_misc.c`). The generator stops with an error, instead of writing stale

@@ -12,6 +12,7 @@
 <h2>Setup</h2>
 <ul>
 <li>Radiant's engine path is the Peace-only <b>stage</b> (<code>mapping/.stage/</code>), a copy of <code>assets/baseq3</code>. Never point it at a folder with a retail <code>pak0.pk3</code>: everything there would show up in the texture and model browsers.</li>
+<li><b>Save maps in <code>mapping/src</code></b> (or anywhere outside <code>mapping/.stage</code>). The stage's <code>baseq3/maps</code>, where File, Save starts, is a link to <code>mapping/src</code>. Do not edit the generated <code>peace_sd_starter.map</code> in place: Save as a new name first, then add <code>mapping/scripts/&lt;name&gt;.arena</code>.</li>
 <li>Use only Peace textures, models and sounds. The tool textures are in <code>common/</code>, the placeholder materials in <code>peace_dev/</code>.</li>
 <li>Leave <i>Run Engine After Compile</i> (Edit, Preferences, Build) off: the stage holds no game. Use the Build menu's Peace test entries instead.</li>
 </ul>
@@ -62,10 +63,11 @@
 <p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>
 <ul>
 <li><b>Compile</b>: BSP only (fast, finds leaks), quick, or final.</li>
-<li><b>Check</b>: every texture, model and sound must be a Peace file (a retail name is an error), the entity rules on this page, and the compiled BSP run through Peace's own collision and movement code: spawns clear and on the floor, items that do not fall into brushes, bomb sites reachable and in sight, and ladders that attach and climb. To have a ladder tested, put an <code>info_null</code> with a <code>targetname</code> starting <code>check_ladder</code> just above the floor in front of it, <code>angle</code> facing it.</li>
-<li><b>Test</b>: copies the map into the game's home folder and starts Peace on it in S&amp;D, FFA or TDM; the dedicated-server check loads it in S&amp;D and reads the log for problems.</li>
+<li><b>Check</b>: every texture, model and sound must be a Peace file (a retail name is an error), the entity rules on this page, and the compiled BSP, which must not leak, run through Peace's own collision and movement code: spawns clear and on the floor, items that do not fall into brushes, bomb sites reachable and in sight, and ladders that attach and climb. To have a ladder tested, put an <code>info_null</code> with a <code>targetname</code> starting <code>check_ladder</code> just above the floor in front of it, <code>angle</code> facing it.</li>
+<li><b>Test</b>: copies the map into the game's home folder and starts Peace on it in S&amp;D, FFA or TDM, and reports when the game quits; the dedicated-server check loads it in S&amp;D with two training dummies and reads the log for problems.</li>
+<li><b>Quick compile, check, test</b>: the three in one, stopping at the first failure.</li>
 </ul>
-<p>Errors name the entity by its number in Radiant (worldspawn is 0): select it with Misc, Find brush (called Find Entity/Brush in builds after 20260114).</p>
+<p>The plain <i>check</i> covers the game types the map's <code>.arena</code> lists. A check of a map saved since its last compile checks a geometry-only compile of the map as it is now. Findings appear in Radiant's console; a failure ends on a red line and stops the rest of the entry. A finding about an entity is also listed in the compile feedback window: click it to select the entity. Errors name the entity by its number in Radiant (worldspawn is 0); Misc, Find brush (called Find Entity/Brush in builds after 20260114) also selects it.</p>
 <p class="ref">Entity details: select an entity and read the entity inspector; every class lists its keys and the code they come from.</p>
 </body>
 </html>

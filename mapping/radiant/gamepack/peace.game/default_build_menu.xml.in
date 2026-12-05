@@ -36,6 +36,14 @@
     it in a .bat). The renderer also escapes & < > for XML.
   - Build, Customize saves an edited copy as <settings>/peace.game/
     build_menu.xml, which Radiant then prefers to this file.
+  So every line here is ONE monitored peacemap command ending in [connect]:
+  its output reaches Radiant's console (an unmonitored line's goes to
+  Radiant's stdout, or a console window that closes on Windows), a failure
+  ends it on a level-3 message that stops the rest of the build, and a
+  finding about an entity is listed in the compile feedback window, where a
+  click selects it. playtest is compile, check and test in one command, so
+  the steps stop at the first failure whether or not monitoring is on.
+  test waits for the game to quit, then reports.
   python -u keeps peacemap's lines in order with the programs it runs.
   Names have no & (Qt reads it as a menu mnemonic).
 -->
@@ -52,28 +60,30 @@
 <command>[peacemap] compile "[MapFile]" --final[connect]</command>
 </build>
 <separator/>
+<build name="Peace: check (the game types its .arena lists)">
+<command>[peacemap] check "[MapFile]"[connect]</command>
+</build>
 <build name="Peace: check for Search and Destroy">
-<command>[peacemap] check "[MapFile]" --gametype sd</command>
+<command>[peacemap] check "[MapFile]" --gametype sd[connect]</command>
 </build>
 <build name="Peace: check for every game type">
-<command>[peacemap] check "[MapFile]" --gametype all</command>
+<command>[peacemap] check "[MapFile]" --gametype all[connect]</command>
 </build>
 <separator/>
 <build name="Peace: test in Search and Destroy">
-<command>[peacemap] test "[BspFile]" --gametype sd</command>
+<command>[peacemap] test "[BspFile]" --gametype sd[connect]</command>
 </build>
 <build name="Peace: test in Free For All">
-<command>[peacemap] test "[BspFile]" --gametype ffa</command>
+<command>[peacemap] test "[BspFile]" --gametype ffa[connect]</command>
 </build>
 <build name="Peace: test in Team Deathmatch">
-<command>[peacemap] test "[BspFile]" --gametype tdm</command>
+<command>[peacemap] test "[BspFile]" --gametype tdm[connect]</command>
 </build>
 <build name="Peace: dedicated server Search and Destroy load check">
-<command>[peacemap] test "[BspFile]" --gametype sd --dedicated</command>
+<command>[peacemap] test "[BspFile]" --gametype sd --dedicated[connect]</command>
 </build>
 <separator/>
 <build name="Peace: quick compile, check, test Search and Destroy">
-<command>[peacemap] compile "[MapFile]" --quick[connect]</command>
-<command>[peacemap] check "[MapFile]" --gametype sd &amp;&amp; [peacemap] test "[BspFile]" --gametype sd</command>
+<command>[peacemap] playtest "[MapFile]" --gametype sd[connect]</command>
 </build>
 </project>

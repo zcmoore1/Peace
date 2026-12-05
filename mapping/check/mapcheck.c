@@ -739,23 +739,46 @@ static void CheckSpawnSets( int group ) {
 		}
 		if ( mask ) CheckSpawn( &ents[i], mask );
 	}
-	/* overlaps within a set the same selection draws from */
+	/* overlaps between spots a gametype uses. SpotWouldTelefrag tests every
+	 * client's box, whatever its team, so in S&D, where both teams spawn in
+	 * one loop at the round start (SND_StartRound, g_snd.c:637), a red start
+	 * on a blue one (or on a fallback deathmatch spot) counts as well. */
 	for ( i = 1; i < numEnts; i++ ) {
 		pool = Pool( &ents[i] );
+		if ( pool == POOL_NONE ) continue;
 		for ( j = i + 1; j < numEnts; j++ ) {
-			if ( Pool( &ents[j] ) != pool ) continue;
+			int sdMask = 0;
+			int otherPool = Pool( &ents[j] );
+			if ( otherPool == POOL_NONE ) continue;
 			mask = 0;
 			for ( gi = 0; gi < MC_NUM_GT; gi++ ) {
-				if ( ( group & ( 1 << gi ) ) && ( ents[i].present & ents[j].present & ( 1 << gi ) ) &&
-					PoolUsed( gi, pool ) ) mask |= 1 << gi;
+				if ( !( group & ( 1 << gi ) ) || !( ents[i].present & ents[j].present & ( 1 << gi ) ) ) continue;
+				if ( !PoolUsed( gi, pool ) || !PoolUsed( gi, otherPool ) ) continue;
+				/* FFA and TDM draw from the deathmatch pool alone */
+				if ( mcGametypes[gi].gametype < GT_CTF && otherPool != pool ) continue;
+				if ( mcGametypes[gi].gametype == GT_SND ) sdMask |= 1 << gi;
+				else mask |= 1 << gi;
 			}
-			if ( !mask ) continue;
+			if ( !mask && !sdMask ) continue;
 			numChecks++;
-			if ( SpotsOverlap( &ents[i], &ents[j] ) || SpotsOverlap( &ents[j], &ents[i] ) ) {
+			if ( !SpotsOverlap( &ents[i], &ents[j] ) && !SpotsOverlap( &ents[j], &ents[i] ) ) continue;
+			if ( mask ) {
 				Report( MC_WARN, &ents[j], mask, "overlaps spawn point %i: while a player stands on one, "
 					"the game skips the other (SpotWouldTelefrag, g_client.c:82-98), and if every spot "
 					"is taken it spawns onto one and kills whoever is there (G_KillBox) - keep spawn "
 					"origins at least %i units apart", ents[i].label, 2 * PLAYER_WIDTH + MC_LINK_EPSILON + 1 );
+			}
+			if ( sdMask ) {
+				/* S&D spawns only while nothing takes damage (SND_StartRound
+				 * g_snd.c:605,637; G_SNDCanDamage g_snd.c:246-253): G_KillBox
+				 * kills no one, so a side out of free starts stacks players */
+				Report( MC_WARN, &ents[j], sdMask, "overlaps spawn point %i%s: while a player stands on one, "
+					"the game skips the other (SpotWouldTelefrag, g_client.c:82-98), so a side can run out of "
+					"free starts and then spawns a player inside another, both stuck (nothing takes damage "
+					"before the round goes live, so G_KillBox kills no one) - keep spawn origins at least %i "
+					"units apart", ents[i].label, otherPool != pool ? " (of another set of starts: both "
+					"are spawned on at the round start)" : "",
+					2 * PLAYER_WIDTH + MC_LINK_EPSILON + 1 );
 			}
 		}
 	}
@@ -1331,6 +1354,8 @@ int main( int argc, char **argv ) {
 	printf( "mapcheck: %s: %i entities, %i inline models, %i clusters\n", bsp, numEnts,
 		CM_NumInlineModels(), CM_NumClusters() );
 	if ( mapFile && numEnts ) LabelFromMap( mapFile );
+	else printf( "mapcheck: entity numbers are the BSP's own order: Radiant's are larger by the lights, "
+		"func_groups and misc_models before an entity - pass --map FILE.map for Radiant's\n" );
 
 	/* the whole lump */
 	numChecks++;

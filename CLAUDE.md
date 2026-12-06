@@ -1048,12 +1048,18 @@ source for MW2 behaviour; the owner rejects it.
   Under the blend is one linear aim clock, `cg.adsFrac`, which
   `CG_Sights_Update` moves once a frame by MW2's lerp of its fraction, in its
   arithmetic (`BG_AdsLerp`, PM_UpdateAimDownSightLerp 0x4A8370: the frame's ms,
-  times the perk's scale, times one over the time kept as a float): the sight
-  file's aim-in and aim-out times (150 and 120 without one), both divided by
-  `BG_QUICKDRAW_SPEED_SCALE` for a viewed player with Muscle Memory (MW2's
+  times the perk's scale, times one over the time kept as a float, added at the
+  x87's 53 bits, as MW2's CRT sets it (0x6BCFF0), and stored as a float): the
+  sight file's aim-in and aim-out times (150 and 120 without one), both divided
+  by `BG_QUICKDRAW_SPEED_SCALE` for a viewed player with Muscle Memory (MW2's
   Sleight of Hand Pro). Every reader of the aim (the gun, the FOV, the mouse,
   the HUD, the scope, the pad's turn rate and the view kick) reads that clock;
-  never give one of them a time or a perk test of its own.
+  never give one of them a time or a perk test of its own. Never divide the
+  step by the time, or add in floats: either is through a frame off MW2's at
+  some frame lengths, with the perk or without it (with the shipped sights, up
+  to 66ms, a float sum at 20, 25, 30 and 50ms, a division at those and at 16,
+  24 and 40ms). A QVM cgame adds in floats all the same (q3lcc's double is a
+  float), so only a QVM is a frame off MW2's at 20, 25, 30 and 50ms.
 - **The eye is the playerstate's.** The first- and third-person view origins
   add `ps.viewheight` (a float: MW2's curve passes through fractions),
   whatever pmove put there; nothing in cgame writes 26, 50 or any other eye
@@ -2045,13 +2051,15 @@ never `upmove`.
 `dev/tests/run-sights.cmd` builds `sights_test.c` with the shared bg code:
 sight configs, the aim clock, and the SPAS-to-M300 NAC through full `Pmove`
 showing the scope on that frame only. `TestMuscleMemory` runs the clock for
-every gun with a sight file and one with none at 8, 16, 33 and 40ms frames,
-with no perk, Muscle Memory, another perk and every perk: each frame of the way in
-and out is MW2's fraction to the bit (`aim_clock_model.h`, MW2's arithmetic
-written out apart from `BG_AdsLerp`) and frames * msec * scale / time within
-rounding, through on MW2's frame (ceil(time / (msec * scale)), a frame later
-only where that is whole and the float sum falls short), and a turn midway
-goes at once at the new direction's rate. On Linux, build the same file list
+every gun with a sight file and one with none at 8, 16, 20, 25, 33 and 40ms
+frames, with no perk, Muscle Memory, another perk and every perk: each frame of
+the way in and out is MW2's fraction to the bit (`aim_clock_model.h`, MW2's
+arithmetic, its sum at the x87's 53 bits, written out apart from `BG_AdsLerp`)
+and frames * msec * scale / time within rounding, through on MW2's frame
+(ceil(time / (msec * scale)), a frame later only where that is whole and the
+sum, stored as a float, falls short; at 20, 25 and 40ms a float sum or the old
+step / time is through on another frame), and a turn midway goes at once at
+the new direction's rate. On Linux, build the same file list
 with `cc` (see `.github/workflows/weapon-sights.yml`).
 
 `dev/tests/run-pickups.sh` runs the inventory, pickup, use/reload, take

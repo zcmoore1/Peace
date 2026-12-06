@@ -9,7 +9,11 @@
  *   the aim (0x4A85F2);
  * - aiming adds fOOPosAnimLength[0] times the step, not aiming takes
  *   fOOPosAnimLength[1] times the step off (0x4A85F6-0x4A863A), and the sum,
- *   stored as a float, is held to 0..1 (0x4A8643-0x4A865D).
+ *   stored as a float, is held to 0..1 (0x4A8643-0x4A865D);
+ * - the x87 runs at 53 bits (the CRT's _controlfp_s with _PC_53 at 0x6BCFF0,
+ *   from _cinit's _FPinit; CreateDevice's BehaviorFlags 0x46 keep it,
+ *   D3DCREATE_FPU_PRESERVE, 0x507481): the product of the two floats is
+ *   exact, the sum is rounded to 53 bits, and fstps stores the float.
  * Peace runs it once a rendered frame on the frame's milliseconds, so a frame
  * here is MW2's command there. `scale` is the perk's scale where the player
  * has it and 1 where not, as the test decides it. */
@@ -18,7 +22,7 @@ static float Mw2AimStep(float frac, int aiming, float inTime, float outTime, int
 	oo[0] = 1.0f / inTime;
 	oo[1] = 1.0f / outTime;
 	if (scale != 1.0f) step = scale * step;
-	frac = aiming ? frac + oo[0] * step : frac - oo[1] * step;
+	frac = (float)(aiming ? (double)frac + (double)oo[0] * step : (double)frac - (double)oo[1] * step);
 	return frac < 0.0f ? 0.0f : frac > 1.0f ? 1.0f : frac;
 }
 /* The frames from the hip to full aim (aiming) or from full aim to the hip

@@ -254,22 +254,31 @@ moves it, in MW2's arithmetic: the step's milliseconds as a float
 aim out is picked (0x4A85F2), then that step times one over the aim-in time
 added while aiming, or times one over the aim-out time taken off otherwise
 (fOOPosAnimLength, kept as floats, 0x57AD10 and 0x57AD2F; 0x4A85F6-0x4A863A),
-held to 0..1 (0x4A8658). One reversible linear clock: let go or pressed again
-midway, it turns there at the new direction's rate. Peace has no gameplay
-fraction: cgame runs this as its aim clock (CG_Sights_Update), on the viewed
-player's state and the sight's times, and nothing in pmove or the server
-reads it.
+held to 0..1 (0x4A8658). MW2's x87 runs at 53 bits (its CRT's _controlfp_s
+with _PC_53, 0x6BCFF0, from _cinit's _FPinit; its Direct3D device keeps it,
+D3DCREATE_FPU_PRESERVE in the 0x46 passed at 0x507481): the product of the two
+floats is exact, the sum is rounded to 53 bits, and only the store (fstps)
+makes it a float. A double does the same here. q3lcc's double is a float, so
+a QVM cgame rounds the sum to a float: MW2's frames at 8, 16 and 33ms all the
+same, a frame off it at a few other frame lengths. One reversible linear
+clock: let go or pressed again midway, it turns there at the new direction's
+rate. Peace has no gameplay fraction: cgame runs this as its aim clock
+(CG_Sights_Update), on the viewed player's state and the sight's times, and
+nothing in pmove or the server reads it.
 ==================
 */
 float BG_AdsLerp( const playerState_t *ps, float fraction, qboolean aiming, int msec,
 	float inTime, float outTime ) {
 	float step = (float)msec * BG_AdsSpeedScale( ps );
+	float rate = 1.0f / ( aiming ? inTime : outTime );
+	double sum;
 
 	if ( aiming ) {
-		fraction += ( 1.0f / inTime ) * step;
+		sum = (double)fraction + (double)rate * (double)step;
 	} else {
-		fraction -= ( 1.0f / outTime ) * step;
+		sum = (double)fraction - (double)rate * (double)step;
 	}
+	fraction = (float)sum;
 	if ( fraction < 0.0f ) {
 		return 0.0f;
 	}

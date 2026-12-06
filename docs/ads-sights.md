@@ -93,7 +93,7 @@ alignment and optic projection with rendering/FS stubs. It checks malformed
 configs, reversal, repeated stereo times, weapon/death/time resets, multiple
 camera orientations, iron geometry, preserved animation frames, attachment
 motion and rejection of dots outside the lens, and Muscle Memory's aim on every
-gun with a sight file at 8, 16, 33 and 40ms frames.
+gun with a sight file at 8, 16, 20, 25, 33 and 40ms frames.
 
 The existing reload suite additionally checks that real reload/transition
 states deny ADS even with an expired busy lock, while an animation clock by

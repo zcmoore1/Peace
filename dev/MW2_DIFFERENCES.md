@@ -6,24 +6,24 @@ This is a snapshot: work after `3a99c10` may close items. In that case update th
 
 ## Summary
 
-236 differences are listed. 98 now match MW2. 138 are open.
+237 differences are listed. 98 now match MW2. 139 are open.
 
 | Kind | Open | Unsettled (in open) | Now matches MW2 |
 |---|---:|---:|---:|
-| Not modelled: MW2 does it, Peace does not | 55 | 0 | 73 |
+| Not modelled: MW2 does it, Peace does not | 56 | 0 | 73 |
 | Placeholder: Peace's values or art, not MW2's | 40 | 0 | 14 |
 | Peace-only: Peace has it, MW2 does not | 17 | 0 | 1 |
 | Owner choice: a deliberate departure | 14 | 2 | 4 |
 | Unverified: MW2's side not fully read | 12 | 12 | 3 |
 | Bug | 0 | 0 | 3 |
-| **Total** | **138** | **14** | **98** |
+| **Total** | **139** | **14** | **98** |
 
 "Unsettled" means MW2's behaviour, or whether Peace matches it, has not been traced to the end. Those items are marked *(unsettled)*.
 
 | Area | Open | Now matches MW2 |
 |---|---:|---:|
 | Movement and camera | 11 | 24 |
-| Weapons and gunplay | 45 | 34 |
+| Weapons and gunplay | 46 | 34 |
 | Equipment | 18 | 16 |
 | Use and pickups | 8 | 2 |
 | Netcode and killcam | 9 | 11 |
@@ -223,8 +223,18 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
   MW2's Sleight of Hand Pro speeds that fraction, so in MW2 it also shortens the knife's wait for
   the scope, the slowed crawl on the way out and the spread's blend; Peace's Muscle Memory speeds
   only cgame's clock, so it changes none of these. *Not modelled.* MW2: iw4x.exe knife check
-  0x577670, 0x4A5FE0, 0x596790 (re/melee_report.txt C8). Peace: `CLAUDE.md:611-618`;
-  `dev/FAKE_RELOAD.md:347-349`; `dev/VIEW_KICK.md:16`; `code/game/bg_pmove.c:3505`.
+  0x577670, 0x4A5FE0, 0x596790 (re/melee_report.txt C8). Peace: `CLAUDE.md:1155-1162`;
+  `dev/FAKE_RELOAD.md:704-706`; `dev/VIEW_KICK.md:16`; `code/game/bg_pmove.c:550`
+  (`PM_WalkAimed`) and `:2743` (the scoped knife).
+- **adsFire: a launcher aims before it fires.** MW2's `rpg_mp`, `at4_mp`, `javelin_mp`,
+  `stinger_mp`, `m79_mp` and `riotshield_mp` (the only six of the 1195 `weapons/mp` files) have
+  `adsFire` 1: `StartFiring` replaces the fireDelay with (1 - fWeaponPosFrac) * adsTransInTime,
+  divided by `perk_quickDrawSpeedScale` with Sleight of Hand Pro (0x576EA5-0x576EF0), and the gun is
+  held aimed while that delay runs (`PM_UpdateAimDownSightLerp`, 0x4A8513-0x4A853C), so a hip shot
+  waits out the whole aim-in (`rpg_mp` 500ms, 333 with the Pro). Peace's rocket launcher has
+  `rpg_mp`'s fire type but fires at once from the hip, so Muscle Memory has nothing to shorten
+  there. *Not modelled.* MW2: iw4x.exe 0x576EA5, 0x4A8513; weapons/mp/rpg_mp. Peace:
+  `code/game/bg_pmove.c` (`PM_Weapon`).
 - **Scope with sprint held.** MW2 vetoes ADS while sprint is held (with `EV_RESET_ADS`) unless the weapon has an overlay and BREATH is held on the same command (`+breath_sprint` presses both). Peace treats the sprint button alone as hold-breath, so a scoped gun aims with sprint held. *Owner choice.* MW2: iw4x.exe 0x4BDDC0, 0x5A5950 (re/res_re_ads-rule.txt C2, C16). Peace: `CLAUDE.md:597-601`; `code/game/bg_pmove.c:3984`.
 - **Other ADS gates.** MW2 has `noAdsWhenMagEmpty`, `player_scopeExitOnDamage`, no aiming with akimbo, and turret/vehicle gates (its prone-movement ADS rule is now Peace's: `dev/STANCE.md`); the modelled guns have `noAdsWhenMagEmpty` 0. Peace has none of these gates. *Not modelled.* MW2: PM_IsAdsAllowed 0x5755A0, 0x4A8370 (re/res_re_ads-rule.txt C5, C8, C13). Peace: `code/game/bg_pmove.c:3976-3986`.
 - **ADS view bob, idle sway and hold breath.** MW2 has ADS view-bob angles (`adsViewBobMult`, SPAS 0.25), the scoped weapon's bob angles, idle sway for overlay weapons, and hold breath (`player_breath_*`, `+holdbreath`/`+breath_sprint`) to steady a scope. Peace has none: the scope is steady and there is no breath mechanic. *Not modelled.* MW2: iw4x.exe 0x57D350, 0x57D4C0, 0x57D680 (re/bob_report.txt; re/bob_verify.txt B27-B28). Peace: `code/game/bg_pmove.c:201-225` (bob only).
@@ -312,20 +322,28 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
   milliseconds by `perk_quickDrawSpeedScale` when the player has it (0x4A85AF-0x4A85D1), before it
   picks aim in or aim out (0x4A85F2), so the fraction moves 1.5 times as fast both ways: the dvar is
   registered at 0x492BBB with 1.5 (0x72E79C), a cheat dvar. The exe reads the dvar in one other
-  place, `StartFiring`'s delay for `adsFire` guns (0x576EA5-0x576EF0), which Peace does not model.
+  place, `StartFiring`'s delay for `adsFire` guns (0x576EA5-0x576EF0), which Peace does not model
+  ("adsFire: a launcher aims before it fires", above).
   Sleight of Hand itself never touches the aim (its bit is read at 0x576B70 and 0x59B357, the
   reload). Peace's Muscle Memory, Quick Reload under the same saved ID with its half reload, now
   has the Pro's aim: `BG_AdsLerp` is MW2's lerp in MW2's arithmetic, its step the frame's
   milliseconds times `BG_AdsSpeedScale` (`BG_QUICKDRAW_SPEED_SCALE`, 1.5, the catalog's
-  `adsSpeedScale`), then times one over the aim-in or aim-out time kept as a float, so every
-  sight's aim-in and aim-out time is divided by 1.5: the SPAS 17, 9 and 5 frames each way at 8, 16
-  and 33ms (25, 13 and 7 without it), the M300 34 in and 51 out at 8ms, MW2's command counts.
-  Before, Peace had no Pro, and its clock divided the step by the time, which lands a frame off
-  MW2's where a whole division's float sum falls differently (the SPAS aiming in at 40ms frames
-  took 5, MW2's 6). Peace runs that clock in cgame once a frame (`cg.adsFrac`), so the
-  gun, FOV, mouse, scope, pad turn rate and view kick follow it, and nothing gameplay does (see
-  "Gameplay ADS fraction"). MW2: iw4x.exe 0x492BBB, 0x4A8370 (0x4A85AF-0x4A865D), 0x57ACF5-0x57AD2F
-  (fOOPosAnimLength), 0x4C0F60, 0x795B68, 0x576EA5; mp/perkTable.csv rows 2 and 19. Peace:
+  `adsSpeedScale`), then times one over the aim-in or aim-out time kept as a float, added at the
+  x87's 53 bits (MW2's CRT sets `_PC_53`, 0x6BCFF0, and its Direct3D device keeps it,
+  `D3DCREATE_FPU_PRESERVE` at 0x507481) and stored as a float, so every sight's aim-in and aim-out
+  time is divided by 1.5: the SPAS 17, 9 and 5 frames each way at 8, 16 and 33ms (25, 13 and 7
+  without it), the M300 34 in and 51 out at 8ms, MW2's command counts. Before, Peace had no Pro,
+  and its clock divided the step by the time in floats, which is through a frame off MW2's at some
+  frame lengths without the perk too, never at 8, 16 or 33ms: the SPAS aiming in at 40ms frames
+  took 5 (MW2's 6) and letting go at 25 and 50ms 8 and 4 (9 and 5), the M16 rifle letting go at
+  50ms 6 (5), the Masterkey and the G19 letting go at 30 and 50ms 6 and 3 (5 and 4), a gun with no
+  sight file letting go at 24ms 6 (5). A QVM cgame still adds in floats (q3lcc's double is a
+  float), so it alone is a frame off MW2's at 20, 25, 30 and 50ms. Peace runs that clock in cgame
+  once a frame (`cg.adsFrac`), so the gun, FOV, mouse, scope, pad turn rate and view kick follow
+  it, and nothing gameplay does (see "Gameplay ADS fraction"; the Pro's other read, `adsFire`, is
+  under "adsFire: a launcher aims before it fires"). MW2: iw4x.exe 0x492BBB, 0x4A8370
+  (0x4A85AF-0x4A865D), 0x57ACF5-0x57AD2F (fOOPosAnimLength), 0x4C0F60, 0x795B68, 0x576EA5,
+  0x6BCFF0, 0x507481; mp/perkTable.csv rows 2 and 19. Peace:
   `code/game/bg_loadout.c` (the catalog, `BG_AdsSpeedScale`); `code/game/bg_pmove.c`
   (`BG_AdsLerp`); `code/cgame/cg_sights.c` (`CG_Sights_Update`); `dev/tests/sights_test.c`,
   `dev/tests/view_test.c` and `dev/tests/perk_test.c` (`TestMuscleMemory`), against MW2's
@@ -511,7 +529,8 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
   (Muscle Memory, "Sleight of Hand Pro's aim" in section 2) and none of the rest; a few have rough
   Peace analogues, and the sprint is always 4s. *Not modelled.* MW2: iw4x.exe perk bits 10/25,
   0x577FB0, 0x7BDDA8 (re/res_verify_sprint-machine.txt); dvars `perk_*`. Peace:
-  `code/game/bg_loadout.c:30-39`; `CLAUDE.md:508-512`; `code/game/bg_public.h:663-664`.
+  `code/game/bg_loadout.c:30-44`; `CLAUDE.md:1020-1023` (sprint time, no Marathon);
+  `code/game/bg_public.h:827-828` (`BG_SPRINT_TIME`, `BG_SPRINT_MIN_TIME`).
 - **Death streaks.** MW2 has Copycat, Painkiller, Martyrdom and Final Stand. Peace has none. *Not modelled.* MW2: _class.gsc.
 - **Attachments.** MW2 has per-gun lists: ACOG, silencer, grip, FMJ, extended mags, thermal, heartbeat, holo, GL, shotgun, akimbo, tactical knife, rapid fire and more. Peace has the red dot only (plus the M300's integral scope), so Second Nature's second slot has nothing distinct to hold. *Not modelled.* MW2: weapons/mp/*_mp variants. Peace: `code/game/bg_loadout.c:19-27, 218-232`; `CLAUDE.md:836-837`; `dev/LOADOUTS.md:48-52`.
 - **Scoring and progression.** MW2 has XP per kill and assist, ranks, unlocks, challenges and callsigns. Peace keeps Quake 3 frag scoring and rewards. *Not modelled.* MW2: _rank.gsc. Peace: `code/game/g_combat.c`; `code/cgame/cg_scoreboard.c`.
@@ -537,8 +556,8 @@ None in this area.
   half reload, and the aim 1.5 times as fast both ways), 9 Lives (no fall damage), Inaudible (silent
   footsteps), Second Nature (two attachments) and Lightweight (MW2's: x1.07 on the class speed,
   ground walk only); Muscle Memory is the one with a Pro's effect. MW2: _class.gsc;
-  mp/perkTable.csv; dvars `perk_*`. Peace: `code/game/bg_loadout.c:30-46`; `dev/LOADOUTS.md:33-71`;
-  `CLAUDE.md:1572-1595`.
+  mp/perkTable.csv; dvars `perk_*`. Peace: `code/game/bg_loadout.c:30-44`; `dev/LOADOUTS.md:33-71`;
+  `CLAUDE.md:1578-1601`.
 - **Class menus and persistence.** Peace has five custom classes and four presets, `cg_sight` seeding, and local archived-cvar persistence with no account sync; the missionpack build has no class menu. MW2's class system was not cited. Peace: `dev/LOADOUTS.md:3-8, 92-95, 258-261`; `dev/WEAPON_PICKUPS.md:61-64`.
 - **Maps, practice and the training dummy.** MW2 ships its maps. Peace has original test maps only (`peace_ladder`, `peace_sd`) plus any Quake 3 maps the user has, a cheat-only solo S&D practice mode and the `spawndummy` training dummy. Peace: `dev/SEARCH_AND_DESTROY.md:20-28, 87-97`; `dev/LADDERS.md`; `CLAUDE.md:1059-1062`.
 

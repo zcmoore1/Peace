@@ -280,8 +280,8 @@ static void TestAim(void) {
  * argument); and a shot's view kick (the real CG_KickFire) takes its ADS row
  * from the frame the clock is full, the frame MW2's fraction is (its
  * ceil(in / (msec * scale)), a frame later only where that is whole and the
- * float sum falls an ulp short), and the hip row again from the first frame of
- * the way out. */
+ * sum, stored as a float, falls an ulp short), and the hip row again from the
+ * first frame of the way out. */
 static void TestMuscleMemory(void) {
 	/* every gun with a sight file, as cgame registers it, and one with none */
 	static const struct { int weapon; const char *path; } guns[] = {

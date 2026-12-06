@@ -482,15 +482,16 @@ static void TestAttachedSights(void) {
  * PM_UpdateAimDownSightLerp multiplies the step's milliseconds by
  * perk_quickDrawSpeedScale before it picks aim in or aim out
  * (0x4A85AF-0x4A85D1), so a sight's aim-in and aim-out times are both
- * divided by it. Every gun with a sight file, and one with none, at 8, 16, 33
- * and 40ms frames, with no perk, Muscle Memory, another perk alone and every perk
- * at once, through the real aim clock. Each frame the clock is MW2's fraction
- * to the bit (aim_clock_model.h, MW2's arithmetic written out apart from the
- * code) and within rounding of frames * msec * scale / time; it is through on
- * the frame MW2's fraction is, which is ceil(time / (msec * scale)), or a
- * frame later only where that division is whole and the float sum falls an
- * ulp short (as MW2's own does). The scale is the test's own: the constant
- * where the class holds the perk, 1 where it does not. */
+ * divided by it. Every gun with a sight file, and one with none, at 8, 16,
+ * 20, 25, 33 and 40ms frames, with no perk, Muscle Memory, another perk alone
+ * and every perk at once, through the real aim clock. Each frame the clock is
+ * MW2's fraction to the bit (aim_clock_model.h, MW2's arithmetic written out
+ * apart from the code: its sum at the x87's 53 bits) and within rounding of
+ * frames * msec * scale / time; it is through on the frame MW2's fraction is,
+ * which is ceil(time / (msec * scale)), or a frame later only where that
+ * division is whole and the sum, stored as a float, falls an ulp short (as
+ * MW2's own does). The scale is the test's own: the constant where the class
+ * holds the perk, 1 where it does not. */
 static const struct { int weapon; const char *path; } sightGuns[] = {
 	{ WP_SHOTGUN, "models/weapons2/spas12/view.sights" },
 	{ WP_M40A3, "models/weapons2/m40a3/view.sights" },
@@ -522,9 +523,12 @@ static int RunClock(int msec, float scale, float in, float out, qboolean aiming)
 	return frames;
 }
 static void TestMuscleMemory(void) {
-	/* and 40ms, where the SPAS's time is a whole number of frames whose float
-	 * sum falls short: MW2's lands a frame after the division, and so must this */
-	const int rates[] = { 8, 16, 33, 40 };
+	/* and three whole divisions where MW2's 53-bit sum is through on another
+	 * frame than a float sum or the old step / time: 20ms (the Masterkey's
+	 * and the G19's aim out with Muscle Memory: MW2's 5, a float sum's 6), 25ms
+	 * (the SPAS letting go: MW2's 9, a float sum's 8) and 40ms (the SPAS aiming
+	 * in: MW2's 6, the old step / time's 5) */
+	const int rates[] = { 8, 16, 20, 25, 33, 40 };
 	const int muscle = 1 << (PERK_MUSCLE_MEMORY - 1);
 	const int perkSets[] = { 0, 1 << (PERK_MUSCLE_MEMORY - 1), 1 << (PERK_LIGHTWEIGHT - 1), (1 << (BG_PERK_COUNT - 1)) - 1 };
 	playerState_t *ps = &cg.predictedPlayerState;

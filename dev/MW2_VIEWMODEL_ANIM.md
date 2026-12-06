@@ -210,10 +210,14 @@ own. The generated guns go through one exporter (`dev/tools/build_m40a3.py`,
 its joint's zero: where idle's first frame holds the joint, except the gun's
 own joint, whose zero is `assets/source/spas12/gun.json`'s. A clip config with
 the one-word line `tracks` says the clips are such tracks, and only such a
-model's forced idle is mixed MW2's way. Both conventions are Peace's: MW2's
-converter is not in the executable and was not read. What the executable does
-show is that its keys must be continuous and that nothing aligns one animation
-to another.
+model's forced idle is mixed MW2's way. Both conventions are Peace's. MW2's
+converter is not in the executable, but what it wrote is in every zone file,
+and that has now been read ("Reading MW2's animations", below): every key on
+the side of the one before, and a clip's first key on the side of the joint's
+rotation in its model's own pose. The generated guns' w >= 0 is that rule
+wherever a joint's own pose is no rotation; the SPAS's zero for its gun is
+not. What the executable shows is that its keys must be continuous and that
+nothing aligns one animation to another.
 
 - **The G19 with the tactical knife** (`dev/tools/build_g19.py`). The blade is
   held reversed: its joint is turned over, end for end, from the way its mesh
@@ -258,8 +262,220 @@ to another.
   Y, Y with no sprint, YY from rest, the glide and a sprint still on at the
   second Y go the short way. Only the gun's joint goes round: the hands blend
   the short way and meet it. MW2's own roll is in MW2's `spas12` pullout and
-  its converter's tracks, which are in the game's fastfiles and in no
+  its converter's tracks, which are in the game's zone files and in no
   repository read here; `draw.json` and `gun.json` are where Peace's is tuned.
+  The zero is Peace's invention, not MW2's rule for a first key (next
+  section), so the shape of this roll is provisional until MW2's own SPAS
+  clips are read from the owner's install.
+
+## Reading MW2's animations
+
+Which side of a rotation each key is stored on is data, and MW2's is in its
+zone files (`zone\<language>\*.ff`), not in the executable. Two tools read it:
+
+- `dev/tools/mw2_xanim.py SOURCE COMMAND` reads a `.ff`, an inflated zone or
+  a dump report: `list`, `show CLIP`, `sides CLIP IDLE` (the frames on which
+  CLIP stores a joint on the far side of IDLE's rotation), `mix CLIP IDLE
+  --from FRAME --world JOINT` (MW2's forced idle begun while CLIP shows FRAME:
+  how far each joint turns, alone and in the view model's space), `json`,
+  `rule`, `check`, `mentions` and `catalog`.
+- `dev/tools/mw2_animdump.ps1` is for the owner's machine: it finds the game,
+  inflates its zones and copies out, as the game stores them, every animation
+  and skeleton whose name fits one of `-Names` (`*` is any run of characters;
+  a name with none is the start of a name) into `%TEMP%\mw2_animdump.txt`.
+  The default names are the SPAS (`viewmodel_spas12*`), the view hands, and
+  every tactical knife and knife clip (`viewmodel_*_tac_*`,
+  `viewmodel_*tactical*`, `viewmodel_*knife*`). It also lists, by name only,
+  every view model animation and skeleton in the zones it read (`catalog`),
+  so the next thing to ask it for can be named exactly. The retail game's
+  zones are in no repository; this is the only way its SPAS clips get read.
+  **The report is the game's own data and this repository is public: it is
+  attached to a session and read there, never committed.**
+
+### The format
+
+Layouts are IW4x's (`iw4x/iw4x-client` at `e6fbc4b`: `src/Game/Structs.hpp`,
+and `src/Components/Modules/AssetInterfaces/IXAnimParts.cpp` and `IXModel.cpp`
+for the order things follow in). How keys are packed is read from MW2's own
+decoder in `iw4x.exe`.
+
+- A zone file is 21 bytes of header (`IWffu100`, version 276) and one zlib
+  stream. The inflated zone starts with the 0x28-byte `XFile`, then the asset
+  list at 0x28: the count of script strings, their pointer array at 0x38 and
+  the strings. Joint and note names are numbers into that list.
+- A pointer that is 0xFFFFFFFF means its data follows in the stream. An
+  asset's struct is followed at once by what its pointers name, in the order
+  the loader takes them, with no padding.
+- `XAnimParts` is 88 bytes: `dataByteCount` +4, `dataShortCount` +6,
+  `dataIntCount` +8, `randomDataByteCount` +0xA, `randomDataIntCount` +0xC,
+  `numframes` +0xE (the last frame's number: a clip is `numframes /
+  framerate` long), `flags` +0x10 (bit 0: loops), `boneCount[10]` +0x11,
+  `notifyCount` +0x1B, `randomDataShortCount` +0x20, `indexCount` +0x24,
+  `framerate` +0x28, then ten pointers from +0x30. After it: the name; the
+  joint names (a short each); the notes (8 bytes each); the delta part; then
+  `dataByte`, `dataShort`, `dataInt`, `randomDataShort`, `randomDataByte`,
+  `randomDataInt` and `indices`.
+- The joints come in the order of `boneCount`: no rotation, a rotation about
+  z with keys (2 int16 a key), a full rotation with keys (4), a constant one
+  about z, a constant full one. A keyed track is its key count less one (a
+  short in `dataShort`), its keys' frame numbers and its keys in
+  `randomDataShort`. Then the translations, each naming its joint with a
+  byte: keyed in bytes or shorts over a box of two float triples, constant,
+  or none.
+- The decoder is 0x656970 for clips of up to 255 frames, whose frame numbers
+  are bytes in `dataByte`, and 0x657B20 for longer ones: there a track of
+  fewer than 0x40 keys has its frame numbers as shorts in `dataShort`
+  (0x657CE8), and a longer one a coarse table there, `((size - 1) >> 8) + 2`
+  shorts, and its frame numbers in `indices` (0x657D30). The key lookup is
+  0x654240 / 0x654320 and the translation 0x653FB0. A component is an int16
+  over 32767 (the double at 0x719BB8), and the value between two keys is a
+  straight line between them with no test of which of q and -q either is.
+- `XModel` is 304 bytes: `numBones` +4, `numRootBones` +5, then pointers from
+  +36. After it: the name, the joint names, each joint's distance back to its
+  parent (a byte, the roots having none), its rotation from its parent (4
+  int16) and its offset (3 floats).
+
+The reader was checked on IW4x's own public zone, `zone/patch/iw4x_patch_mp.ff`
+in `iw4x/iw4x-rawfiles` at `222ced6` (sha256 `74eeeb32...1901`), which is in
+this format and holds 225 animations and 56 models: the view hands' skeleton
+and whole sets of view model clips for the guns IW4x adds (AK-47, AK-74u,
+M40A3, Dragunov, Beretta 393, the Desert Eagle with and without the tactical
+knife, akimbo pairs, and a Black Ops 2 Peacekeeper it converted itself).
+`check` decodes all 593 copies with nothing left over in any buffer, and 551
+of them end exactly where the next asset begins. The SPAS is not in it.
+
+### What the converter does
+
+`mw2_xanim.py iw4x_patch_mp.ff rule`:
+
+- 87,084 pairs of keys follow one another in a track; none is on opposite
+  sides. A track never flips.
+- The first key is not "w >= 0": 119 first keys have w below 0.
+- The first key is on the side of the joint's rotation in its model's own
+  pose: 10,746 on that side, 3 on the other, 10 within 0.02 of neither. The
+  three are the Peacekeeper's sprint clips, the one gun here whose clips IW's
+  converter did not write.
+
+So two clips can only disagree where a joint is turned far enough from its
+model's pose, or travels far enough inside one clip. Of the 77 pullout,
+putaway and sprint clips there that have an idle to hold them against, 13
+store some joint on the far side of that idle on some frame: the Desert
+Eagle's tactical knife pullout (the knife, frames 0 to 4; below); the plain
+Desert Eagle's three sprint clips (the same joint, in the clips of the gun
+without the knife); akimbo sets (the UMP45's left-hand sprint clips hold the
+right hand's `tag_weapon_right` and shoulder there throughout, its right-hand
+sprint loop the right shoulder for 3 frames, the Beretta's left-hand sprint
+entry and loop a thumb joint); and the Peacekeeper's three sprint clips. No
+pullout or putaway of a single gun has any but the knife's.
+
+### The view hands
+
+`viewmodel_base_viewhands` has 66 joints: `tag_origin` > `tag_view` >
+`tag_ads` > `tag_torso`, and under `tag_torso` the two shoulders and
+`tag_weapon`. A gun's model has one root, `j_gun`. The clips move the gun
+with `tag_weapon` alone: they leave `j_gun` with no rotation and no offset,
+and nothing above `tag_weapon` turns in a pullout (the reading here is that
+the gun's root hangs on `tag_weapon`; MW2's code for that was not re-read).
+So the gun does not ride a hand, and a turn of the gun is a turn of
+`tag_weapon`, which is no rotation in its model's own pose: its first key in
+every clip has w >= 0.
+
+### The gun's own joint is never on the far side at the start of a raise
+
+Every gun's ordinary idle there holds `tag_weapon` at no rotation: the AK-47,
+AK-74u, Dragunov, M40A3, Desert Eagle and Peacekeeper store none, the
+tactical knife Desert Eagle's keys start at none and the Beretta 393's is a
+fifth of a degree. (The akimbo idles and the AK-47's grenade launcher idle
+hold it 8 to 15 degrees over.) With the converter's rule that makes a
+pullout's first key, whose w is 0 or more, a key on idle's side, always. In
+the 27 pullouts there w starts between +0.63 and +0.98 and never goes below
++0.63 anywhere in a clip: the gun comes up 25 to 102 degrees from where idle
+holds it and never gets near a half turn from it.
+
+| pullout | gun from idle on frame 0 | most in the clip | forced idle from frame 0 / 2 / 5 / 10 turns it |
+| --- | --- | --- | --- |
+| AK-47, AK-74u | 84 | 90 | 89 / 98 / 95 / 61 |
+| M40A3 | 69 | 77 | 98 / 112 / 136 / 102 |
+| Dragunov | 72 | 85 | 82 / 83 / 83 / 86 |
+| Desert Eagle | 79 | 83 | 85 / 91 / 94 / 84 |
+| Desert Eagle, tactical knife | 50 | 66 | 67 / 66 / 68 / 65 |
+| Beretta 393 | 79 | 79 | 85 / 85 / 83 / 72 |
+| AK-47, quick | 46 | 68 | 114 / 103 / 69 / 63 |
+| M40A3, quick | 52 | 52 | 52 / 51 / 44 / 21 |
+
+So in MW2 a forced idle out of a raise kept through a sprint holster turns
+each of these guns the short way: by about how far the pullout still has it
+from idle, more where the pullout's own path bends (it plays on while idle
+takes the weight), 21 to 136 degrees in half a second, more the earlier it
+starts. That is the same mix as the long way round; only the stored side
+differs, and for a gun's own joint MW2's is idle's. Unless MW2's SPAS clips
+break the pattern of every gun read here, MW2's barrel roll is this, out of
+a pullout that starts far over, and not a joint on the far side. Peace's
+SPAS gets its roll from a zero of its own that puts the gun's joint on the
+far side for the whole early raise (about 300 degrees round); by this
+evidence that is the wrong kind, and it is to be rebuilt from MW2's own
+pullout once that is read.
+
+### MW2's own long way round: the tactical knife's pullout
+
+`viewmodel_desert_eagle_tac_pullout` (29 frames at 30) against
+`viewmodel_desert_eagle_tac_idle`: the knife's joint, `tag_knife`, is stored
+on the far side of idle for frames 0 to 4 (a dot of -0.19 on frame 0, 0 at
+frame 5, +1.00 at the end), and nothing else is. MW2's forced idle begun
+there (`mix --from`) turns the blade the long way, less the later it starts:
+
+| forced idle from frame | stored dot | the short way | turned |
+| --- | --- | --- | --- |
+| 0 | -0.19 | 157 | 209 |
+| 2 | -0.21 | 155 | 206 |
+| 4 | -0.09 | 169 | 193 |
+| 5 | +0.00 | 180 | 183 |
+| 8 | +0.29 | 147 | 152 |
+| 12 | +0.61 | 105 | 113 |
+| 20 | +0.94 | 39 | 46 |
+
+So the long way round is in MW2's own data, at the start of a raise, and
+bigger the earlier: for a knife's joint, not for a gun's. Its sprint clips,
+putaway, shot and reloads store nothing on the far side of idle. Peace's G19
+puts its knife on the far side in the raise, the sprint loop and the sprint
+exit, which is more than this data shows.
+
+### What is still unread
+
+MW2's SPAS clips: `viewmodel_spas12_HB_idle`, `_HB_pullout` (the raise and
+the first raise), `_HB_putaway`, `_HB_pullout_quick`, `_HB_putaway_quick`,
+`_HB_sprint_in`, `_HB_sprint_loop`, `_HB_sprint_out`, `_HB_fire`,
+`_HB_rechamber`, `_HB_reload_in`, `_HB_reload_loop`, `_HB_reload_out`,
+`viewmodel_spas12_ADS_up` and `_ADS_down` (names from IW4x's `spas12_fmj_mp`),
+and the model `viewmodel_spas12`. They say how far over the SPAS's pullout
+starts, about which axis, and how it comes home: the roll's whole shape. From
+the owner's machine:
+
+```
+powershell -ExecutionPolicy Bypass -File dev\tools\mw2_animdump.ps1
+```
+
+then `python3 dev/tools/mw2_xanim.py mw2_animdump.txt list`, `sides
+viewmodel_spas12_HB_pullout viewmodel_spas12_HB_idle` and `mix ... --from 2
+--world tag_weapon`.
+
+The dump's work is C# inside the script (PowerShell 5.1 builds it, C# 5). It
+was built with mono and run on the public zone: the same report at four
+window sizes, so assets that straddle a window are whole; the reader decodes
+its report to the same JSON, byte for byte, as it decodes the zone itself;
+its list of names is the zone's own (236); a game folder is found by the
+drive search, and both forms of Steam's library file are read. The registry
+lookups and the few lines of PowerShell around the C# were not run in this
+environment, which is not Windows and has no PowerShell. The report is a line of
+sizes, a deflated stream of records in base64 (`Z` a zone's name and script
+strings, `A` an asset's bytes with its place, `C` the names of every view
+model animation and skeleton, `N` the log) and `END`; it holds zone file
+names and game data only, no path and nothing of the machine. A name it finds
+in no animation or model it knows is copied with what surrounds it
+(`mentions`: a weapon's list of its clips is one), so a layout that differs
+in the retail zones can still be read from one run. The first name is the one
+that must be found: the zones every multiplayer map loads are always read,
+and the rest only until that name has given an animation.
 
 ## Tests
 

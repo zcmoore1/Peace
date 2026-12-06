@@ -83,6 +83,17 @@ proof of what MW2 does. **Permanent rule: absolutely no copying iw4L unless
 the owner explicitly instructs it.** Do not read it, cite it or use it as a
 source for MW2 behaviour; the owner rejects it.
 
+MW2's animations are data, not code: every clip's keys, which of q and -q each
+is stored as, and the skeletons are in the game's zone files
+(`zone\<language>\*.ff`), not in the executable. `dev/tools/mw2_animdump.ps1`
+copies them out of the owner's own install and `dev/tools/mw2_xanim.py` reads
+that report, or a `.ff`, and works out MW2's mix of any two clips
+(`dev/MW2_VIEWMODEL_ANIM.md`, "Reading MW2's animations"). What has been read
+so far is IW4x's public zone, which holds the Desert Eagle's clips under
+MW2's own names (with and without the tactical knife) and CoD4's guns, but
+not the SPAS. The report is the game's data and this repository is public:
+read it in a session, never commit it.
+
 ## Design invariants — do not violate
 
 - **Words (owner's rule).** Say "command" for one run of Pmove: the user
@@ -214,7 +225,18 @@ source for MW2 behaviour; the owner rejects it.
   knife, roll or flip state, a turn weight, extra turn
   poses or a weapon id to cgame for any of it; a gun's turns are its clips.
   `weapon_pose_test.c`'s `TestKnifeTracks` and `TestGunTracks` press only the
-  buttons.
+  buttons. The SPAS's zero, and so the long way round its gun goes, is Peace's
+  invention and provisional. MW2's converter, read since from its own data,
+  puts a clip's first key on the side of the joint's rotation in its model's
+  own pose, and the joint that carries the gun (`tag_weapon`) has none: in
+  every pullout read the gun starts 25 to 102 degrees from idle on idle's
+  side, and MW2's forced idle turns it the short way, 21 to 136 degrees, more
+  the earlier. MW2's own long way round is a knife's (the Desert Eagle's
+  tactical knife pullout, frames 0 to 4, about 200 degrees). So MW2's barrel
+  roll is most likely the short way out of a pullout that starts far over;
+  rebuild `draw.json` and drop `gun.json`'s zero from MW2's
+  `viewmodel_spas12_HB_pullout` once the owner's install has been read, and
+  do not tune the present roll further before that.
 - **Base-action releases preserve the last picture.** Fire/bolt/reload completion
   and interruption into a holster use a 100ms pose release in native and
   frame-only rendering. It never overlays a forced idle with a second
@@ -1715,7 +1737,8 @@ source for MW2 behaviour; the owner rejects it.
   crossfade of the released source is the fallback for a model without poses. The full authored clip coverage currently belongs to SPAS;
   legacy placeholder weapons still need their own animation assets.
 - Known SPAS gaps: the draw is authored from idle's hold, not MW2's pullout
-  (which is in MW2's fastfiles, unread); the drop is the draw reversed
+  (which is in MW2's zone files; `dev/tools/mw2_animdump.ps1` copies it out of
+  the owner's install, not yet run); the drop is the draw reversed
   (resampled with ease-out progress `f*(2-f)` so a quick YY moves at once),
   and hands still use a flat placeholder.
   The source mesh references missing `mw2_spas12.bmp`/`v_hands.bmp` atlases;

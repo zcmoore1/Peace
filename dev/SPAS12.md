@@ -96,9 +96,15 @@
   place of the pack's `draw.smd`: the gun and both hands, as idle holds them,
   come up from below the view muzzle-up, tip forward, and roll upright last,
   over the **1075ms**. Some of the gun is in view on every frame. MW2's own
-  pullout is in its fastfiles and was not read; this one is tuned in
-  `draw.json` (where the gun starts, and when each part of the move happens)
-  and `gun.json` (which side of idle a clip is stored on).
+  pullout (`viewmodel_spas12_HB_pullout`) is in the game's zone files and has
+  not been read yet: `dev/tools/mw2_animdump.ps1` copies it out of the owner's
+  install and `dev/tools/mw2_xanim.py` reads it. Until then this one is tuned
+  in `draw.json` (where the gun starts, and when each part of the move
+  happens) and `gun.json` (which side of idle a clip is stored on). That
+  zero is Peace's invention: in every MW2-format pullout read so far the
+  gun's own joint is on idle's side, so the roll's present shape, the long
+  way round, is provisional (`dev/MW2_VIEWMODEL_ANIM.md`, "Reading MW2's
+  animations").
 - The synthetic holster still follows the draw backwards, but samples that
   path with ease-out progress `f*(2-f)`. This gives the start of a quick YY
   noticeable movement instead of lingering in the draw's near-still final

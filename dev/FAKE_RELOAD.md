@@ -43,8 +43,8 @@ scripts do every one of these with `+usereload`.
   bolt, press X exactly a frame before the command the pump or bolt closes on
   (C), then Y so that it is first seen on the command the reload's first round
   would come on, the action's delay early (D): 151ms after C on the SPAS (19,
-  10 and 5 commands at 125, 62 and 30 fps; about half that with Sleight of
-  Hand), 1199ms on the M300. The next gun is up at once, the pump or bolt is
+  10 and 5 commands at 125, 62 and 30 fps; about half that with Muscle
+  Memory), 1199ms on the M300. The next gun is up at once, the pump or bolt is
   done, and nothing is loaded. Press the trigger as the pump ends (E, 18ms
   after C on the SPAS; where C and E are one command, on the command after,
   as MW2 fires nothing on it) and your screen also fires a shot the server

@@ -31,14 +31,26 @@ The editor uses a private draft. Back from a changed loadout asks whether to
 Selecting or editing a class never refills the current life's ammo.
 
 Melee is always a button action. It is not selectable as a primary/secondary.
-Each of the three perk slots can select **None**, **Quick Reload**, **9 Lives**,
+Each of the three perk slots can select **None**, **Muscle Memory**, **9 Lives**,
 **Inaudible**, **Second Nature**, or **Lightweight**. Perks must
 be distinct; choose any three of the five, or leave slots empty. Existing presets
 are unchanged.
 
-- Quick Reload halves authored reload segments and their notetrack timestamps
-  together. The predicted animation and server ammo events stay aligned. It does
-  not speed up firing/bolting, swapping, first draw, equipment or pickup holds.
+- Muscle Memory is MW2's Sleight of Hand with its Pro. It was Quick Reload,
+  and keeps that perk's saved ID, so existing classes keep it.
+  - Its reload halves authored reload segments and their notetrack timestamps
+    together. The predicted animation and server ammo events stay aligned. It
+    does not speed up firing/bolting, swapping, first draw, equipment or pickup
+    holds.
+  - Its aim is Sleight of Hand Pro (`specialty_quickdraw`): aiming in and
+    aiming out both take the sight's time divided by 1.5 (MW2's
+    `perk_quickDrawSpeedScale`), so the SPAS takes 133 ms each way, the M300
+    267 ms in and 400 ms out, and the M16 rifle 167 ms each way. The gun, the
+    FOV, the mouse, the scope, the pad's turn rate and the view kick follow
+    the one aim clock. Gameplay does not read that clock, so the aim flag,
+    movement, spread and the knife rule are unchanged, where MW2's read its
+    fraction (`dev/MW2_DIFFERENCES.md`, "Gameplay ADS fraction"). The
+    catalog's `adsSpeedScale` is the value.
 - 9 Lives prevents server-applied landing damage. It does not change
   gravity, landing movement, camera feedback, or protection from other damage.
 - Inaudible suppresses running, metal, wading and swimming footstep
@@ -430,5 +442,6 @@ Existing reload, sight and ladder regressions are separate CI gates.
 Manual checks: reopen a saved class; select it while partially empty and verify
 ammo is unchanged until respawn; YY while ready, during raise, and before/after
 reload insertion; tap and hold melee/equipment; repeat with a controller.
-`peacedump` includes active perks, base speed, movement scale, effective reload
-note times and the action type/fired latch/held buttons for diagnosis.
+`peacedump` includes active perks, the aim clock and its speed (x1.50 with
+Muscle Memory), base speed, movement scale, effective reload note times and the
+action type/fired latch/held buttons for diagnosis.

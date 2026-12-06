@@ -26,10 +26,11 @@ NODES = [
     ('tag_flash', 0, (10, 0, .8)),
     ('selector', 0, LEVER),
 ]
-# The glove and blade share a wrist. The blade points along the barrel (+X).
+# The left forearm crosses under the pistol. The blade sits on the player's
+# right (-Y) and points forward along the barrel (+X).
 ELBOW = (-5.3, 10.5, -5.9)
-GRIP = (-2.2, 1.65, -4.15)
-WRIST = (-2.9, 2.75, -4.42)
+GRIP = (.9, -3.6, -4.15)
+WRIST = (.2, -2.5, -4.42)
 KNIFE_NODES = NODES + [
     ('support_arm', 0, ELBOW),
     ('support_wrist', len(NODES), art.sub(WRIST, ELBOW)),
@@ -44,7 +45,7 @@ def tactical_knife(m):
     arm, wrist_joint = len(NODES), len(NODES) + 1
     m.rod('fabric', (-9, 16, -7), ELBOW, 1.65, 1.38, sides=12)
     m.rod('fabric', ELBOW, WRIST, 1.45, .86, joint=arm, sides=12)
-    m.rod('stock', (-3.25, 3.2, -4.55), WRIST, 1.04, .94, joint=arm)
+    m.rod('stock', art.add(WRIST, (-.35, .65, -.13)), WRIST, 1.04, .94, joint=arm)
     m.rod('rubber', WRIST, GRIP, .93, .90, joint=wrist_joint)
     # The fingers wrap across the handle, with the pinky on the blade side.
     def grip_point(x, y, z):

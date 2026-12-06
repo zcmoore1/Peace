@@ -137,14 +137,16 @@ jobs:
       - name: Compile and check every map in mapping/src
         run: python3 mapping/tools/peacemap.py ci
 
-      # The movement graph's timings on the starter (ci has compiled it): every
-      # route replayed to its end, running and sprinting, and the picture.
-      - name: S&D timings of peace_sd_starter
+      # The movement graph's timings on the S&D maps (ci has compiled them):
+      # every route replayed to its end, running and sprinting, and the picture.
+      - name: S&D timings of peace_sd_starter and peace_sd_kilnyard
         run: |
-          python3 mapping/tools/peacemap.py timings mapping/src/peace_sd_starter.map --gametype sd --json "$RUNNER_TEMP/timings.json" | tee "$RUNNER_TEMP/timings.log"
-          grep -q '^timings: PASS' "$RUNNER_TEMP/timings.log"
-          if grep -q '^note: the replay of' "$RUNNER_TEMP/timings.log"; then exit 1; fi
-          test -s mapping/src/peace_sd_starter_timings.png
+          for map in peace_sd_starter peace_sd_kilnyard; do
+            python3 mapping/tools/peacemap.py timings "mapping/src/$map.map" --gametype sd --json "$RUNNER_TEMP/$map-timings.json" | tee "$RUNNER_TEMP/$map-timings.log"
+            grep -q '^timings: PASS' "$RUNNER_TEMP/$map-timings.log"
+            if grep -q '^note: the replay of' "$RUNNER_TEMP/$map-timings.log"; then exit 1; fi
+            test -s "mapping/src/${map}_timings.png"
+          done
 
       # The dedicated server and the native game module only: no client,
       # renderers, cgame, ui or QVMs. peace_assets copies assets/baseq3 beside
@@ -154,15 +156,17 @@ jobs:
           cmake -S . -B out/build/maps-server -DCMAKE_BUILD_TYPE=Release -DBUILD_CLIENT=OFF -DBUILD_SERVER=ON -DBUILD_GAME_LIBRARIES=ON -DBUILD_GAME_QVMS=OFF
           cmake --build out/build/maps-server --parallel "$(nproc)" --target ioq3ded qagame_baseq3 peace_assets
 
-      # S&D (g_gametype 8) on the starter, with two training dummies, for
+      # S&D (g_gametype 8) on each S&D map, with two training dummies, for
       # fifteen seconds; peacemap scans the server log for map-load and S&D
       # problems (a dropped map, no or a freed bomb site, an item freed in
       # solid, a crash). It passes a map that only warns (a dummy that never
-      # entered, an entity the game frees); the starter is held to none.
-      - name: The S&D server accepts peace_sd_starter
+      # entered, an entity the game frees); the bundled maps are held to none.
+      - name: The S&D server accepts peace_sd_starter and peace_sd_kilnyard
         run: |
-          python3 mapping/tools/peacemap.py test mapping/src/peace_sd_starter.map --gametype sd --dedicated | tee "$RUNNER_TEMP/sd-test.log"
-          grep -q '^test: PASS (0 warnings)' "$RUNNER_TEMP/sd-test.log"
+          for map in peace_sd_starter peace_sd_kilnyard; do
+            python3 mapping/tools/peacemap.py test "mapping/src/$map.map" --gametype sd --dedicated | tee "$RUNNER_TEMP/$map-sd-test.log"
+            grep -q '^test: PASS (0 warnings)' "$RUNNER_TEMP/$map-sd-test.log"
+          done
 
       - name: Keep the compiled maps of a failed run
         if: failure()

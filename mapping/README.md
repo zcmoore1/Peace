@@ -131,9 +131,9 @@ the numbers in Help > Peace mapping guide):
 Textures: `common/` holds the tool shaders (caulk, clip, weapclip, nodraw,
 trigger, hint/skip, origin, areaportal, nodrop, ladderclip); the guide's
 table says what each does. `peace_dev/` holds placeholder materials: floor,
-wall, ceiling, crate, trim, ladder, site_a, site_b, and sky. `peace_dev/sky`
-seals the map and lights it with a sun. All of them are drawn by
-`tools/make_textures.py` (`--check` verifies them).
+wall, ceiling, crate, trim, ladder, site_a, site_b, brick, concrete, metal,
+clay, and sky. `peace_dev/sky` seals the map and lights it with a sun. All of
+them are drawn by `tools/make_textures.py` (`--check` verifies them).
 
 ## The Build menu
 
@@ -297,7 +297,7 @@ to do).
 
 ## The bundled maps
 
-`mapping/src` holds three maps, all written by `tools/mapgen.py`.
+`mapping/src` holds four maps, all written by `tools/mapgen.py`.
 `tools/make_levelshot.py` draws their pictures. Run both with `--check` to
 verify them, or without it to regenerate. mapgen validates every map against
 the game's sizes and refuses to write any with problems. It also refuses to
@@ -306,6 +306,14 @@ overwrite a map edited in Radiant, unless you pass `--force`.
 - `peace_sd_starter`: the S&D starter. Attackers start in the south and
   defenders in the north. It has sites A (open yard) and B (roofed), a
   three-lane middle wall, and a tower with a checked ladder.
+- `peace_sd_kilnyard` ("Kilnyard"): a full-size S&D map (4064 square) in
+  brick, concrete, metal and clay. Three lanes: the west lane to site A, a
+  roofed drying shed with a window onto its pad; mid through two dog-leg
+  tunnels or over the kiln's roof to a plaza with links to both sites; the
+  east lane to site B, an open loading dock. Timed with `peacemap timings`
+  (sprinting, from the fastest start): attackers reach A in 15.4 s and B in
+  15.3 s, defenders 5.9 s sooner at each; the defenders rotate between the
+  sites in 12 s. No start sees another. It also plays FFA and TDM.
 - `dm_outpost`: a small FFA/TDM arena with Peace guns.
 - `box2guns`: the minimal weapon-test room, with a rocket launcher and a
   railgun. Its two lint warnings are expected: those guns' models are retail
@@ -341,9 +349,9 @@ and server code, on pull requests, and by hand. It runs:
 - the four generators' `--check`;
 - q3map2 built from NRC 20260114 (cached);
 - `peacemap.py ci`;
-- `peacemap.py timings` on `peace_sd_starter`, every route replayed to its
-  end;
-- the dedicated S&D load check of `peace_sd_starter`, which must give
+- `peacemap.py timings` on `peace_sd_starter` and `peace_sd_kilnyard`, every
+  route replayed to its end;
+- the dedicated S&D load check of both, which must give
   `test: PASS (0 warnings)`.
 
 To run the same locally:
@@ -355,6 +363,8 @@ To run the same locally:
     python3 mapping/tools/peacemap.py ci
     python3 mapping/tools/peacemap.py timings mapping/src/peace_sd_starter.map --gametype sd
     python3 mapping/tools/peacemap.py test mapping/src/peace_sd_starter.map --gametype sd --dedicated
+    python3 mapping/tools/peacemap.py timings mapping/src/peace_sd_kilnyard.map --gametype sd
+    python3 mapping/tools/peacemap.py test mapping/src/peace_sd_kilnyard.map --gametype sd --dedicated
 
 `ci` leaves the compiled `.bsp` files in `mapping/src` (gitignored).
 

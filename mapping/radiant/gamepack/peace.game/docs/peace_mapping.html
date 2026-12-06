@@ -59,7 +59,7 @@
 <tr><td><code>common/nodrop</code></td><td>Items dropped inside vanish; a dropped S&amp;D bomb goes back to a site.</td><td><span class="ref">nodraw nolightmap nonsolid trans nomarks nodrop</span></td></tr>
 <tr><td><code>common/ladderclip</code></td><td>An invisible ladder: on the ONE face the player climbs; give the brush&#x27;s other faces common/clip.</td><td><span class="ref">nodraw nolightmap nonsolid trans nomarks noimpact playerclip ladder</span></td></tr>
 </table>
-<p>The dev materials (<code>peace_dev/</code>: floor, wall, ceiling, crate, trim, ladder, sky, site_a, site_b) are placeholders. <code>peace_dev/sky</code> seals the map like a wall and lights it with a sun, so outdoor maps need no light entities.</p>
+<p>The dev materials (<code>peace_dev/</code>: floor, wall, ceiling, crate, trim, ladder, sky, site_a, site_b, brick, concrete, metal, clay) are placeholders. <code>peace_dev/sky</code> seals the map like a wall and lights it with a sun, so outdoor maps need no light entities.</p>
 <h2>S&amp;D timings</h2>
 <p>The checker lays a grid of 32 units over the floor (one spot per floor height in each cell, found every 8 units, so a gap of 38 is the narrowest it sees) and joins neighbouring spots where Peace's real player movement gets from one to the other: running at 190, forward held and facing the next spot, up stairs, slopes and ladders, down drops (one way) and onto ledges with one jump. The times along it are each side's earliest arrival. Each route is then run again in one go from a standing start, running and sprinting the way a player does (pressed again as soon as the meter allows). <span class="ref">mapping/check/navgraph.c:466</span></p>
 <ul>

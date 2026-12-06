@@ -161,3 +161,59 @@ textures/peace_dev/sky
 		rgbGen identityLighting
 	}
 }
+
+textures/peace_dev/brick
+{
+	qer_editorimage textures/peace_dev/brick.tga
+	{
+		map $lightmap
+		rgbGen identity
+	}
+	{
+		map textures/peace_dev/brick.tga
+		blendFunc GL_DST_COLOR GL_ZERO
+		rgbGen identity
+	}
+}
+
+textures/peace_dev/concrete
+{
+	qer_editorimage textures/peace_dev/concrete.tga
+	{
+		map $lightmap
+		rgbGen identity
+	}
+	{
+		map textures/peace_dev/concrete.tga
+		blendFunc GL_DST_COLOR GL_ZERO
+		rgbGen identity
+	}
+}
+
+textures/peace_dev/metal
+{
+	qer_editorimage textures/peace_dev/metal.tga
+	{
+		map $lightmap
+		rgbGen identity
+	}
+	{
+		map textures/peace_dev/metal.tga
+		blendFunc GL_DST_COLOR GL_ZERO
+		rgbGen identity
+	}
+}
+
+textures/peace_dev/clay
+{
+	qer_editorimage textures/peace_dev/clay.tga
+	{
+		map $lightmap
+		rgbGen identity
+	}
+	{
+		map textures/peace_dev/clay.tga
+		blendFunc GL_DST_COLOR GL_ZERO
+		rgbGen identity
+	}
+}

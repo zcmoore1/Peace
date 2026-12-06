@@ -1431,7 +1431,7 @@ def guide_html(m, classes):
     for name, use in TOOLS:
         row("<code>common/%s</code>" % name, e(use), '<span class="ref">%s</span>' % e(" ".join(common["textures/common/" + name])))
     p.append("\n".join(rows) + "\n</table>\n<p>The dev materials (<code>peace_dev/</code>: floor, wall, ceiling, "
-             "crate, trim, ladder, sky, site_a, site_b) are placeholders. <code>peace_dev/sky</code> seals the map "
+             "crate, trim, ladder, sky, site_a, site_b, brick, concrete, metal, clay) are placeholders. <code>peace_dev/sky</code> seals the map "
              "like a wall and lights it with a sun, so outdoor maps need no light entities.</p>\n")
 
     p.append("<h2>S&amp;D timings</h2>\n<p>The checker lays a grid of %d units over the floor (one spot per "

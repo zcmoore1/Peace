@@ -505,6 +505,132 @@ def sky_image():
     return img
 
 
+# Kilnyard's four new dev materials, written to drop into
+# mapping/tools/make_textures.py (it uses that file's Image, hexrgb, mix,
+# clamp8, hash32, grain and value_noise_layer, and keeps to its rules:
+# integers and IEEE + - * / only, an integer hash for "randomness", 128 x 128
+# tiles that repeat seamlessly; at Radiant's 0.5 scale a tile is 64 units).
+
+
+def brick_image():
+    """Kiln brick: running bond, bricks 32 x 16 px (16 x 8 units), 2-px warm
+    grey mortar, each brick its own shade, one in nine a dark clinker."""
+    S = 128
+    mortar = hexrgb("#b3a088")
+    red, clinker = hexrgb("#8c4a33"), hexrgb("#68352a")
+    img = Image(S, S, mortar)
+    for row in range(S // 16):
+        y0 = row * 16
+        off = 16 if row % 2 else 0
+        for k in range(-1, S // 32 + 1):
+            x0 = k * 32 + off
+            h = hash32(k % (S // 32), row, 51)
+            base = clinker if h % 9 == 0 else red
+            d = h % 15 - 7
+            col = tuple(clamp8(v + d) for v in base)
+            for y in range(y0 + 2, y0 + 16):
+                for x in range(x0 + 2, x0 + 32):
+                    if 0 <= x < S:
+                        img.set(x, y, col)
+    # a lighter top edge on each brick and a darker bottom one
+    for row in range(S // 16):
+        y0 = row * 16
+        for x in range(S):
+            if img.get(x, y0 + 2) != mortar:
+                img.set(x, y0 + 2, tuple(clamp8(v + 14) for v in img.get(x, y0 + 2)))
+            if img.get(x, y0 + 15) != mortar:
+                img.set(x, y0 + 15, tuple(clamp8(v - 14) for v in img.get(x, y0 + 15)))
+    grain(img, 53, 4)
+    return img
+
+
+def concrete_image():
+    """Poured concrete: pale warm grey 64-px slabs (32 units) with 2-px
+    joints, each slab its own tint, dark pores and light specks."""
+    S = 128
+    base, joint = hexrgb("#a29e95"), hexrgb("#7b776f")
+    img = Image(S, S, base)
+    for sy in range(2):
+        for sx in range(2):
+            d = hash32(sx, sy, 61) % 9 - 4
+            img.rect(sx * 64, sy * 64, sx * 64 + 64, sy * 64 + 64,
+                     tuple(clamp8(v + d) for v in base))
+    for y in range(S):
+        for x in range(S):
+            h = hash32(x, y, 67)
+            if h % 41 == 0:
+                img.blend(x, y, hexrgb("#6f6b64"), 150)
+            elif h % 59 == 1:
+                img.blend(x, y, hexrgb("#c8c4bb"), 150)
+    for p in (0, 64):
+        img.rect(p, 0, p + 2, S, joint)
+        img.rect(0, p, S, p + 2, joint)
+    grain(img, 71, 3)
+    return img
+
+
+def metal_image():
+    """Corrugated steel sheet, blue-grey: a vertical rib every 16 px
+    (8 units), lit crest, shaded trough, a lapped seam with rivets at the
+    tile's top edge."""
+    S = 128
+    crest, flank, trough = hexrgb("#8a97a4"), hexrgb("#68757f"), hexrgb("#4a545e")
+    img = Image(S, S, flank)
+    for x in range(S):
+        p = x % 16
+        col = crest if p < 3 else trough if 8 <= p < 12 else flank
+        if p == 3:
+            col = mix(crest, flank, 1, 1)       # bevels between the bands
+        elif p in (7, 12):
+            col = mix(trough, flank, 1, 1)
+        for y in range(S):
+            img.set(x, y, col)
+    img.rect(0, 0, S, 3, hexrgb("#3c444c"))
+    img.rect(0, 3, S, 4, hexrgb("#9aa6b2"))
+    for x in range(6, S, 16):
+        img.rect(x, 7, x + 3, 10, hexrgb("#b3bdc7"))
+        img.rect(x + 1, 10, x + 3, 11, hexrgb("#3c444c"))
+    for y in range(S):
+        for x in range(S):
+            if hash32(x // 4, y // 4, 83) % 23 == 0:       # a little weathering
+                img.blend(x, y, hexrgb("#7d6a55"), 40)
+    grain(img, 89, 2)
+    return img
+
+
+def clay_image():
+    """Packed clay ground for the yards: ochre earth in soft blotches from
+    seamless value noise, with small dark and light pebbles."""
+    S = 128
+    dark, light = hexrgb("#8e623e"), hexrgb("#b88957")
+    layers = [(value_noise_layer(S, 4, 401), 0.55), (value_noise_layer(S, 8, 409), 0.3),
+              (value_noise_layer(S, 16, 419), 0.15)]
+    img = Image(S, S, dark)
+    for y in range(S):
+        for x in range(S):
+            k = y * S + x
+            n = 0.0
+            for layer, a in layers:
+                n += layer[k] * a
+            img.set(x, y, tuple(int(dark[c] + (light[c] - dark[c]) * n + 0.5) for c in range(3)))
+    for i in range(40):
+        h = hash32(i, 431)
+        x, y = h % S, (h >> 8) % S
+        col = hexrgb("#6a4a30") if (h >> 16) % 2 else hexrgb("#cfae80")
+        for dy in range(2):
+            for dx in range(2 + (h >> 20) % 2):
+                img.set((x + dx) % S, (y + dy) % S, col)
+    grain(img, 433, 3)
+    return img
+
+
+# appended to DEV in make_textures.py:
+#   "brick":    brick_image,
+#   "concrete": concrete_image,
+#   "metal":    metal_image,
+#   "clay":     clay_image,
+
+
 SITE_COLOURS = {"a": "#f78c1f", "b": "#26bfd9"}   # peace_sd's A orange, B cyan
 
 
@@ -545,6 +671,10 @@ DEV = {
     "sky":     sky_image,
     "site_a":  lambda: site_image("a"),
     "site_b":  lambda: site_image("b"),
+    "brick":    brick_image,
+    "concrete": concrete_image,
+    "metal":    metal_image,
+    "clay":     clay_image,
 }
 
 

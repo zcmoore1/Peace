@@ -94,13 +94,17 @@ FONT = {
     "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
     "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
     "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    "I": [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
     "K": ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    "N": ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
     "O": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
     "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
     "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
     "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
     "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
     "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
     "&": [".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"],
     " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
 }
@@ -250,6 +254,9 @@ def map_plan(build, title, w=W, h=H):
     def shaders(b):
         return set(s.shader for s in b.sides.values())
 
+    # tool brushes (hint planes, clip) draw nothing in the game: none in the plan
+    brushes = [b for b in brushes if not all(n.startswith("common/") for n in shaders(b))]
+
     sites = dict((int(e.get("site", "0")), e) for e in m.entities
                  if e["classname"] == "peace_bombsite")
     # standing brushes, lowest first; a site pad glows in its site's colour
@@ -366,10 +373,15 @@ def outpost_plan(w=W, h=H):
     return map_plan("build_outpost", "OUTPOST", w, h)
 
 
+def kilnyard_plan(w=W, h=H):
+    return map_plan("build_sd_kilnyard", "KILNYARD", w, h)
+
+
 SHOTS = {
     "box2guns": watermelon,
     "dm_outpost": outpost_plan,
     "peace_sd_starter": starter_plan,
+    "peace_sd_kilnyard": kilnyard_plan,
 }
 
 

@@ -351,6 +351,7 @@ def metrics():
         sprint_min=num(BG, "BG_SPRINT_MIN_TIME"),
         nav_grid=num(NAV, "NAV_GRID_DEFAULT"), nav_sub=num(NAV, "NAV_SUB"),
         nav_trap=num(NAV, "NAV_TRAP_MIN"), nav_marker=num(NAV, "NAV_MARKER_FLOOR"),
+        nav_gap=num(NAV, "NAV_GAP_REACH"),
         ladder_reach=num(BG, "BG_LADDER_REACH"), ladder_speed=num(BG, "BG_LADDER_SPEED"),
         ladder_nz=V(PMOVE, r"fabs\(\s*trace\.plane\.normal\[2\]\s*\)\s*<\s*([0-9.]+)f"),
         sites=num(BG, "SND_MAX_SITES"),
@@ -999,9 +1000,9 @@ def build(m):
               Key("angle", "Yaw", "angle", "Used by checker markers (below).")],
         notes=["Ladder check: an info_null with a targetname starting check_ladder, set just above the floor "
                "in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.",
-               "Timing marker: an info_null with a targetname timing_<label> (for example timing_mid), set just "
-               "above the floor, is a place the S&D timings report each side's arrival at (the floor a standing "
-               "player fits on within %d units below it)." % m["nav_marker"]]))
+               "Timing marker: an info_null with a targetname timing_<label> (for example timing_mid), resting "
+               "on the floor or just above it, is a place the S&D timings report each side's arrival at (the floor "
+               "a standing player fits on within %d units below it). Give each marker its own label." % m["nav_marker"]]))
     C.append(EClass(
         "info_notnull", "point", "0 0.5 0", status="stock", box="-4 -4 -4 4 4 4",
         text="A point the game keeps, for entities that aim at it (%s). Same as target_position." % R(MISC, r"^void SP_info_notnull"),
@@ -1318,7 +1319,7 @@ TOOLS = [
     ("clip", "Player clip: stops players only; shots and grenades pass. Smooths stairs and keeps players off ledges."),
     ("weapclip", "Full clip: stops players, shots and grenades; detail, so it never affects vis. It also blocks a bomb site's line of sight."),
     ("trigger", "Every face of a trigger_* brush entity."),
-    ("hint", "Vis splitting: hint on the one face that should split, skip on the brush's other faces."),
+    ("hint", "Vis splitting: hint on the one face that should split, skip on the brush's other faces. Radiant draws hint brushes see-through yellow; View > Filter > Hints (Ctrl+H) hides them."),
     ("skip", "The other faces of a hint brush."),
     ("origin", "One small brush inside a func_rotating, func_pendulum or func_train: its centre is the pivot."),
     ("areaportal", "Every face of a thin world brush in a doorway, with a func_door over it; the q3map2 warning 'areaportal brush with > 1 areaportal faces' is expected."),
@@ -1438,7 +1439,10 @@ def guide_html(m, classes):
              "floor height in each cell, found every %d units, so a gap of %d is the narrowest it sees) and "
              "joins neighbouring spots where Peace's real player movement gets from one to the other: running "
              "at %g, forward held and facing the next spot, up stairs, slopes and ladders, down drops (one way) "
-             "and onto ledges with one jump. The times along it are each side's earliest arrival. Each route "
+             "and onto ledges with one jump; and, where a spot's floor ends in a drop, a pit or a wall, spots up "
+             "to %g units off that way, by running off the edge or jumping on its last step, at run speed and "
+             "only where a standing start there makes it too. A move timed in the air ends where it crosses "
+             "its target, so a drop is not charged twice. The times along it are each side's earliest arrival. Each route "
              "is then run again in one go from a standing start, running and sprinting the way a player "
              "does (pressed again as soon as the meter allows). "
              '<span class="ref">%s</span></p>\n<ul>\n'
@@ -1454,11 +1458,15 @@ def guide_html(m, classes):
              "arrive together; grey floor nobody reaches (wall and crate tops); dark no floor. Lines are the "
              "fastest routes to the sites, x the first contact.</li>\n"
              "<li><b>Markers.</b> An <code>info_null</code> with <code>targetname</code> "
-             "<code>timing_&lt;label&gt;</code> just above the floor adds a row for that place.</li>\n"
+             "<code>timing_&lt;label&gt;</code> on or just above the floor adds a row for that place; two "
+             "markers with one name are a warning.</li>\n"
              "<li><b>Limits.</b> Times are for a class speed of 1.0; the rifle and shotgun classes (0.95) take "
              "about 5%% longer on the ground. Crouch-only and prone-only gaps, water, moving brushes and other "
-             "players are not part of it. One-way floor of fewer than %d spots is not reported.</li>\n</ul>\n"
-             % (m["nav_grid"], m["nav_sub"], 2 * m["half"] + m["nav_sub"], m["speed"],
+             "players are not part of it. Every jump is tried at run speed: a sprint jump goes farther (off a "
+             "roof 160 high, about 300 units, onto a lower roof or ledge), so look along raised edges near "
+             "other raised floor and cover yourself, and block what should not be reached with "
+             "<code>common/clip</code>. One-way floor of fewer than %d spots is not reported.</li>\n</ul>\n"
+             % (m["nav_grid"], m["nav_sub"], 2 * m["half"] + m["nav_sub"], m["speed"], m["nav_gap"],
                 R(NAV, r"^static void NavSim\("), m["nav_trap"]))
 
     p.append("<h2>Checks</h2>\n<p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>\n<ul>\n"

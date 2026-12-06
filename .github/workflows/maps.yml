@@ -5,7 +5,8 @@ name: Map tools and maps
 # branch. It checks the generated mapping files, compiles every map in
 # mapping/src with the q3map2 of NetRadiant-custom 20260114 (the release the
 # owner maps with) and checks each one (mapping/tools/peacemap.py ci), then
-# loads the S&D starter on Peace's own dedicated server.
+# times each bundled S&D map (peace_sd_starter, peace_sd_kilnyard: every route
+# must be replayed to its end) and loads each on Peace's own dedicated server.
 on:
   push:
     branches: [dev, 'claude/quake3-mod-maps-*']

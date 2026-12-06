@@ -19,6 +19,11 @@
  *    or runs out of time. Stairs, slopes, steps and drops come out of that
  *    (a drop is one-way: the way up is tried separately and fails). Ledges
  *    up to BG_JUMP_HEIGHT are tried again with one jump press (kind "jump").
+ *    Gaps (NavExpandGaps): from a spot with no move out a way at its own
+ *    height or higher (a drop, a pit, a wall), floor up to NAV_GAP_REACH off
+ *    that way, from BG_JUMP_HEIGHT above to NAV_GAP_BELOW below, is tried
+ *    running off the edge and with a jump pressed on the last command on the
+ *    floor (at run speed: no sprint jumps).
  *    Ladders: each ladder face (a brush side with surfaceparm ladder, as
  *    PM_LadderTrace finds them) pairs the floor in front of its foot with
  *    the floor behind its top, climbed with forward held (back to climb
@@ -26,14 +31,18 @@
  *    A node's moves are tried once a player can get to it from a start
  *    (NavExpandAll): floor nobody reaches has no moves out.
  *  - an edge's time is the measured time to cross the target's line (the
- *    line through it across the way it was walked), within a command, plus
+ *    line through it across the way it was walked), within a command, in
+ *    the air too (a drop or jump lands past it: the ground after the line is
+ *    the next edge's), plus
  *    what arriving below full speed costs before running at full speed again
  *    (NavRecovery: a step up, a hard landing, a jump's landing slowdown), so
  *    the times along a path add up to what running it costs.
  *
  * Arrival times are Dijkstra over the edge times; routes are the best paths,
  * replayed as one continuous Pmove run from a standing start by a steering
- * controller (NavReplay), once running and once sprinting as a player does
+ * controller (NavReplay: after a landing it goes on from the nearest
+ * waypoint at the landing's height, or, off its path, along the best way from
+ * where it landed), once running and once sprinting as a player does
  * (MW2's meter: PM_CheckSprint, a press to start, pressed again as soon as
  * the meter allows). Speeds are a class speed of 1.0 (MOVECLASS_NONE: SMG,
  * pistol, sniper classes); the rifle and shotgun classes' 0.95 take 1/0.95
@@ -61,6 +70,8 @@
 #define NAV_JUMP_COS        0.9397f /* a replay jumps running within 20 degrees of the ledge's way */
 #define NAV_BLOCKED_SPEED   60.0f  /* a replay this slow on the ground is held up: it slides along the face */
 #define NAV_TRAP_MIN        3      /* one-way regions smaller than this many nodes are not reported */
+#define NAV_GAP_REACH       160.0f /* gap moves: floor at most this far off (a running jump clears about 150) */
+#define NAV_GAP_BELOW       64.0f  /* ... and at most this far below (farther down, the floor between is the way) */
 #define NAV_INF             1e30f
 
 typedef enum { NAV_WALK, NAV_DROP, NAV_JUMP, NAV_LADDER, NAV_KINDS } navKind_t;
@@ -74,7 +85,10 @@ typedef struct {
 	int firstEdge;		/* the outgoing list while building (navEdge_t.next) */
 } navNode_t;
 
-typedef struct { int from, to, next; float ms; int kind; } navEdge_t;
+/* takeoff: for a jump, how far from the target (horizontally) the edge's run
+ * pressed it, which the replay presses it at too; a negative one: pressed on
+ * the last command on the floor (a gap), as the replay does */
+typedef struct { int from, to, next; float ms; int kind; float takeoff; } navEdge_t;
 typedef struct { float z; int node; } navFloor_t;
 
 static int navGrid = NAV_GRID_DEFAULT;
@@ -94,7 +108,7 @@ static int *cellFirst, *cellCount;
 /* the finished graph: edges by source and by target */
 static int *outStart, *outList, *inStart, *inList;
 /* statistics */
-static int navSims, navPmoves, navLadderFaces, navJumpTries, navFailedSims, navFailedPmoves, navExpanded;
+static int navSims, navPmoves, navLadderFaces, navJumpTries, navGapTries, navFailedSims, navFailedPmoves, navExpanded;
 static double navBuildSeconds;
 
 /* the entities the graph is asked about (NavEntities) */
@@ -107,6 +121,11 @@ static int navNumStarts;
 static navSite_t navSites[SND_MAX_SITES];
 static navMarker_t *navMarkers;
 static int navNumMarkers;
+
+static float Horizontal( const vec3_t a, const vec3_t b ) {
+	float dx = a[0] - b[0], dy = a[1] - b[1];
+	return (float)sqrt( dx * dx + dy * dy );
+}
 
 static int FloorDiv( int a, int b ) {
 	int q = a / b;
@@ -137,7 +156,7 @@ static int NavFindEdge( int from, int to ) {
 	return -1;
 }
 
-static void NavAddEdge( int from, int to, float ms, int kind ) {
+static void NavAddEdge( int from, int to, float ms, int kind, float takeoff ) {
 	navEdge_t *e;
 	if ( NavFindEdge( from, to ) >= 0 ) return;
 	if ( navNumEdges == navMaxEdges ) {
@@ -149,6 +168,7 @@ static void NavAddEdge( int from, int to, float ms, int kind ) {
 	e->to = to;
 	e->ms = ms;
 	e->kind = kind;
+	e->takeoff = takeoff;
 	e->next = navNodes[from].firstEdge;
 	navNodes[from].firstEdge = navNumEdges++;
 }
@@ -377,6 +397,19 @@ static void NavSteer( const vec3_t target, int buttons, int upmove ) {
 			} else {
 				yaw += 180;
 			}
+		} else if ( OnLadder() ) {
+			/* climbing: toward the target's side of the face, and holding
+			 * against the sideways speed an arrival at a slant brought, so
+			 * the player does not slide off the ladder's side */
+			float va = ps.velocity[0] * (float)sin( facing ) - ps.velocity[1] * (float)cos( facing );
+			if ( along > NAV_LATERAL && va < 2 * NAV_LATERAL ) move.cmd.rightmove = 127;
+			else if ( along < -NAV_LATERAL && va > -2 * NAV_LATERAL ) move.cmd.rightmove = -127;
+			else if ( va > NAV_LATERAL ) move.cmd.rightmove = -127;
+			else if ( va < -NAV_LATERAL ) move.cmd.rightmove = 127;
+		} else if ( !Grounded() ) {
+			/* popped over the top: straight in over it, as a player climbs
+			 * over, not slanting off its side toward a target beside it */
+			yaw = navLadderFacing;
 		}
 	}
 	move.cmd.angles[YAW] = ( ANGLE2SHORT( yaw ) - ps.delta_angles[YAW] ) & 65535;
@@ -459,14 +492,38 @@ typedef struct {
 	float ms;
 	int kind;
 	qboolean flat;		/* on the ground all the way at one height: the way back is the same */
+	float takeoff;		/* a jump: how far from b (horizontally) it was pressed */
 } navSim_t;
 
+/* Whether the box leaves the floor on the next command, running as it runs
+ * now (toward dir when it stands): no walkable floor within a step under where
+ * the command takes it, and nothing in the way there. */
+static qboolean NavFloorEnds( const vec3_t dir ) {
+	vec3_t v, p, q;
+	trace_t tr;
+	float speed = (float)sqrt( ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1] );
+	if ( speed > 1 ) VectorSet( v, ps.velocity[0] / speed, ps.velocity[1] / speed, 0 );
+	else VectorCopy( dir, v );
+	if ( speed < BG_PLAYER_SPEED ) speed = BG_PLAYER_SPEED;
+	VectorMA( ps.origin, speed * MC_MSEC * 0.001f, v, p );
+	if ( !BoxClear( p, playerMins, playerMaxs, MASK_PLAYERSOLID ) ) return qfalse;
+	VectorCopy( p, q );
+	q[2] -= STEPSIZE;
+	Trace( &tr, p, playerMins, playerMaxs, q, ENTITYNUM_NONE, MASK_PLAYERSOLID );
+	return tr.fraction == 1.0f || tr.plane.normal[2] < MIN_WALK_NORMAL;
+}
+
 /* The real Pmove from a toward b, already running at BG_PLAYER_SPEED: whether
- * and when it stands at b. jump: one jump press on the first command. */
-static void NavSim( const vec3_t a, const vec3_t b, qboolean jump, navSim_t *r ) {
+ * and when it stands at b. jump: NAV_JUMP_FIRST, one jump press on the first
+ * command; NAV_JUMP_EDGE, on the last command on the floor (NavFloorEnds);
+ * with NAV_FROM_REST, from a standing start. */
+#define NAV_JUMP_FIRST 1
+#define NAV_JUMP_EDGE  2
+#define NAV_FROM_REST  4
+static void NavSim( const vec3_t a, const vec3_t b, int how, navSim_t *r ) {
 	vec3_t dir, d;
-	float D, proj, prevProj, lat, best, dist, limit, zLow, zHigh, dz;
-	int ms, lastBetter, airMs;
+	float D, proj, prevProj, lat, best, dist, limit, zLow, zHigh, dz, crossMs = -1;
+	int ms, lastBetter, airMs, jump = how & ( NAV_JUMP_FIRST | NAV_JUMP_EDGE );
 	qboolean ladder = qfalse, pressed = qfalse, arrived = qfalse;
 
 	memset( r, 0, sizeof( *r ) );
@@ -478,7 +535,7 @@ static void NavSim( const vec3_t a, const vec3_t b, qboolean jump, navSim_t *r )
 	Reset( a );
 	navLadderNear = 0;
 	ps.groundEntityNum = ENTITYNUM_WORLD;
-	if ( D > NAV_NEAR ) VectorScale( dir, BG_PLAYER_SPEED, ps.velocity );
+	if ( D > NAV_NEAR && !( how & NAV_FROM_REST ) ) VectorScale( dir, BG_PLAYER_SPEED, ps.velocity );
 	limit = 3000.0f * D / BG_PLAYER_SPEED + 500;
 	if ( dz < 0 ) limit += 1000.0f * (float)sqrt( -2 * dz / DEFAULT_GRAVITY ) + 500;
 	else limit += 3000.0f * dz / BG_LADDER_SPEED;
@@ -489,7 +546,12 @@ static void NavSim( const vec3_t a, const vec3_t b, qboolean jump, navSim_t *r )
 	zLow = zHigh = a[2];
 	for ( ms = 0; ms < limit; ) {
 		int up = 0;
-		if ( jump && !pressed && Grounded() && !ps.jumpWait ) { up = 127; pressed = qtrue; }
+		if ( jump && !pressed && Grounded() && !ps.jumpWait &&
+			( jump == NAV_JUMP_FIRST || NavFloorEnds( dir ) ) ) {
+			up = 127;
+			pressed = qtrue;
+			r->takeoff = jump == NAV_JUMP_EDGE ? -1 : Horizontal( ps.origin, b );
+		}
 		NavSteer( b, 0, up );
 		NavStep();
 		ms += MC_MSEC;
@@ -502,6 +564,14 @@ static void NavSim( const vec3_t a, const vec3_t b, qboolean jump, navSim_t *r )
 		lat = (float)fabs( d[0] * dir[1] - d[1] * dir[0] );
 		VectorSubtract( ps.origin, b, d );
 		dist = VectorLength( d );
+		/* the target's line crossed in the air (a drop, a jump, a ladder's
+		 * pop-over): the landing comes past it, and the next move counts that
+		 * ground again from the target, so the move ends where the line was
+		 * crossed (NavRecovery still charges the landing) */
+		if ( crossMs < 0 && !Grounded() && !OnLadder() && D > NAV_NEAR && proj >= D && prevProj < D &&
+			proj > prevProj && lat <= NAV_LATERAL ) {
+			crossMs = (float)( ms - MC_MSEC ) + MC_MSEC * ( D - prevProj ) / ( proj - prevProj );
+		}
 		if ( ( Grounded() || OnLadder() ) && fabs( d[2] ) <= NAV_ZTOL ) {
 			float h = (float)sqrt( d[0] * d[0] + d[1] * d[1] );
 			if ( h <= NAV_NEAR || ( D > NAV_NEAR && proj >= D && lat <= NAV_LATERAL ) ) {
@@ -510,6 +580,8 @@ static void NavSim( const vec3_t a, const vec3_t b, qboolean jump, navSim_t *r )
 				/* within the command: where the line was crossed, on the ground all the way */
 				if ( airMs == 0 && D > NAV_NEAR && proj > prevProj && prevProj < D ) {
 					r->ms = (float)( ms - MC_MSEC ) + MC_MSEC * ( D - prevProj ) / ( proj - prevProj );
+				} else if ( crossMs >= 0 ) {
+					r->ms = crossMs;
 				}
 				break;
 			}
@@ -531,7 +603,7 @@ static void NavSim( const vec3_t a, const vec3_t b, qboolean jump, navSim_t *r )
 	}
 	r->ok = qtrue;
 	if ( ladder && fabs( dz ) > STEPSIZE ) r->kind = NAV_LADDER;	/* up or down one, not brushing past */
-	else if ( jump ) r->kind = NAV_JUMP;
+	else if ( jump && pressed ) r->kind = NAV_JUMP;
 	else if ( airMs > 0 && a[2] - b[2] > STEPSIZE ) r->kind = NAV_DROP;
 	else r->kind = NAV_WALK;
 	r->flat = !ladder && !jump && airMs == 0 && zHigh - zLow < 0.5f && fabs( dz ) < 0.5f &&
@@ -544,14 +616,87 @@ static void NavTry( int from, int to ) {
 	navSim_t r;
 	float dz = navNodes[to].at[2] - navNodes[from].at[2];
 	if ( from == to || NavFindEdge( from, to ) >= 0 ) return;
-	NavSim( navNodes[from].at, navNodes[to].at, qfalse, &r );
+	NavSim( navNodes[from].at, navNodes[to].at, 0, &r );
 	if ( !r.ok && dz > STEPSIZE / 2 && dz <= BG_JUMP_HEIGHT + STEPSIZE ) {
 		navJumpTries++;
-		NavSim( navNodes[from].at, navNodes[to].at, qtrue, &r );
+		NavSim( navNodes[from].at, navNodes[to].at, NAV_JUMP_FIRST, &r );
 	}
 	if ( !r.ok ) return;
-	NavAddEdge( from, to, r.ms, r.kind );
-	if ( r.flat ) NavAddEdge( to, from, r.ms, NAV_WALK );
+	NavAddEdge( from, to, r.ms, r.kind, r.takeoff );
+	if ( r.flat ) NavAddEdge( to, from, r.ms, NAV_WALK, 0 );
+}
+
+/* Which of eight ways (45 degrees each, 0 east, counterclockwise) an offset is */
+static int NavOctant( float dx, float dy ) {
+	int o = (int)floor( atan2( dy, dx ) / ( M_PI / 4 ) + 0.5 );
+	return ( o + 8 ) & 7;
+}
+
+/* Across a gap: run off the edge (lower floor), else jump at the last command
+ * on the floor. Only where the air between is open at the higher end's height
+ * (a wall in between is no gap: the way round is the graph's), and only where
+ * the same move makes it from a standing start at the spot too: a gap that
+ * needs more run-up than the floor before it gives, or one way into it, is
+ * left to the spots farther back, so every gap move works whichever way the
+ * player came (the replays come every way). Timed running, as every move. */
+static void NavTryGap( int from, int to ) {
+	navSim_t r, rest;
+	const float *a = navNodes[from].at, *b = navNodes[to].at;
+	vec3_t p, q;
+	trace_t tr;
+	if ( NavFindEdge( from, to ) >= 0 ) return;
+	VectorSet( p, a[0], a[1], ( a[2] > b[2] ? a[2] : b[2] ) + STEPSIZE );
+	VectorSet( q, b[0], b[1], p[2] );
+	Trace( &tr, p, playerMins, playerMaxs, q, ENTITYNUM_NONE, MASK_PLAYERSOLID );
+	if ( tr.startsolid || tr.allsolid || tr.fraction < 1.0f ) return;
+	navGapTries++;
+	r.ok = qfalse;
+	if ( b[2] < a[2] - STEPSIZE ) {
+		NavSim( a, b, 0, &r );
+		if ( r.ok ) NavSim( a, b, NAV_FROM_REST, &rest );
+		if ( r.ok && !rest.ok ) r.ok = qfalse;
+	}
+	if ( !r.ok ) {
+		NavSim( a, b, NAV_JUMP_EDGE, &r );
+		if ( r.ok ) NavSim( a, b, NAV_JUMP_EDGE | NAV_FROM_REST, &rest );
+		if ( r.ok && !rest.ok ) r.ok = qfalse;
+	}
+	if ( r.ok ) NavAddEdge( from, to, r.ms, r.kind, r.takeoff );
+}
+
+/* Gap moves out of a grid node: the ways (NavOctant) its moves to the cells
+ * around it leave open at its own height or higher (a drop, a pit, a wall),
+ * toward the floor NAV_GAP_REACH off them. Run once its other moves are made. */
+static void NavExpandGaps( int a ) {
+	const navNode_t *na = &navNodes[a];
+	int covered = 0, e, r, dx, dy, b, cx, cy;
+	if ( na->special || na->cell < 0 ) return;
+	cx = na->cell % cellW;
+	cy = na->cell / cellW;
+	for ( e = na->firstEdge; e >= 0; e = navEdges[e].next ) {
+		const navNode_t *nb = &navNodes[navEdges[e].to];
+		int ex, ey;
+		if ( nb->special || nb->cell < 0 || nb->at[2] < na->at[2] - STEPSIZE ) continue;
+		ex = nb->cell % cellW - cx;
+		ey = nb->cell / cellW - cy;
+		if ( ( ex || ey ) && abs( ex ) <= 1 && abs( ey ) <= 1 ) covered |= 1 << NavOctant( (float)ex, (float)ey );
+	}
+	if ( covered == 0xff ) return;
+	r = (int)ceil( NAV_GAP_REACH / navGrid );
+	for ( dy = -r; dy <= r; dy++ ) {
+		for ( dx = -r; dx <= r; dx++ ) {
+			int cell;
+			if ( ( abs( dx ) <= 1 && abs( dy ) <= 1 ) || cx + dx < 0 || cy + dy < 0 || cx + dx >= cellW ||
+				cy + dy >= cellH || ( covered & ( 1 << NavOctant( (float)dx, (float)dy ) ) ) ) continue;
+			cell = ( cy + dy ) * cellW + cx + dx;
+			for ( b = cellFirst[cell]; b < cellFirst[cell] + cellCount[cell]; b++ ) {
+				float dz = navNodes[b].at[2] - na->at[2];
+				if ( dz > BG_JUMP_HEIGHT || dz < -NAV_GAP_BELOW ) continue;
+				if ( Horizontal( na->at, navNodes[b].at ) > NAV_GAP_REACH ) continue;
+				NavTryGap( a, b );
+			}
+		}
+	}
 }
 
 /* Whether b is worth trying from a: walking (up as far as a slope or stairs
@@ -635,10 +780,13 @@ static void NavLadders( void ) {
 					at[2] + DEFAULT_HEIGHT > zMin && feet < zMax - 2 * STEPSIZE ) {
 					NavPick( foot, k, feet - zMin + s + (float)fabs( lu - uMid ) );
 				}
-				/* behind the face's top (over the brush), standing near its height */
+				/* behind the face's top (over the brush), standing near its height;
+				 * the whole box over it first: a spot overhanging the face is the
+				 * edge a climber pops over, not where one stands after it */
 				if ( s <= PLAYER_WIDTH && s >= -( 2 * navGrid + PLAYER_WIDTH ) &&
 					feet >= zMax - 2 * STEPSIZE && feet <= zMax + STEPSIZE ) {
-					NavPick( top, k, (float)fabs( s ) + (float)fabs( lu - uMid ) + (float)fabs( feet - zMax ) );
+					NavPick( top, k, (float)fabs( s + PLAYER_WIDTH ) + ( s > -PLAYER_WIDTH ? 2.0f * navGrid : 0 ) +
+						(float)fabs( lu - uMid ) + (float)fabs( feet - zMax ) );
 				}
 			}
 			for ( i = 0; i < NAV_LADDER_PICK; i++ ) {
@@ -702,6 +850,7 @@ static void NavExpand( int a ) {
 	for ( k = 0; k < navNumLadderPairs; k++ ) {
 		if ( navLadderPairs[k].from == a ) NavTry( a, navLadderPairs[k].to );
 	}
+	NavExpandGaps( a );
 }
 
 /* The moves, out from the starts: a node's moves are tried once a player can
@@ -740,8 +889,11 @@ static qboolean NavStandPoint( const mcEnt_t *e, vec3_t out ) {
 	return qtrue;
 }
 
-/* A timing marker's spot: the floor under it (a standing box dropped from
- * the origin, at most 128 down), or qfalse. */
+/* A timing marker's spot: a standing player on the floor under it, at most
+ * 128 below the origin, or qfalse. The floor is found as a ladder marker's
+ * is (CheckLadders): a point dropped from the origin, so a marker resting on
+ * the floor (Radiant's info_null box is 8 tall) counts; then a box dropped
+ * from the origin, for a marker over a floor the point misses. */
 #define NAV_MARKER_FLOOR 128
 static qboolean NavMarkerPoint( const mcEnt_t *e, vec3_t out ) {
 	vec3_t start, end;
@@ -750,6 +902,18 @@ static qboolean NavMarkerPoint( const mcEnt_t *e, vec3_t out ) {
 	start[2] += 1;
 	VectorCopy( start, end );
 	end[2] -= NAV_MARKER_FLOOR;
+	Trace( &tr, start, NULL, NULL, end, ENTITYNUM_NONE, MASK_PLAYERSOLID );
+	if ( !tr.startsolid && tr.fraction < 1.0f && tr.plane.normal[2] >= MIN_WALK_NORMAL ) {
+		VectorCopy( tr.endpos, out );
+		out[2] += -MINS_Z + 0.25f;
+		if ( BoxClear( out, playerMins, playerMaxs, MASK_PLAYERSOLID ) ) {
+			VectorCopy( out, end );
+			end[2] -= 1;
+			Trace( &tr, out, playerMins, playerMaxs, end, ENTITYNUM_NONE, MASK_PLAYERSOLID );
+			VectorCopy( tr.endpos, out );
+			return qtrue;
+		}
+	}
 	Trace( &tr, start, playerMins, playerMaxs, end, ENTITYNUM_NONE, MASK_PLAYERSOLID );
 	if ( tr.startsolid || tr.allsolid || tr.fraction == 1.0f || tr.plane.normal[2] < MIN_WALK_NORMAL ) {
 		return qfalse;
@@ -800,7 +964,7 @@ static void NavFree( void ) {
 static void NavBuild( void ) {
 	clock_t t0 = clock();
 	navDebug = getenv( "MAPCHECK_NAV_DEBUG" ) != NULL;
-	navSims = navPmoves = navLadderFaces = navJumpTries = navFailedSims = navFailedPmoves = navExpanded = 0;
+	navSims = navPmoves = navLadderFaces = navJumpTries = navGapTries = navFailedSims = navFailedPmoves = navExpanded = 0;
 	NavScanColumns();
 	NavMakeNodes();
 	NavLadders();
@@ -976,14 +1140,23 @@ static void NavEntities( int group ) {
 			if ( plant.found ) navSites[index].node = NavAddSpecial( plant.spot, i );
 		}
 		if ( IsTimingMarker( e ) ) {
+			int k;
+			for ( k = 0; k < navNumMarkers; k++ ) {
+				if ( !Q_stricmp( ents[navMarkers[k].ent].targetname, e->targetname ) ) {
+					Report( MC_WARN, e, 0, "timing marker \"%s\": entity %i has the same targetname, so the "
+						"timings list two places under one name - give each marker its own timing_<label>",
+						e->targetname, ents[navMarkers[k].ent].label );
+					break;
+				}
+			}
 			navMarkers[navNumMarkers].ent = i;
 			if ( NavMarkerPoint( e, at ) ) {
 				navMarkers[navNumMarkers].node = NavAddSpecial( at, i );
 			} else {
 				navMarkers[navNumMarkers].node = -1;
 				Report( MC_WARN, e, 0, "timing marker \"%s\": no floor a standing player fits on within %i units "
-					"below its origin, so its timings are not measured - put it just above the floor, in the open",
-					e->targetname, NAV_MARKER_FLOOR );
+					"below its origin, so its timings are not measured - put it on or just above the floor, in "
+					"the open (%i units clear on every side)", e->targetname, NAV_MARKER_FLOOR, PLAYER_WIDTH );
 			}
 			navNumMarkers++;
 		}
@@ -1126,7 +1299,8 @@ static void NavCheckSites( int gi ) {
 			numChecks++;
 			if ( !reached[team] ) {
 				Report( MC_ERROR, site, bit, "site %c cannot be reached from any of the %s' %i starts (%s): "
-					"no way the real Pmove walks, steps, drops, jumps or climbs standing up leads into its plant "
+					"no way the real Pmove walks, steps, drops, jumps (at run speed, gaps too) or climbs standing up "
+					"leads into its plant "
 					"zone (within radius %s of the origin, in sight of it; a way that needs crouching does not "
 					"count) - connect it to the %s' side of the map",
 					'A' + si, TeamWord( pools[team] ), total[team], pools[team] == POOL_RED ? "team_CTF_redplayer" :
@@ -1140,7 +1314,7 @@ static void NavCheckSites( int gi ) {
 				if ( dist[navStarts[i].node] >= NAV_INF ) {
 					Report( MC_ERROR, &ents[navStarts[i].ent], bit, "a player spawned here cannot reach site %c "
 						"(entity %i), which %i other %s' starts reach: the start is cut off (walking, stepping, "
-						"dropping, jumping and climbing standing up) - move it, or connect its floor to the rest of "
+						"dropping, jumping at run speed and climbing standing up) - move it, or connect its floor to the rest of "
 						"the map", 'A' + si, site->label, reached[team],
 						TeamWord( pools[team] ) );
 				}
@@ -1258,8 +1432,8 @@ static void NavReportGraph( int group ) {
 		"ladder faces)", navGridNodes, navGrid, NavReachedGridNodes(), navNumEdges, kinds[NAV_WALK],
 		kinds[NAV_DROP], kinds[NAV_JUMP], kinds[NAV_LADDER], navLadderFaces );
 	printf( "mapcheck: movement graph: %i spots (%i reached from the starts), %i moves, %i Pmove runs (%i jumps "
-		"tried, %i failed), %i Pmove commands (%i in failed runs), %.1f s\n", navNumNodes, navExpanded, navNumEdges,
-		navSims, navJumpTries, navFailedSims, navPmoves, navFailedPmoves, navBuildSeconds );
+		"and %i gaps tried, %i failed), %i Pmove commands (%i in failed runs), %.1f s\n", navNumNodes, navExpanded,
+		navNumEdges, navSims, navJumpTries, navGapTries, navFailedSims, navPmoves, navFailedPmoves, navBuildSeconds );
 }
 
 /* The reachability checks for the gametypes of a group (movers set). */
@@ -1334,11 +1508,6 @@ static int PathKind( const int *edges, int k ) {
 	return k > 0 && edges[k] >= 0 ? navEdges[edges[k]].kind : NAV_WALK;
 }
 
-static float Horizontal( const vec3_t a, const vec3_t b ) {
-	float dx = a[0] - b[0], dy = a[1] - b[1];
-	return (float)sqrt( dx * dx + dy * dy );
-}
-
 /* Where to steer, held up against a face on the way to wp: along the face
  * (the box traced a little toward wp finds it), to the side wp is on, or the
  * waypoint after it when wp is square behind the face. */
@@ -1371,13 +1540,15 @@ static void NavAlongFace( const vec3_t wp, const vec3_t next, vec3_t aim ) {
  * sprint: MW2's sprint as a player works it (PM_CheckSprint): pressed on a
  * command it can start, let go while it runs, pressed again as soon as the
  * meter allows (more than BG_SPRINT_MIN_TIME of BG_SPRINT_TIME left). */
+#define NAV_REROUTES 3  /* times a replay that fell off its path goes on from where it landed */
 static void NavReplay( const int *path, const int *edges, int len, int site, qboolean sprint, float graphMs,
-		navRun_t *r ) {
+		const float *dist, const int *via, navRun_t *r ) {
 	int cur = 1, base = 0, ms = 0, k, j, recheck = 0, limit, bestFor = -1, lastBetter = 0, recoveries = 0;
 	int direct = 0, blocked = 0;
 	vec3_t aim;
-	qboolean pressedSprint = qfalse, pressedJump = qfalse;
+	qboolean pressedSprint = qfalse, pressedJump = qfalse, wasAir = qfalse, landed;
 	float prevProj = 0, best = NAV_INF;
+	int *own = NULL, reroutes = 0;
 	vec3_t from, dir, d;
 
 	memset( r, 0, sizeof( *r ) );
@@ -1399,6 +1570,73 @@ static void NavReplay( const int *path, const int *edges, int len, int site, qbo
 	while ( ms < limit ) {
 		int buttons = 0, up = 0;
 		const float *wp;
+		/* just landed (a drop, a fall off an edge, a jump, a ladder's pop-over):
+		 * the landing can come down past waypoints, or beside them; on from the
+		 * nearest waypoint ahead at this height, never back to the ones the
+		 * fall went over */
+		landed = wasAir && Grounded();
+		wasAir = !Grounded();
+		if ( landed ) {
+			int nearest = -1;
+			float nd = NAV_INF;
+			/* from the last waypoint passed: a fall off a ladder's side lands
+			 * back at its foot */
+			for ( k = base; k < len && k <= cur + NAV_LOOKAHEAD; k++ ) {
+				if ( fabs( ps.origin[2] - navNodes[path[k]].at[2] ) > STEPSIZE ) continue;
+				if ( Horizontal( ps.origin, navNodes[path[k]].at ) < nd ) {
+					nd = Horizontal( ps.origin, navNodes[path[k]].at );
+					nearest = k;
+				}
+			}
+			if ( nearest >= 0 && nearest != cur ) {
+				base = nearest > 0 ? nearest - 1 : 0;
+				cur = nearest > 0 ? nearest : 1;
+				VectorCopy( ps.origin, from );
+				VectorSubtract( navNodes[path[cur]].at, from, dir );
+				dir[2] = 0;
+				VectorNormalize( dir );
+			} else if ( nearest < 0 && dist && reroutes < NAV_REROUTES ) {
+				/* fell off the path to floor none of its waypoints is on (a jump
+				 * taken at a slant, a sprint over an edge): on from the floor's
+				 * spot here, along its own best way to the target */
+				int cell = NavCellOf( ps.origin ), n = -1, m;
+				float nd2 = NAV_INF;
+				if ( cell >= 0 ) {
+					for ( m = cellFirst[cell]; m < cellFirst[cell] + cellCount[cell]; m++ ) {
+						if ( fabs( navNodes[m].at[2] - ps.origin[2] ) > STEPSIZE || dist[m] >= NAV_INF ) continue;
+						if ( Horizontal( navNodes[m].at, ps.origin ) < nd2 ) { nd2 = Horizontal( navNodes[m].at, ps.origin ); n = m; }
+					}
+				}
+				if ( n >= 0 ) {
+					int *p2, *e2;
+					if ( !own ) own = malloc( 2 * ( navNumNodes + 1 ) * sizeof( int ) );
+					p2 = own;
+					e2 = own + navNumNodes + 1;
+					len = 0;
+					p2[len] = n;
+					e2[len++] = -1;
+					while ( dist[n] > 0 && via[n] >= 0 && len < navNumNodes ) {
+						e2[len] = via[n];
+						n = navEdges[via[n]].to;
+						p2[len++] = n;
+					}
+					path = p2;
+					edges = e2;
+					reroutes++;
+					r->recoveries++;
+					base = 0;
+					cur = len > 1 ? 1 : 0;
+					bestFor = -1;
+					VectorCopy( ps.origin, from );
+					VectorSubtract( navNodes[path[cur]].at, from, dir );
+					dir[2] = 0;
+					VectorNormalize( dir );
+					if ( navDebug ) printf( "replay %i ms: fell off the path at %s, on from node %i (%i waypoints)\n", ms,
+						Vec( ps.origin ), path[0], len );
+				}
+			}
+			recheck = 0;
+		}
 		/* waypoints passed (on the ground, off the ladder, at their height) */
 		while ( cur < len - 1 ) {
 			float h;
@@ -1443,7 +1681,9 @@ static void NavReplay( const int *path, const int *edges, int len, int site, qbo
 					ahead = ps.velocity[0] * to[0] + ps.velocity[1] * to[1];
 					side = (float)fabs( ps.velocity[0] * to[1] - ps.velocity[1] * to[0] );
 				}
-				if ( ahead < speed * NAV_CUT_COS ) continue;
+				/* on the landing command any way the floor allows: the fall,
+				 * not the path, gave the velocity its direction */
+				if ( !landed && ahead < speed * NAV_CUT_COS ) continue;
 				if ( NavDirect( ps.origin, navNodes[path[j]].at, NAV_DIRECT_MARGIN + side / pm_friction ) ) break;
 			}
 			if ( j > cur ) {
@@ -1463,15 +1703,17 @@ static void NavReplay( const int *path, const int *edges, int len, int site, qbo
 				BG_SPRINT_TIME - used > BG_SPRINT_MIN_TIME ) buttons |= BUTTON_SPRINT;
 		}
 		/* a jump: from about where the edge's run jumped, running at the ledge
-		 * (or standing against it) */
-		if ( PathKind( edges, cur ) == NAV_JUMP && !pressedJump && Grounded() && !ps.jumpWait &&
-			Horizontal( ps.origin, wp ) <= Horizontal( navNodes[path[cur - 1]].at, wp ) + 2 ) {
+		 * (or standing against it), and always on the last command on the
+		 * floor (a gap) */
+		if ( PathKind( edges, cur ) == NAV_JUMP && !pressedJump && Grounded() && !ps.jumpWait ) {
 			float speed = (float)sqrt( ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1] );
 			vec3_t to;
 			VectorSubtract( wp, ps.origin, to );
 			to[2] = 0;
 			VectorNormalize( to );
-			if ( speed < 20 || ps.velocity[0] * to[0] + ps.velocity[1] * to[1] >= speed * NAV_JUMP_COS ) up = 127;
+			if ( NavFloorEnds( to ) ) up = 127;
+			else if ( navEdges[edges[cur]].takeoff >= 0 && Horizontal( ps.origin, wp ) <= navEdges[edges[cur]].takeoff + 2 &&
+				( speed < 20 || ps.velocity[0] * to[0] + ps.velocity[1] * to[1] >= speed * NAV_JUMP_COS ) ) up = 127;
 		}
 		/* a drop that grabbed a ladder on the way down: jump off it, as a
 		 * player who means to drop does (PM_LadderMove's jump lets go) */
@@ -1548,9 +1790,11 @@ static void NavReplay( const int *path, const int *edges, int len, int site, qbo
 	}
 	VectorCopy( ps.origin, r->end );
 	if ( !r->ok ) {
-		Com_sprintf( r->why, sizeof( r->why ), "stuck at %s after %s, heading for waypoint %i of %i at %s",
-			Vec( ps.origin ), Seconds( (float)ms ), cur, len - 1, Vec( navNodes[path[cur]].at ) );
+		Com_sprintf( r->why, sizeof( r->why ), "stuck at %s after %s, heading for waypoint %i of %i at %s%s",
+			Vec( ps.origin ), Seconds( (float)ms ), cur, len - 1, Vec( navNodes[path[cur]].at ),
+			reroutes ? " (after falling off the route)" : "" );
 	}
+	free( own );
 }
 
 /* --- timings (mapcheck --timings FILE.json) ----------------------------------- */
@@ -1631,8 +1875,8 @@ static void JsonStartRoute( FILE *f, const navTarget_t *t, int start, int *path,
 	int len = NavPath( t, navStarts[start].node, path, edges );
 	navRun_t run, sprint;
 	float graph = t->dist[navStarts[start].node];
-	NavReplay( path, edges, len, t->site, qfalse, graph, &run );
-	NavReplay( path, edges, len, t->site, qtrue, graph, &sprint );
+	NavReplay( path, edges, len, t->site, qfalse, graph, t->dist, t->via, &run );
+	NavReplay( path, edges, len, t->site, qtrue, graph, t->dist, t->via, &sprint );
 	fprintf( f, "{\"entity\":%i,\"graph_ms\":%i,", ents[navStarts[start].ent].label, Ms( graph ) );
 	JsonRun( f, "run", &run );
 	fprintf( f, "," );
@@ -1705,6 +1949,13 @@ static void NavTimings( int gi, const char *file ) {
 			tg->site = k;
 			tg->nodes = malloc( ( navNumNodes + 1 ) * sizeof( int ) );
 			tg->numNodes = NavZone( &navSites[k], tg->nodes );
+			if ( !tg->numNodes ) {
+				/* nobody gets there because nothing is there to get to: an
+				 * error, as check calls it (CheckSites says why) */
+				Report( MC_ERROR, &ents[navSites[k].ent], bit, "site %c cannot be planted: no standing spot within "
+					"its radius %s sees its origin, so neither side has a time to it - run check for what is "
+					"wrong", 'A' + k, Num( navSites[k].radius ) );
+			}
 			NavTargetDistances( tg );
 			numTargets++;
 		}
@@ -1860,8 +2111,8 @@ static void NavTimings( int gi, const char *file ) {
 				continue;
 			}
 			len = NavPath( &targets[j], from, path, edges );
-			NavReplay( path, edges, len, targets[j].site, qfalse, targets[j].dist[from], &run );
-			NavReplay( path, edges, len, targets[j].site, qtrue, targets[j].dist[from], &sprint );
+			NavReplay( path, edges, len, targets[j].site, qfalse, targets[j].dist[from], targets[j].dist, targets[j].via, &run );
+			NavReplay( path, edges, len, targets[j].site, qtrue, targets[j].dist[from], targets[j].dist, targets[j].via, &sprint );
 			fprintf( f, "\"graph_ms\":%i,", Ms( targets[j].dist[from] ) );
 			JsonRun( f, "run", &run );
 			fprintf( f, "," );

@@ -74,6 +74,11 @@ void QDECL Com_Error( int level, const char *fmt, ... ) {
 /* the engine rounds to nearest (Q_SnapVector), as MW2 does: never q_shared's
  * truncating SnapVector */
 void trap_SnapVector( float *v ) { v[0] = rintf( v[0] ); v[1] = rintf( v[1] ); v[2] = rintf( v[2] ); }
+/* The checker has no renderer or bot debug drawing. cm_patch.c's unused
+ * CM_DrawDebugSurface calls this, and MSVC's linker resolves every external
+ * of every object before /OPT:REF drops the function (as
+ * dev/tests/ladder_test.c says), so it must exist. */
+void BotDrawDebugPolygons( void (*drawPoly)( int, int, float * ), int value ) { (void)drawPoly; (void)value; }
 #ifdef HUNK_DEBUG
 void *Hunk_AllocDebug( int size, ha_pref preference, char *label, char *file, int line ) {
 	(void)label; (void)file; (void)line; (void)preference;

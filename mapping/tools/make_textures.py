@@ -7,7 +7,8 @@ Writes uncompressed 24-bit TGA files for:
                                  scripts/peace_common.shader (caulk, clip, ...)
   textures/peace_dev/<name>.tga  the dev materials in scripts/peace_dev.shader
                                  (floor, wall, ceiling, crate, trim, ladder,
-                                 sky, site_a, site_b)
+                                 sky, site_a, site_b, brick, concrete, metal,
+                                 clay)
 
 Everything is drawn here from flat colours, lines, a hand-made 5x7 bitmap
 font and simple shapes: no image library, no font file, no retail or
@@ -505,11 +506,8 @@ def sky_image():
     return img
 
 
-# Kilnyard's four new dev materials, written to drop into
-# mapping/tools/make_textures.py (it uses that file's Image, hexrgb, mix,
-# clamp8, hash32, grain and value_noise_layer, and keeps to its rules:
-# integers and IEEE + - * / only, an integer hash for "randomness", 128 x 128
-# tiles that repeat seamlessly; at Radiant's 0.5 scale a tile is 64 units).
+# Kilnyard's materials: brick, concrete, metal, clay; same rules as above
+# (128 x 128 tiles that repeat seamlessly, 64 units at Radiant's 0.5 scale).
 
 
 def brick_image():
@@ -622,13 +620,6 @@ def clay_image():
                 img.set((x + dx) % S, (y + dy) % S, col)
     grain(img, 433, 3)
     return img
-
-
-# appended to DEV in make_textures.py:
-#   "brick":    brick_image,
-#   "concrete": concrete_image,
-#   "metal":    metal_image,
-#   "clay":     clay_image,
 
 
 SITE_COLOURS = {"a": "#f78c1f", "b": "#26bfd9"}   # peace_sd's A orange, B cyan

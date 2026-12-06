@@ -304,7 +304,7 @@ COMPILER: A point that only q3map2 and tools use, for example a spotlight's targ
 <angle key="angle" name="Yaw">Used by checker markers (below).</angle>
 --- notes ---
 Ladder check: an info_null with a targetname starting check_ladder, set just above the floor in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.
-Timing marker: an info_null with a targetname timing_&lt;label&gt; (for example timing_mid), set just above the floor, is a place the S&amp;D timings report each side's arrival at (the floor a standing player fits on within 128 units below it).
+Timing marker: an info_null with a targetname timing_&lt;label&gt; (for example timing_mid), resting on the floor or just above it, is a place the S&amp;D timings report each side's arrival at (the floor a standing player fits on within 128 units below it). Give each marker its own label.
 </point>
 
 <point name="info_player_deathmatch" color="1 0 1" box="-15 -15 -24 15 15 46">

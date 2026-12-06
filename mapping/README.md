@@ -119,9 +119,9 @@ the numbers in Help > Peace mapping guide):
   `targetname` `check_ladder1` (any name starting `check_ladder`) just above
   the floor in front of it, with `angle` facing the ladder.
 - **Timing markers:** an `info_null` with `targetname` `timing_<label>`
-  (`timing_mid`, `timing_window`, ...) just above the floor adds a row for
-  that place to the S&D timings (below). The game removes `info_null`, so
-  markers cost nothing in play.
+  (`timing_mid`, `timing_window`, ...) resting on the floor or just above it
+  adds a row for that place to the S&D timings (below); give each its own
+  label. The game removes `info_null`, so markers cost nothing in play.
 - **Guns:** `weapon_m16`, `weapon_g19` and `weapon_m40a3` have Peace art.
   Rest the editor box on the floor (origin 16 above it). The game's own box
   is one unit smaller each way, and a gun whose game box touches a brush
@@ -130,7 +130,9 @@ the numbers in Help > Peace mapping guide):
 
 Textures: `common/` holds the tool shaders (caulk, clip, weapclip, nodraw,
 trigger, hint/skip, origin, areaportal, nodrop, ladderclip); the guide's
-table says what each does. `peace_dev/` holds placeholder materials: floor,
+table says what each does. Radiant draws hint and clip brushes see-through
+in its camera view; View > Filter > Hints (Ctrl+H) and Clips (Alt+7) hide
+them. `peace_dev/` holds placeholder materials: floor,
 wall, ceiling, crate, trim, ladder, site_a, site_b, brick, concrete, metal,
 clay, and sky. `peace_dev/sky` seals the map and lights it with a sun. All of
 them are drawn by `tools/make_textures.py` (`--check` verifies them).
@@ -201,18 +203,26 @@ neighbouring spots where Peace's real `Pmove` gets from one to the other:
 the player put on the first spot already running at 190 (`g_speed`), forward
 held and the view turned at the second every command. Stairs, slopes, steps,
 drops (one-way), ledges up to the jump height (one jump press) and ladders
-(forward climbs, back climbs down) all come out of that. An edge's time
-includes what arriving below full speed costs (a step up, a hard landing,
-MW2's landing slowdown after a jump), measured with the same `Pmove`.
-Dijkstra over those times gives each side's earliest arrival everywhere.
+(forward climbs, back climbs down) all come out of that. Where a spot's
+floor ends in a drop, a pit or a wall, spots up to 160 units off that way
+(from the jump height above to 64 below) are tried too, running off the
+edge or jumping on the last command on the floor: gaps a running jump
+clears. Such a move counts only if it also works from a standing start at
+the spot, so it works whichever way a player comes. An edge's time includes
+what arriving below full speed costs (a step up, a hard landing, MW2's
+landing slowdown after a jump), measured with the same `Pmove`; a move that
+lands past its target ends where it crossed the target's line in the air,
+so the times along a path add up to what running it costs. Dijkstra over
+those times gives each side's earliest arrival everywhere.
 
 Each route is then run again as one continuous `Pmove` run from a standing
 start, by a controller that steers along the path (cutting across where the
 way is clear and the floor is there, sliding along a wall it is pressed
-against, jumping where the path jumps): once running, once sprinting the way
-a player sprints in MW2 (a press starts it, a fresh press would end it; it
-runs out after 4 s and is pressed again as soon as more than 1 s of the
-meter is back). For peace_sd_starter:
+against, jumping where the path jumps, going on from where it lands when a
+fall takes it off the path): once running, once sprinting the way a player
+sprints in MW2 (a press starts it, a fresh press would end it; it runs out
+after 4 s and is pressed again as soon as more than 1 s of the meter is
+back). For peace_sd_starter:
 
     attackers -> A                 run  7.9 s  sprint  5.7 s   (fastest start entity 7, slowest entity 6: run 9.2 s, sprint 6.7 s)
     defenders -> A                 run  1.8 s  sprint  1.3 s   (fastest start entity 11, slowest entity 18: run 4.8 s, sprint 3.2 s)
@@ -247,9 +257,14 @@ nearest spawn to each marker, and the picture shades the floor by it.
 Limits: the times are for a class speed of 1.0 (SMG, pistol and sniper
 classes); a rifle or shotgun class (0.95) takes about 5% longer on the
 ground. The graph has no crouch-only or prone-only passages, no water, no
-moving brushes and no other players. A one-way pocket smaller than 3 spots
-is not reported. A 4096 x 4096 map of rooms takes about 15 s; the bundled
-maps 0.3 to 3 s.
+moving brushes and no other players. Every jump is tried at run speed: a
+sprint jump goes farther (about 300 units off a 160-high roof onto a lower
+roof, a lower floor or a ledge up to jump height 150 to 250 units across),
+so the graph does not have it. Check roof edges near lower roofs, and cover
+near raised floor, by hand, and keep players off what they should not
+reach with `common/clip`. A one-way pocket smaller than 3 spots is not
+reported. A 4096 x 4096 map of rooms takes about 15 s; the bundled maps
+0.3 s (box2guns) to about 9 s (peace_sd_kilnyard) on 4 cores.
 
 Like physics, timings on a `.bsp` reports a stale or leaked BSP as an ERROR;
 timings on a `.map` saved since its last compile times a geometry-only
@@ -313,7 +328,11 @@ overwrite a map edited in Radiant, unless you pass `--force`.
   east lane to site B, an open loading dock. Timed with `peacemap timings`
   (sprinting, from the fastest start): attackers reach A in 15.4 s and B in
   15.3 s, defenders 5.9 s sooner at each; the defenders rotate between the
-  sites in 12 s. No start sees another. It also plays FFA and TDM.
+  sites in 12 s. No start sees another. It also plays FFA and TDM. Two hint
+  brushes cover the whole map above z 160 and z 320 (they keep vis from
+  seeing over the roofs): hide them in Radiant with View > Filter > Hints
+  (Ctrl+H). Player-clip brushes keep jumps off the docks and the kiln roof
+  from landing on cover or on the office roof, and fill the drying window.
 - `dm_outpost`: a small FFA/TDM arena with Peace guns.
 - `box2guns`: the minimal weapon-test room, with a rocket launcher and a
   railgun. Its two lint warnings are expected: those guns' models are retail

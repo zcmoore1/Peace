@@ -3250,14 +3250,24 @@ def timings_table(d):
     lines = []
     teams = d["teams"]
     stuck = []
+    # markers by entity: two markers with one targetname (a copied info_null)
+    # are two places, each named with its entity
+    names = [m["targetname"] for m in d["markers"]]
+
+    def key(kind, name, entity):
+        return (name, entity) if kind == "marker" else (name, None)
+
+    def label(k):
+        return "%s (entity %d)" % k if k[1] is not None and names.count(k[0]) > 1 else k[0]
     by_target = {}
     for r in d["routes"]:
-        by_target.setdefault(r["to"], []).append(r)
-    order = [s["site"] for s in d["sites"]] + ["%s' starts" % t for t in reversed(teams)] + \
-        [m["targetname"] for m in d["markers"]]
-    width = max([len(t) for t in teams] + [7]) + 4 + max([len(o) for o in order] + [1])
-    for target in order:
-        routes = by_target.get(target, [])
+        by_target.setdefault(key(r.get("kind"), r["to"], r.get("entity")), []).append(r)
+    order = [(s["site"], None) for s in d["sites"]] + [("%s' starts" % t, None) for t in reversed(teams)] + \
+        [(m["targetname"], m["entity"]) for m in d["markers"]]
+    width = max([len(t) for t in teams] + [7]) + 4 + max([len(label(o)) for o in order] + [1])
+    for k in order:
+        routes = by_target.get(k, [])
+        target = label(k)
         if not routes:
             continue
         best = {}

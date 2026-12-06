@@ -181,6 +181,7 @@ class Brush(object):
                 raise ValueError("brush %s-%s has no thickness on axis %s"
                                  % (fmt(self.mins), fmt(self.maxs), "xyz"[axis]))
         self.detail = bool(detail)
+        self.group = None  # a Q3Map.group() it is written in, or None (worldspawn)
         self.sides = {}
         for key in _FACES:
             self.sides[key] = Side(shader, scale)
@@ -400,6 +401,21 @@ def _overlap_xy_strict(amin, amax, bmin, bmax):
     return True
 
 
+class Group(object):
+    """A func_group (Q3Map.group): its brushes are world brushes to q3map2,
+    which merges func_groups into the world, and to every check here; only
+    the group's keys set them apart."""
+
+    def __init__(self, m, keys):
+        self.map = m
+        self.keys = dict((k, str(v)) for k, v in keys.items())
+
+    def box(self, mins, maxs, shader, scale=0.5, faces=None, detail=False):
+        b = self.map.box(mins, maxs, shader, scale, faces, detail)
+        b.group = self
+        return b
+
+
 class Q3Map(object):
     """Accumulates worldspawn brushes plus point entities."""
 
@@ -410,11 +426,21 @@ class Q3Map(object):
         # as they are but cannot be checked or caulked.
         self.world_brushes = []
         self.entities = []
+        self.groups = []
 
     def box(self, mins, maxs, shader, scale=0.5, faces=None, detail=False):
         b = Brush(mins, maxs, shader, scale, faces, detail)
         self.world_brushes.append(b)
         return b
+
+    def group(self, **keys):
+        """A func_group with these keys (for example "_samplesize", q3map2's
+        lightmap sample size for its brushes: map.cpp). Its brushes are
+        written after the point entities, so those keep their Radiant
+        numbers."""
+        g = Group(self, keys)
+        self.groups.append(g)
+        return g
 
     def entity(self, classname, origin=None, **keys):
         e = {"classname": classname}
@@ -625,18 +651,30 @@ class Q3Map(object):
         out = [HEADER, "// entity 0", "{"]
         for k, v in self.world_keys.items():
             out.append('"%s" "%s"' % (k, v))
-        for n, b in enumerate(self.world_brushes):
-            out.append("// brush %d" % n)
-            if isinstance(b, Brush):
-                out.append(b.text(hidden.get(n, ())))
-            else:
-                out.append(b)
+
+        def brushes(group):
+            k = 0
+            for n, b in enumerate(self.world_brushes):
+                if getattr(b, "group", None) is not group:
+                    continue
+                out.append("// brush %d" % k)
+                out.append(b.text(hidden.get(n, ())) if isinstance(b, Brush) else b)
+                k += 1
+        brushes(None)
         out.append("}")
         for i, e in enumerate(self.entities, 1):
             out.append("// entity %d" % i)
             out.append("{")
             for k, v in e.items():
                 out.append('"%s" "%s"' % (k, v))
+            out.append("}")
+        for i, grp in enumerate(self.groups, len(self.entities) + 1):
+            out.append("// entity %d" % i)
+            out.append("{")
+            out.append('"classname" "func_group"')
+            for k, v in grp.keys.items():
+                out.append('"%s" "%s"' % (k, v))
+            brushes(grp)
             out.append("}")
         return "\n".join(out) + "\n"
 
@@ -677,6 +715,15 @@ def shell(m, mins, maxs, thickness, floor=FLOOR, wall=WALL, ceiling=CEIL, tile=1
     for xa, xb in zip([x0] + xs[1:-1], xs[1:-1] + [x1]):
         m.box((xa, y0 - t, z0), (xb, y0, z1), wall)                   # south wall
         m.box((xa, y1, z0), (xb, y1 + t, z1), wall)                   # north wall
+
+
+def ladder_face(edge):
+    """The material of a 64-wide ladder face: one 64-texel tile across (scale
+    1.0), its rails on the face's edges, and a rung every 16 units (scale
+    0.5). edge is the face's lowest x (a face looking along y) or y (along
+    x): q3map2 maps s = x or y there (Side), so the tile starts at the edge
+    when it is shifted (-edge) mod 64."""
+    return (LADDER, (1.0, 0.5), ((-edge) % 64, 0))
 
 
 # ---------------------------------------------------------------------------
@@ -834,10 +881,8 @@ def build_sd_starter():
     # --- the tower between the sites: ladder south, stairs north -----------
     m.box((-128, 384, 0), (128, 576, 128), WALL, faces={"top": FLOOR})
     # the ladder: only its front (south) face is climbable (surfaceparm
-    # ladder); one 64-texel tile across (scale 1.0, shifted 32 to centre it),
-    # rungs every 16 units (scale 0.5)
-    m.box((-32, 368, 0), (32, 384, 128), TRIM,
-          faces={"south": (LADDER, (1.0, 0.5), (32, 0))})
+    # ladder)
+    m.box((-32, 368, 0), (32, 384, 128), TRIM, faces={"south": ladder_face(-32)})
     for k in range(1, 8):                     # 7 steps of 16, 32 deep
         y = 576 + 32 * (k - 1)
         m.box((-64, y, 0), (64, y + 32, 128 - 16 * k), WALL,
@@ -916,22 +961,33 @@ def build_sd_starter():
 # Lanes: west (the drying racks) to site A, a covered drying shed; mid
 # through or over the kiln to the north plaza and its links to both sites;
 # east (the pallet yard) to site B, an open loading dock. Interior 4064 x
-# 4064 under a sky at 512: the ground is cut into tiles no bigger than 1024
-# (and a zone's own material), so q3map2 never has one floor face wider than
-# a 128-luxel lightmap at 16 units a luxel.
+# 4064 under a sky at 512.
+#
+# Lightmaps: q3map2's light stage puts every coplanar surface whose bounds
+# touch into one raw lightmap, whatever its brush or shader, and coarsens the
+# sample size until that fits 128 x 128 luxels (lightmaps_ydnar.cpp
+# AddSurfaceToRawLightmap, then the samplesize loop), so cutting the 4064-wide
+# ground into tiles alone would still light it at 33 units a luxel. Touching
+# ground tiles (and outer wall pieces) get different sample sizes, 16 (the
+# worldspawn's) to 12, in func_groups with "_samplesize", so no two ever
+# share a raw lightmap and each one fits at its own size.
 #
 # Cover heights, against MW2's body (70 standing, eye 60; 50 crouched, eye
-# 40; 30 prone, eye 11; a jump lifts the feet 39, about 41 at 125 fps):
-#   44  low cover: a crouched eye (40) is hidden, a standing one shoots over;
-#       too high to jump onto (the real Pmove jumps onto 40, never 44)
-#   52  a window sill (lintel 104): crouched, the body hides under it;
-#       standing, the eye is 8 over it; nobody climbs in
+# 40; 30 prone, eye 11). The real Pmove's standing jump rises 41.3 at 125 fps
+# (8 ms commands) and 46.4 at 333 fps (3 ms, the most at any command length):
+#   50  low cover: a crouched player (eye 40, top 50) is hidden, a standing
+#       one shoots over; too high to jump onto at any frame rate
+#   44  the drying window's sill (lintel 104), a player clip in the opening:
+#       a look through, never a way through; crouched, the eye is under it;
+#       and A rack 1 in front of it, under a clip cap
 #   56  chest cover: hides a crouched player whole (50); standing, only the
 #       head clears it (56..70)
 #   72  hides a standing player (70)
 #   112 a stack: blocks every standing line and cannot be climbed
 #   160 a lane's centrepiece / the kiln: blocks lines from the kiln roof too
 #   256 spawn walls, 320 buildings: never seen over, never reached
+# Cover a jump from a raised floor (the docks at 48, the kiln roof at 160)
+# would land on has a player-clip cap over it: bullets and sight pass.
 #
 # Structure for vis: the buildings, walls, the kiln and the lane centrepieces
 # are structural; everything a standing eye sees over (cover, parapets,
@@ -950,18 +1006,26 @@ def build_sd_kilnyard():
     X, Y, H, T = 2032, 2032, 512, 16
     BH = 320    # building blocks
     SH = 256    # spawn walls
+    LOW = 50    # low cover (see above)
 
     def wall(x0, y0, x1, y1, h, shader=BRICK):
-        m.box((x0, y0, 0), (x1, y1, h), shader, faces={"top": TRIM})
+        # a thin wall's top is a hazard-striped edge; a block's is a roof
+        top = TRIM if min(x1 - x0, y1 - y0) <= 64 else (METAL if shader == METAL else CONCRETE)
+        m.box((x0, y0, 0), (x1, y1, h), shader, faces={"top": top})
 
     def cover(x0, y0, x1, y1, h, shader=CRATE):
         m.box((x0, y0, 0), (x1, y1, h), shader, detail=True)
+
+    # the big coplanar pieces (ground tiles, outer walls), given sample sizes
+    # so that no two touching ones share a size (above)
+    samples = (16, 15, 14, 13, 12)
+    planes = []
 
     def floor(x0, y0, x1, y1, shader):
         xs, ys = _cuts(x0, x1, 1024), _cuts(y0, y1, 1024)
         for xa, xb in zip(xs, xs[1:]):
             for ya, yb in zip(ys, ys[1:]):
-                m.box((xa, ya, -T), (xb, yb, 0), shader)
+                planes.append(("ground", (xa, ya, -T), (xb, yb, 0), shader))
 
     # --- shell: ground by zone, sky, outer walls -----------------------------
     floor(-X, -Y, X, -1536, CLAY)            # south yards, attackers' spawn
@@ -973,16 +1037,41 @@ def build_sd_kilnyard():
     floor(896, 256, X, 1344, CLAY)            # site B
     floor(-X, 1344, X, Y, CLAY)               # back street, defenders' spawn
     xs, ys = _cuts(-X, X, 1024), _cuts(-Y, Y, 1024)
+    sky = []
     for xa, xb in zip(xs, xs[1:]):
         for ya, yb in zip(ys, ys[1:]):
-            m.box((xa - (T if xa == -X else 0), ya - (T if ya == -Y else 0), H),
-                  (xb + (T if xb == X else 0), yb + (T if yb == Y else 0), H + T), SKY)
+            sky.append(((xa - (T if xa == -X else 0), ya - (T if ya == -Y else 0), H),
+                        (xb + (T if xb == X else 0), yb + (T if yb == Y else 0), H + T)))
     for ya, yb in zip(ys, ys[1:]):
-        m.box((-X - T, ya - (T if ya == -Y else 0), -T), (-X, yb + (T if yb == Y else 0), H), WALL)
-        m.box((X, ya - (T if ya == -Y else 0), -T), (X + T, yb + (T if yb == Y else 0), H), WALL)
+        planes.append(("west", (-X - T, ya - (T if ya == -Y else 0), -T), (-X, yb + (T if yb == Y else 0), H),
+                       CONCRETE))
+        planes.append(("east", (X, ya - (T if ya == -Y else 0), -T), (X + T, yb + (T if yb == Y else 0), H),
+                       CONCRETE))
     for xa, xb in zip(xs, xs[1:]):
-        m.box((xa, -Y - T, -T), (xb, -Y, H), WALL)
-        m.box((xa, Y, -T), (xb, Y + T, H), WALL)
+        planes.append(("south", (xa, -Y - T, -T), (xb, -Y, H), CONCRETE))
+        planes.append(("north", (xa, Y, -T), (xb, Y + T, H), CONCRETE))
+    # in the order they always had: the ground, the sky, the outer walls
+    groups, colours = {}, []
+    for i, (kind, mins, maxs, shader) in enumerate(planes):
+        used = set(colours[j] for j in range(i) if planes[j][0] == kind and
+                   all(planes[j][1][a] <= maxs[a] and mins[a] <= planes[j][2][a] for a in range(3)))
+        colours.append(next(c for c in range(len(samples)) if c not in used))
+    for i, (kind, mins, maxs, shader) in enumerate(planes):
+        if kind != "ground":
+            continue
+        size = samples[colours[i]]
+        if size != samples[0] and size not in groups:
+            groups[size] = m.group(_samplesize=size)
+        (groups[size] if size != samples[0] else m).box(mins, maxs, shader)
+    for mins, maxs in sky:
+        m.box(mins, maxs, SKY)
+    for i, (kind, mins, maxs, shader) in enumerate(planes):
+        if kind == "ground":
+            continue
+        size = samples[colours[i]]
+        if size != samples[0] and size not in groups:
+            groups[size] = m.group(_samplesize=size)
+        (groups[size] if size != samples[0] else m).box(mins, maxs, shader)
 
     # --- attackers' spawn: gates W, N (screened) and E -------------------------
     wall(-544, -1728, -128, -1696, SH)        # N wall west
@@ -1001,10 +1090,10 @@ def build_sd_kilnyard():
 
     # --- south yards -------------------------------------------------------------
     cover(-1344, -1888, -1216, -1792, 56)     # SW pallets
-    cover(-1664, -1696, -1600, -1632, 44)     # SW crate
+    cover(-1664, -1696, -1600, -1632, LOW)    # SW crate
     cover(-1088, -1632, -960, -1536, 112)     # SW kiln cart (against WB1, as the SE one)
     cover(1216, -1760, 1344, -1664, 56)       # SE pallets
-    cover(1600, -1952, 1664, -1888, 44)       # SE crate
+    cover(1600, -1952, 1664, -1888, LOW)      # SE crate
     cover(960, -1632, 1088, -1536, 112)       # SE kiln cart
     cover(-704, -1696, -576, -1600, 112)      # S street stack W
     cover(576, -1696, 704, -1600, 112)        # S street stack E
@@ -1014,9 +1103,9 @@ def build_sd_kilnyard():
     cover(-2032, -480, -1696, -416, 112)      # W aisle stack
     cover(-1664, -1216, -1376, -1152, 112)    # E aisle stack
     cover(-1600, -96, -1376, -32, 112)        # N stack E
-    cover(-1952, -1408, -1920, -1216, 44)     # rack S
-    cover(-1472, -608, -1440, -352, 44)       # rack E
-    cover(-1760, -224, -1728, -32, 44)        # rack N
+    cover(-1952, -1408, -1920, -1216, LOW)    # rack S
+    cover(-1472, -608, -1440, -352, LOW)      # rack E
+    cover(-1760, -224, -1728, -32, LOW)       # rack N
     cover(-1696, -1376, -1632, -1312, 56)     # WL crate
 
     # --- the blocks between the lanes, cut by the south links ------------------
@@ -1038,8 +1127,8 @@ def build_sd_kilnyard():
     m.box((1888, -384, 0), (2032, -352, 32), CONCRETE, faces={"north": TRIM}, detail=True)
     m.box((1888, -352, 0), (2032, -320, 16), CONCRETE, faces={"north": TRIM}, detail=True)
     cover(1440, -1248, 1504, -1184, 56)       # EL crate a
-    cover(1504, -128, 1568, -64, 44)          # EL crate b
-    cover(1472, -704, 1504, -448, 44)         # EL rack
+    cover(1504, -128, 1568, -64, LOW)         # EL crate b
+    cover(1472, -704, 1504, -448, LOW)        # EL rack
 
     # --- mid south: Clay Cut -------------------------------------------------------
     # the clay heap: hides the N gate area from the kiln roof, and every line
@@ -1047,8 +1136,8 @@ def build_sd_kilnyard():
     wall(-128, -1120, 128, -896, 160)
     m.box((-448, -1344, 0), (-256, -1312, 56), BRICK, faces={"top": TRIM}, detail=True)
     m.box((256, -640, 0), (448, -608, 56), BRICK, faces={"top": TRIM}, detail=True)
-    cover(-384, -544, -320, -480, 44)
-    cover(320, -1248, 384, -1184, 44)
+    cover(-384, -544, -320, -480, LOW)
+    cover(320, -1248, 384, -1184, LOW)
 
     # --- the kiln: x[-512,512] y[0,640], roof at 160, two dog-leg tunnels -----
     # W tunnel: S leg x[-480,-352] y[0,256], jog x[-480,-96] y[256,384],
@@ -1067,36 +1156,51 @@ def build_sd_kilnyard():
     m.box((-96, 384, 0), (352, KN, RS), BRICK)
     for x0, y0, x1, y1 in ((-480, KS, -352, 256), (-480, 256, -96, 384), (-224, 384, -96, KN),
                            (96, KS, 224, 256), (96, 256, 480, 384), (352, 384, 480, KN)):
-        m.box((x0, y0, TC), (x1, y1, RS), BRICK, faces={"bottom": CEIL})   # lintels
+        m.box((x0, y0, TC), (x1, y1, RS), BRICK, faces={"bottom": CONCRETE})   # lintels
     m.box((-512, KS, RS), (512, KN, KH), CONCRETE,
           faces={"south": TRIM, "north": TRIM, "east": TRIM, "west": TRIM})  # roof
     m.box((-48, 272, KH), (48, 368, 448), BRICK)                           # chimney
-    m.box((-512, KS, KH), (-480, KN, KH + 44), BRICK, faces={"top": TRIM},
+    m.box((-512, KS, KH), (-480, KN, KH + LOW), BRICK, faces={"top": TRIM},
           detail=True)                                                    # parapets
-    m.box((480, KS, KH), (512, KN, KH + 44), BRICK, faces={"top": TRIM}, detail=True)
-    # south parapet (44), open x[-96,0] where the stair arrives: the roof's
-    # north half no longer looks down the mid corridor into South Street
-    m.box((-480, KS, KH), (-96, KS + 16, KH + 44), BRICK, faces={"top": TRIM}, detail=True)
-    m.box((0, KS, KH), (480, KS + 16, KH + 44), BRICK, faces={"top": TRIM}, detail=True)
-    # flue cap (44) behind the stair head: the gap's lines from the roof's
-    # north half into South Street stop on it; 64 clear of the parapet
-    m.box((-144, 80, KH), (48, 96, KH + 44), METAL, faces={"top": TRIM}, detail=True)
+    m.box((480, KS, KH), (512, KN, KH + LOW), BRICK, faces={"top": TRIM}, detail=True)
+    # south parapet, open x[-96,0] where the stair arrives: the roof's north
+    # half no longer looks down the mid corridor into South Street
+    m.box((-480, KS, KH), (-96, KS + 16, KH + LOW), BRICK, faces={"top": TRIM}, detail=True)
+    m.box((0, KS, KH), (480, KS + 16, KH + LOW), BRICK, faces={"top": TRIM}, detail=True)
+    # flue cap behind the stair head: the gap's lines from the roof's north
+    # half into South Street stop on it; 64 clear of the parapet
+    m.box((-144, 80, KH), (48, 96, KH + LOW), METAL, faces={"top": TRIM}, detail=True)
     m.box((-320, 128, KH), (-192, 192, KH + 56), METAL, detail=True)       # roof vents
     m.box((192, 448, KH), (320, 512, KH + 56), METAL, detail=True)
     for k in range(1, 11):        # attackers' stair: along the south face, rising east
         x = -352 + 32 * (k - 1)
         m.box((x, KS - 96, 0), (x + 32, KS, 16 * k), CONCRETE, faces={"west": TRIM}, detail=True)
     m.box((64, KN, 0), (128, KN + 16, KH), TRIM,
-          faces={"north": (LADDER, (1.0, 0.5), (32, 0))}, detail=True)     # defenders' ladder
+          faces={"north": ladder_face(64)}, detail=True)                  # defenders' ladder
 
     # --- north plaza (Kiln Front) x[-512,512] y[640,1024] -------------------------
-    m.box((-160, 800, 0), (160, 960, 128), BRICK, faces={"top": TRIM})    # office
+    m.box((-160, 800, 0), (160, 960, 128), BRICK, faces={"top": CONCRETE})  # office
     m.box((-176, 848, 0), (-160, 912, 128), TRIM,
-          faces={"west": (LADDER, (1.0, 0.5), (32, 0))}, detail=True)     # its ladder
+          faces={"west": ladder_face(848)}, detail=True)                  # its ladder
     m.box((-160, 800, 128), (160, 816, 184), BRICK, faces={"top": TRIM},
           detail=True)                                                    # its parapet
-    cover(-416, 800, -352, 864, 44)           # MN crate W (out of a drop off the kiln roof)
+    # A running jump off the kiln roof's north edge reaches the parapet's top
+    # and a sprint jump the office roof, over the parapet or slanting in over
+    # its west or east edge. A clip cap above the parapet, higher than the
+    # jump off the 160 roof gets at any frame rate (46.4), and a clip ceiling
+    # over the plaza in front of the kiln, 1 above a head on the roof (230):
+    # a walk or a run off the edge passes under it, a jump off it bonks and
+    # drops into the plaza. Open over the defenders' ladder, whose column
+    # leads only to the capped parapet.
+    m.box((-160, 800, 184), (160, 816, 256), CLIP)
+    body = game().default_height - game().mins_z     # 70, from bg_public.h
+    m.box((-512, KN, KH + body + 1), (32, 800, 256), CLIP)
+    m.box((160, KN, KH + body + 1), (512, 800, 256), CLIP)
+    cover(-416, 800, -352, 864, LOW)         # MN crate W
     cover(288, 896, 352, 960, 56)             # MN crate E
+    # both are within a jump (W a drop) off the kiln roof: clip caps
+    m.box((-416, 800, LOW), (-352, 864, 256), CLIP)
+    m.box((288, 896, 56), (352, 960, 256), CLIP)
 
     # --- north blocks: A link y[896,1024], B link y[768,896], Z corridor -------
     wall(-896, 256, -512, 896, BH)
@@ -1118,22 +1222,28 @@ def build_sd_kilnyard():
     wall(-1856, 256, -896, 288, BH)           # A main S wall (in at x[-2032,-1856])
     wall(-1504, 288, -1472, 480, BH)          # A main E wall
     wall(-2032, 448, -1664, 480, BH)          # A main N wall (out at x[-1664,-1504])
-    m.box((-1792, 512, 224), (-1152, 1024, 240), METAL, faces={"bottom": CEIL})  # shed roof
+    m.box((-1792, 512, 224), (-1152, 1024, 240), METAL)                   # shed roof
     # shed W wall, from the A main N wall (no gap), with the drying window
-    # y[640,768], sill 52, lintel 104: the west yard's look at the pad
-    wall(-1792, 480, -1760, 640, 224)
-    m.box((-1792, 640, 0), (-1760, 768, 52), BRICK, faces={"top": TRIM},
+    # y[672,736], sill 44, lintel 104: the west yard's look at the pad, not at
+    # A Arch's exit; a player clip fills the opening (look, never climb, in)
+    wall(-1792, 480, -1760, 672, 224)
+    m.box((-1792, 672, 0), (-1760, 736, 44), BRICK, faces={"top": TRIM},
           detail=True)                                                    # sill
-    m.box((-1792, 640, 104), (-1760, 768, 224), BRICK, faces={"bottom": TRIM, "top": TRIM})
-    wall(-1792, 768, -1760, 992, 224)
+    m.box((-1792, 672, 104), (-1760, 736, 224), BRICK, faces={"bottom": TRIM, "top": TRIM})
+    m.box((-1792, 672, 44), (-1760, 736, 104), CLIP)
+    wall(-1792, 736, -1760, 992, 224)
     wall(-1792, 992, -1280, 1024, 224)        # shed N wall, door x[-1280,-1184]
     wall(-1184, 992, -1152, 1024, 224)
     m.box((-1184, 512, 0), (-1152, 544, 224), BRICK, detail=True)          # shed posts; the
     m.box((-1504, 480, 0), (-1472, 544, 224), BRICK, detail=True)          # W one meets A Arch's E wall
     m.box((-1536, 640, 0), (-1408, 768, 2), TRIM, faces={"top": (SITE_A, 1.0)},
           detail=True)                                                    # pad
+    # A rack 1 stays 44, so the drying window's lines to the pad pass over it
+    # (at 50 it would hide all but a window watcher's head), with a clip cap
+    # to 64: nobody stands on it at any frame rate
     cover(-1696, 608, -1664, 864, 44)         # A rack 1
-    cover(-1344, 768, -1312, 928, 44)         # A rack 2
+    m.box((-1696, 608, 44), (-1664, 864, 64), CLIP)
+    cover(-1344, 768, -1312, 928, LOW)        # A rack 2
     cover(-1408, 576, -1344, 640, 56)         # A crate
     cover(-1088, 384, -960, 512, 72)          # A kiln cart
     cover(-1408, 704, -1376, 768, 56)         # A trolley (64 clear of the A crate)
@@ -1160,12 +1270,20 @@ def build_sd_kilnyard():
     wall(1216, 960, 1664, 1088, 160, METAL)
     cover(1216, 576, 1280, 640, 56)           # B stack 1
     cover(1440, 608, 1504, 640, 56)           # B pallet
+    # the B link runs straight from the plaza and the office roof: a screen
+    # at its site end, so no line from mid runs down it onto the pad
+    cover(960, 752, 1024, 832, 112)           # B link screen
     m.box((1664, 248, 128), (1792, 256, 256), TRIM, faces={"south": (SITE_B, 1.0)},
           detail=True)                                                    # sign
     m.box((504, 896, 128), (512, 1024, 256), TRIM, faces={"west": (SITE_B, (-1.0, 1.0))},
           detail=True)                                                    # sign
-    cover(1408, 448, 1472, 512, 44)           # B stack 2
+    cover(1408, 448, 1472, 512, LOW)         # B stack 2
     cover(1920, 480, 2032, 544, 112)          # B stack 3 (against B Gate's N wall)
+    # a jump off the B dock lands on the pallet and stack 2: clip caps (and
+    # one on stack 1, the next one along)
+    m.box((1440, 608, 56), (1504, 640, 160), CLIP)
+    m.box((1408, 448, LOW), (1472, 512, 160), CLIP)
+    m.box((1216, 576, 56), (1280, 640, 160), CLIP)
     cover(1504, 1184, 1664, 1248, 112)        # B back screen
     wall(896, 1312, 1536, 1344, BH, METAL)    # B back wall, door x[1536,1664]
     wall(1664, 1312, 2032, 1344, BH, METAL)
@@ -1221,7 +1339,9 @@ def build_sd_kilnyard():
     # block or the cart shed, and from below 320 nothing over a building.
     # Without them a ground leaf reached up to the sky and saw over every
     # roof: the average spot had half the map's floor in its PVS; with them
-    # 28 % (a standing eye really sees 8 %).
+    # 28 % (a standing eye really sees 8 %). Radiant draws them as two
+    # see-through sheets over the whole map: View > Filter > Hints (Ctrl+H)
+    # hides them.
     for z in (KH, BH):
         m.box((-X, -Y, z), (X, Y, H), SKIP, faces={"bottom": HINT})
 
@@ -1229,7 +1349,8 @@ def build_sd_kilnyard():
     for o in ((-416, 128, 96), (-352, 320, 96), (-160, 512, 96),
               (160, 128, 96), (352, 320, 96), (416, 512, 96)):
         m.entity("light", o, light=220)        # kiln tunnels
-    for o in ((-1632, 640, 200), (-1312, 640, 200), (-1632, 896, 200), (-1312, 896, 200)):
+    # 64 under the roof: nearer, the renderer burns the roof above them white
+    for o in ((-1632, 640, 160), (-1312, 640, 160), (-1632, 896, 160), (-1312, 896, 160)):
         m.entity("light", o, light=260)        # under the drying shed's roof
     for o in ((-240, 1168, 96), (240, 1168, 96)):
         m.entity("light", o, light=200)        # the Z corridor's jog

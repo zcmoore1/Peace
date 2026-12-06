@@ -243,7 +243,7 @@ static const char *UI_ClassWeaponDescription( int weapon ) {
 	case WP_MACHINEGUN: return "Automatic rifle. A flexible choice for sustained fire.";
 	case WP_M16: return "Three-round burst rifle with a pump-action Masterkey. Separate rifle and shotgun ammunition.";
 	case WP_SHOTGUN: return "Semi-automatic shotgun. Load shells individually for close-range fights.";
-	case WP_G19: return "One shot per press. Equip Select Fire to switch between semi-auto and full-auto.";
+	case WP_G19: return "Semi-auto pistol. Fits Select Fire and Tactical Knife.";
 	case WP_M40A3: return "Bolt-action sniper rifle with an integral scope. No optional attachments.";
 	case WP_RAILGUN: return "Single-shot precision weapon with a long recovery between shots.";
 	case WP_ROCKET_LAUNCHER: return "Direct-fire explosive rockets. Watch your distance from the blast.";

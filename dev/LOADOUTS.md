@@ -46,7 +46,7 @@ are unchanged.
   It is not a mute-all perk: shots, reloads, jump sounds, heavier landing impacts
   and entering/leaving water still behave normally.
 - Second Nature unlocks a second optional attachment slot **on each gun**.
-  By default the editor allows one. The G19 accepts Select Fire. Other
+  By default the editor allows one. The G19 accepts Select Fire and Tactical Knife. Other
   compatible guns accept Red dot. The M300 has an integral scope.
 - Lightweight is MW2's (`_perkfunctions.gsc` setLightWeight): **x1.07 on the
   class speed**, so on the ground only (running, sprinting, crouching, aiming
@@ -142,6 +142,20 @@ In a match, press Escape and choose **CHANGE CLASS**, or enter `class` in the
 console. Highlight a saved class and activate it with Enter/A or a mouse click
 to equip it and resume the match. `class 4` directly selects the first saved custom
 class. The new loadout arrives on the next spawn (next round in S&D), not instantly.
+
+### G19 Tactical Knife
+
+Choose **Pistols → G19 → Attachments → Tactical Knife** in either slot. Equip
+Second Nature to fit Select Fire as well. The blade points forward from the
+pinky side of the left hand, parallel to the barrel, beneath the pistol hand.
+
+Start with the primary fully drawn. Tap **Y** (Triangle on PlayStation) and
+start sprinting as the G19 begins to appear. While moving forward, tap **Y**
+twice to cancel the pistol's holster, then release forward. During the draw
+the wrist turns inward. Running brings it toward the sprint carry, and the
+cancelled holster lets it settle back to idle when sprint ends. Each new pose
+blends from the wrist on screen, so the timing determines which way it turns.
+The regular melee input uses the existing melee action.
 
 ### G19 Select Fire
 

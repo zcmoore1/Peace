@@ -12,6 +12,11 @@
   "sprint_in_ms": 300,
   "sprint_loop_ms": 600,
   "sprint_out_ms": 300,
+  "support_wrist": {
+    "draw_into_view": 0.22,
+    "draw": [[0, 0], [0.15, -112], [0.52, -105], [1, 0]],
+    "sprint_pitch": 100
+  },
   "draw": [
     {
       "t": 0,

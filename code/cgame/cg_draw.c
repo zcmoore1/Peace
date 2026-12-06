@@ -2433,8 +2433,10 @@ static void CG_DrawWeaponPickup(void) {
 	if (ps->pickupTarget < MAX_CLIENTS || ps->pickupTarget >= ENTITYNUM_MAX_NORMAL ||
 		ps->pickupHeld == 2 || CG_SNDUseInRange() ||
 		!BG_WeaponItem(&cg_entities[ps->pickupTarget].currentState, &gun)) return;
-	Com_sprintf(prompt, sizeof(prompt), "Hold RELOAD: %s%s",
-		BG_FindItemForWeapon(gun.weapon)->pickup_name, gun.attachments & BG_ATTACHMENT_SWITCH ? " + Select Fire" : (gun.attachments & BG_ATTACHMENT_REDDOT ? " + Red Dot" : ""));
+	Com_sprintf(prompt, sizeof(prompt), "Hold RELOAD: %s%s%s%s", BG_FindItemForWeapon(gun.weapon)->pickup_name,
+		gun.attachments & BG_ATTACHMENT_REDDOT ? " + Red Dot" : "",
+		gun.attachments & BG_ATTACHMENT_SWITCH ? " + Select Fire" : "",
+		gun.attachments & BG_ATTACHMENT_TACTICAL_KNIFE ? " + Tactical Knife" : "");
 	CG_DrawSmallString(320 - CG_DrawStrlen(prompt) * SMALLCHAR_WIDTH / 2, 300, prompt, 1);
 	if (ps->pickupTime > 0) {
 		CG_FillRect(220, 320, 200, 5, back);

@@ -23,6 +23,7 @@ Each layer has:
 */
 
 #include "cg_local.h"
+#include "../game/bg_g19_data.h"
 
 // ---------------------------------------------------------------------------
 // Clip indices used by the viewmodel config.
@@ -120,7 +121,14 @@ static int           cg_cutCommandTime, cg_cutWeapon, cg_cutSlot;
 
 static qboolean CG_WeapAnim_SampleLayers(const weapAnimDef_t *def, refEntity_t *entity);
 
+// The support wrist can take the running posture while the pistol is still
+// drawing. Remember the wrist actually displayed when its pose changes.
+static int cg_wristGoal, cg_wristStart;
+static qboolean cg_wristValid;
+static modelJointTransform_t cg_wristFrom, cg_wristShown;
+
 static void CG_WeapAnim_ResetReturn(void) {
+	cg_wristValid = qfalse;
 	cg_lastFrameValid = cg_lastPoseValid = cg_returnPoseValid = qfalse;
 	cg_returnTime = RETURN_BLEND_MSEC;
 	cg_previousBaseAction = qfalse;
@@ -1099,11 +1107,63 @@ qboolean CG_WeapAnim_LadderStowed( const playerState_t *ps ) {
 		  ps->weapon == cg_weapAnimWeapon );
 }
 
+// Each interruption starts from the displayed wrist. The renderer takes the
+// shortest arc to the new ordinary clip. The pistol retains its own layers.
+static void CG_WeapAnim_SupportWrist(const playerState_t *ps, refEntity_t *entity) {
+	const weapAnimDef_t *def = &bg_weapAnimDefs[WP_G19];
+	static modelPose_t shown;
+	modelPose_t source, target, mixed;
+	int goal = -1;
+	float weight;
+
+	if (!entity->pose || entity->pose->numJoints <= G19_WRIST_JOINT) {
+		cg_wristValid = qfalse;
+		return;
+	}
+	if ((ps->pm_flags & PMF_SPRINTING) && !(ps->weaponAction & WA_TYPE_MASK) &&
+		(ps->weaponstate == WEAPON_RAISING || ps->weaponstate == WEAPON_DROPPING ||
+		 ps->weaponstate == WEAPON_READY || ps->weaponstate == WEAPON_SPRINT_IN ||
+		 ps->weaponstate == WEAPON_SPRINTING || ps->weaponstate == WEAPON_SPRINT_OUT))
+		goal = WANIM_SPRINT_LOOP;
+	else if (ps->weaponstate == WEAPON_READY || ps->weaponstate == WEAPON_SPRINT_OUT)
+		goal = WANIM_IDLE;
+
+	if (goal >= 0) {
+		int frame = def->clips[goal].firstFrame;
+		if (!trap_R_BuildModelPose(entity->hModel, frame, frame, 0, &target)) return;
+		target.joints[0] = target.joints[G19_WRIST_JOINT];
+	} else {
+		target.joints[0] = entity->pose->joints[G19_WRIST_JOINT];
+	}
+	if (!cg_wristValid || cg.time < cg_wristStart) {
+		cg_wristFrom = target.joints[0];
+		cg_wristStart = cg.time;
+	} else if (goal != cg_wristGoal) {
+		cg_wristFrom = cg_wristShown;
+		cg_wristStart = cg.time;
+	}
+	cg_wristGoal = goal;
+	cg_wristValid = qtrue;
+	weight = (cg.time - cg_wristStart) * MOVE_BLEND_SPEED;
+	if (weight < 1.0f) {
+		source.numJoints = target.numJoints = 1;
+		source.joints[0] = cg_wristFrom;
+		trap_R_BlendModelPoses(&mixed, &source, 1.0f-weight, &target, weight);
+		cg_wristShown = mixed.joints[0];
+	} else {
+		cg_wristShown = target.joints[0];
+	}
+	shown = *entity->pose;
+	shown.joints[G19_WRIST_JOINT] = cg_wristShown;
+	entity->pose = &shown;
+}
+
 qboolean CG_WeapAnim_Apply( playerState_t *ps, refEntity_t *entity, int msec ) {
 	if ( ps->weapon <= WP_NONE || ps->weapon >= WP_NUM_WEAPONS ) return qfalse;
 	// native or QVM alike: a QVM's pose pointer is translated, and bounds
 	// checked, at the engine's boundary (CL_AddRefEntityFromVM)
 	entity->pose = CG_WeapAnim_BuildPose( ps, entity->hModel, msec ) ? &cg.weaponPose : NULL;
+	if (ps->weapon == WP_G19) CG_WeapAnim_SupportWrist(ps, entity);
 	return CG_WeapAnim_SampleLayers(&bg_weapAnimDefs[ps->weapon], entity);
 }
 

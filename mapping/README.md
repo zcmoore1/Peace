@@ -118,6 +118,10 @@ the numbers in Help > Peace mapping guide):
   `common/clip`). To have the checker climb it, place an `info_null` with
   `targetname` `check_ladder1` (any name starting `check_ladder`) just above
   the floor in front of it, with `angle` facing the ladder.
+- **Timing markers:** an `info_null` with `targetname` `timing_<label>`
+  (`timing_mid`, `timing_window`, ...) just above the floor adds a row for
+  that place to the S&D timings (below). The game removes `info_null`, so
+  markers cost nothing in play.
 - **Guns:** `weapon_m16`, `weapon_g19` and `weapon_m40a3` have Peace art.
   Rest the editor box on the floor (origin 16 above it). The game's own box
   is one unit smaller each way, and a gun whose game box touches a brush
@@ -138,6 +142,7 @@ seals the map and lights it with a sun. All of them are drawn by
 | compile BSP only / quick / final | q3map2 on the stage. BSP only is fast and finds leaks. Final is full vis and light. The `.bsp` lands beside the `.map`. |
 | check (the game types its .arena lists) | lint + rules + physics, below. |
 | check for Search and Destroy / every game type | The same, for those modes. |
+| S&D timings | How long each side takes to each site, the other side's starts and every timing marker, running and sprinting, and a picture. See below. |
 | test in S&D / FFA / TDM | Copies the map into the engine's data folder (Linux `~/.local/share/Quake3/baseq3/maps`), starts Peace on it, and reports when you quit the game. |
 | dedicated server S&D load check | Loads the map on `ioq3ded` in S&D with two training dummies for 15 s and reads the log (spawn errors, freed items, invalid sites). Needs no display or player model. |
 | quick compile, check, test S&D | All three in turn, stopping at the first failure. |
@@ -164,7 +169,14 @@ window: click one to select that entity.
   - items do not start in solid;
   - each site has a floor and can be planted (a standing spot in its radius
     that can see it) and defused;
-  - ladder markers attach and climb.
+  - ladder markers attach and climb;
+  - with the movement graph (the S&D timings' graph, below): every site can
+    be reached from the attackers' starts and from the defenders' starts,
+    and every start reaches every site its side reaches (ERROR otherwise);
+    in FFA and TDM every `info_player_deathmatch` reaches every other one
+    and can be reached from them (a one-way drop is fine only with a way
+    back); floor that players can drop or jump into but never leave is a
+    WARN, with where it is.
 
 A line reads:
 
@@ -177,6 +189,71 @@ check compiles a geometry-only copy in a temporary folder, so it always
 checks the map as it is, and your `.bsp` is left alone. When physics cannot
 run (no C compiler, the map does not compile), the result is INCOMPLETE,
 exit 1, never PASS.
+
+## S&D timings
+
+    python3 mapping/tools/peacemap.py timings mapping/src/yourmap.map [--gametype sd] [--image FILE.png] [--json FILE.json]
+
+(Build menu: **Peace: S&D timings**.) mapcheck lays a grid of 32 units over
+the floor: one spot per floor height in each cell, found every 8 units, so
+it sees any gap of 38 units or more (the player is 30 wide). It joins two
+neighbouring spots where Peace's real `Pmove` gets from one to the other:
+the player put on the first spot already running at 190 (`g_speed`), forward
+held and the view turned at the second every command. Stairs, slopes, steps,
+drops (one-way), ledges up to the jump height (one jump press) and ladders
+(forward climbs, back climbs down) all come out of that. An edge's time
+includes what arriving below full speed costs (a step up, a hard landing,
+MW2's landing slowdown after a jump), measured with the same `Pmove`.
+Dijkstra over those times gives each side's earliest arrival everywhere.
+
+Each route is then run again as one continuous `Pmove` run from a standing
+start, by a controller that steers along the path (cutting across where the
+way is clear and the floor is there, sliding along a wall it is pressed
+against, jumping where the path jumps): once running, once sprinting the way
+a player sprints in MW2 (a press starts it, a fresh press would end it; it
+runs out after 4 s and is pressed again as soon as more than 1 s of the
+meter is back). For peace_sd_starter:
+
+    attackers -> A                 run  7.9 s  sprint  5.7 s   (fastest start entity 7, slowest entity 6: run 9.2 s, sprint 6.7 s)
+    defenders -> A                 run  1.8 s  sprint  1.3 s   (fastest start entity 11, slowest entity 18: run 4.8 s, sprint 3.2 s)
+    A: defenders lead by 6.1 s; the attackers' route meets the defenders at (-468 -20 0), 5.1 s in (the defenders there by 5.0 s)
+
+- The first column is the fastest start's route; in brackets the slowest
+  start's. Entity numbers are Radiant's.
+- *lead* is the difference of the two sides' running times to the site.
+- *meets* is the contact point: the first spot on the attackers' route that
+  the defenders reach no later than the attackers do, and both times.
+- The same rows follow for the other site, each side's way to the other
+  side's starts and every `timing_<label>` marker, then the rotations: from
+  one site's plant spot into the other's plant zone (the same for both
+  sides: the movement is).
+- A time marked `~ ... *` is the graph's: the replay did not get there, and
+  a note after the table says where it stopped.
+
+The picture, `<map>_timings.png` beside the BSP (for a BSP in
+`assets/baseq3/maps`, in `mapping/src`; gitignored), is the map from above,
+north up: red floor the attackers reach first, blue the defenders, the
+deeper the bigger the lead (full colour at 5 s); yellow where both arrive
+together; grey floor nobody reaches (wall and crate tops); dark where there
+is no floor at all. The lines are the fastest routes to the sites, the x
+marks the contact points, squares the starts, circles the sites with their
+radius, diamonds the markers. `--json` keeps the whole graph: every spot
+with each side's arrival time, every edge with its time and kind (walk,
+drop, jump, ladder), and every route with its waypoints and replay times.
+
+FFA and TDM have no sides: `--gametype ffa` reports the time from the
+nearest spawn to each marker, and the picture shades the floor by it.
+
+Limits: the times are for a class speed of 1.0 (SMG, pistol and sniper
+classes); a rifle or shotgun class (0.95) takes about 5% longer on the
+ground. The graph has no crouch-only or prone-only passages, no water, no
+moving brushes and no other players. A one-way pocket smaller than 3 spots
+is not reported. A 4096 x 4096 map of rooms takes about 15 s; the bundled
+maps 0.3 to 3 s.
+
+Like physics, timings on a `.bsp` reports a stale or leaked BSP as an ERROR;
+timings on a `.map` saved since its last compile times a geometry-only
+compile of it made in a temporary folder, as check does.
 
 ## In the menu, and into the game
 
@@ -208,6 +285,7 @@ data folder, which wins over the game folder's; delete it when done
 | `stage` | Refresh the stage. |
 | `compile MAP [--bsp-only \| --quick \| --final]` | Compile. |
 | `lint`, `rules`, `physics`, `check MAP\|BSP [--gametype arena\|sd\|ffa\|tdm\|all]` | Run the checks. `arena`, the default, means the modes the `.arena` lists, or S&D when there is none. |
+| `timings MAP\|BSP [--gametype arena\|sd\|ffa\|tdm] [--image FILE.png] [--json FILE.json] [--grid N]` | The S&D timings table and picture (above). `--grid` is the graph's cell, 16 to 64 (default 32). |
 | `test MAP\|BSP [--gametype sd\|ffa\|tdm] [--dedicated] [--seconds N]` | Start the game on the map. |
 | `playtest MAP [--gametype ..] [--dedicated]` | compile `--quick`, check, test. What the test needs (game build, display, player model) is checked first. |
 | `install MAP\|BSP [--into DIR]` | Check, then copy into `assets/baseq3`. |
@@ -244,8 +322,13 @@ physics runs, and again when its sources change. To build or run it
 yourself:
 
     sh mapping/check/run-mapcheck.sh [--gametype sd] [--map FILE.map] FILE.bsp
+    sh mapping/check/run-mapcheck.sh --timings OUT.json --gametype sd [--map FILE.map] FILE.bsp
 
-Pass `--map` with the source `.map` to get Radiant's entity numbers.
+Pass `--map` with the source `.map` to get Radiant's entity numbers. The
+movement graph is `check/navgraph.c`, which `mapcheck.c` includes; the
+checker is built with optimisation (`-O2`, `/O2`) because the graph runs the
+real `Pmove` millions of times. `MAPCHECK_NAV_DEBUG=1` prints every command
+of every route's replay.
 q3map2 leaves lights, func_groups and misc_models out of the BSP, so BSP
 numbers run lower.
 
@@ -258,6 +341,8 @@ and server code, on pull requests, and by hand. It runs:
 - the four generators' `--check`;
 - q3map2 built from NRC 20260114 (cached);
 - `peacemap.py ci`;
+- `peacemap.py timings` on `peace_sd_starter`, every route replayed to its
+  end;
 - the dedicated S&D load check of `peace_sd_starter`, which must give
   `test: PASS (0 warnings)`.
 
@@ -268,6 +353,7 @@ To run the same locally:
     python3 mapping/tools/mapgen.py --check
     python3 mapping/tools/make_levelshot.py --check
     python3 mapping/tools/peacemap.py ci
+    python3 mapping/tools/peacemap.py timings mapping/src/peace_sd_starter.map --gametype sd
     python3 mapping/tools/peacemap.py test mapping/src/peace_sd_starter.map --gametype sd --dedicated
 
 `ci` leaves the compiled `.bsp` files in `mapping/src` (gitignored).

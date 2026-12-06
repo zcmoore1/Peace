@@ -1,6 +1,7 @@
 /* mapcheck: Peace's map checker.
  *
- *   mapcheck [--gametype sd|ffa|tdm|all] [--map FILE.map] FILE.bsp
+ *   mapcheck [--gametype sd|ffa|tdm|all] [--map FILE.map] [--grid N] FILE.bsp
+ *   mapcheck --timings FILE.json [--gametype sd|ffa|tdm] [--map FILE.map] [--grid N] FILE.bsp
  *
  * Loads a compiled map with the engine's own collision loader (cm_load.c,
  * cm_trace.c, cm_test.c, cm_patch.c) and drives the game's own player
@@ -37,14 +38,23 @@
  *    which team spawns where, and the counts;
  *  - ladder markers: an entity whose targetname starts with check_ladder,
  *    with an angle facing a ladder; a player walking that way from it must
- *    attach (PM_CheckLadder) and climb.
+ *    attach (PM_CheckLadder) and climb;
+ *  - reachability, on the movement graph navgraph.c builds with the real
+ *    Pmove: S&D sites from each side's starts and each start to every site,
+ *    FFA/TDM spawns to one another both ways, and floor that can be entered
+ *    but not left (a WARN).
  * Collision is the world plus the solid movers that sit still at round
  * start (func_static, a closed func_door, func_button, func_plat at rest).
  * Moving ones (func_train, func_rotating, func_bobbing, func_pendulum) and
- * other players are not part of it, and nothing checks that a spot can be
- * walked to from a spawn. */
+ * other players are not part of it.
+ *
+ * --timings writes the movement graph of one gametype, each side's arrival
+ * time everywhere and the routes (each replayed running and sprinting as one
+ * continuous Pmove run) to a JSON file, and prints only the reachability
+ * lines; peacemap.py timings turns it into a table and a picture. */
 #include "../../code/game/bg_pmove.c"
 #include "../../code/qcommon/cm_local.h"
+#include <time.h>
 
 static playerState_t ps;
 static pmove_t move;
@@ -171,6 +181,7 @@ typedef struct {
 
 static mcEnt_t *ents;
 static int numEnts;
+static const char *bspName;
 
 static char *MC_CopyString( const char *s ) {
 	char *c = malloc( strlen( s ) + 1 );
@@ -1311,17 +1322,23 @@ static void CheckBspHeader( const char *path ) {
 	}
 }
 
+#include "navgraph.c"
+
 /* --- main ------------------------------------------------------------------- */
 static void Usage( void ) {
-	fprintf( stderr, "usage: mapcheck [--gametype sd|ffa|tdm|all] [--map FILE.map] FILE.bsp\n"
+	fprintf( stderr, "usage: mapcheck [--gametype sd|ffa|tdm|all] [--map FILE.map] [--grid N] FILE.bsp\n"
+		"       mapcheck --timings FILE.json [--gametype sd|ffa|tdm] [--map FILE.map] [--grid N] FILE.bsp\n"
 		"Checks a compiled Peace map against the game's own collision and movement.\n"
 		"Prints ERROR|WARN|OK <ent#> <classname> (<origin>): ... lines and PASS or FAIL.\n"
+		"--timings builds the movement graph for one gametype and writes its arrival times and\n"
+		"routes to FILE.json, printing only the reachability lines. --grid: the graph's cell\n"
+		"(16 to 64, a multiple of 8; default 32).\n"
 		"Exit 0 pass, 1 problems found, 2 cannot load or bad arguments.\n" );
 	exit( 2 );
 }
 
 int main( int argc, char **argv ) {
-	const char *bsp = NULL, *mapFile = NULL;
+	const char *bsp = NULL, *mapFile = NULL, *timings = NULL;
 	int i, gi, gj, checksum, done, group;
 	qboolean ladders = qfalse;
 
@@ -1336,6 +1353,11 @@ int main( int argc, char **argv ) {
 			}
 		} else if ( !strcmp( argv[i], "--map" ) && i + 1 < argc ) {
 			mapFile = argv[++i];
+		} else if ( !strcmp( argv[i], "--timings" ) && i + 1 < argc ) {
+			timings = argv[++i];
+		} else if ( !strcmp( argv[i], "--grid" ) && i + 1 < argc ) {
+			navGrid = atoi( argv[++i] );
+			if ( navGrid < NAV_GRID_MIN || navGrid > NAV_GRID_MAX || navGrid % NAV_SUB ) Usage();
 		} else if ( argv[i][0] == '-' && argv[i][1] ) {
 			Usage();
 		} else if ( !bsp ) {
@@ -1346,6 +1368,8 @@ int main( int argc, char **argv ) {
 	}
 	if ( !bsp ) Usage();
 	if ( !selected ) selected = 1;	/* sd */
+	if ( timings && ( selected & ( selected - 1 ) ) ) Usage();	/* one gametype */
+	bspName = bsp;
 
 	CheckBspHeader( bsp );
 	CM_LoadMap( bsp, qfalse, &checksum );
@@ -1380,6 +1404,21 @@ int main( int argc, char **argv ) {
 		}
 	}
 
+	if ( timings ) {
+		/* the movement graph of one gametype: its reachability lines and the file */
+		for ( gi = 0; !( selected & ( 1 << gi ) ); gi++ ) {}
+		SetMovers( gi );
+		NavTimings( gi, timings );
+		PrintLines();
+		printf( "TIMINGS %s\n", timings );
+		if ( numErrors ) {
+			printf( "FAIL (%i errors, %i warnings)\n", numErrors, numWarnings );
+			return 1;
+		}
+		printf( "PASS (%i checks)\n", numChecks );
+		return 0;
+	}
+
 	for ( gi = 0; gi < MC_NUM_GT; gi++ ) if ( selected & ( 1 << gi ) ) CheckCounts( gi );
 	/* gametypes whose solid movers are the same share one run of the physics */
 	done = 0;
@@ -1396,6 +1435,7 @@ int main( int argc, char **argv ) {
 		CheckItems( group );
 		for ( gj = 0; gj < MC_NUM_GT; gj++ ) if ( group & ( 1 << gj ) ) CheckSites( gj );
 		if ( !ladders ) { CheckLadders(); ladders = qtrue; }
+		NavCheck( group );
 	}
 
 	PrintLines();

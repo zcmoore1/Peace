@@ -45,7 +45,9 @@
   the steps stop at the first failure whether or not monitoring is on.
   test waits for the game to quit, then reports.
   python -u keeps peacemap's lines in order with the programs it runs.
-  Names have no & (Qt reads it as a menu mnemonic).
+  A name's & is a menu mnemonic (QAction::setText, through
+  create_menu_item_with_mnemonic in radiant/build.cpp), so a literal & is
+  written && (&amp;&amp; in this XML); the menu then reads S&D.
 -->
 <project version="2.0">
 <var name="peacemap">"@PYTHON@" -u "@PEACEMAP@"</var>
@@ -68,6 +70,9 @@
 </build>
 <build name="Peace: check for every game type">
 <command>[peacemap] check "[MapFile]" --gametype all[connect]</command>
+</build>
+<build name="Peace: S&amp;&amp;D timings">
+<command>[peacemap] timings "[MapFile]" --gametype sd[connect]</command>
 </build>
 <separator/>
 <build name="Peace: test in Search and Destroy">

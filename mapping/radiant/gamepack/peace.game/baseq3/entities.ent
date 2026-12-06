@@ -10,7 +10,7 @@
  described here, or left out on purpose. Left out, with the reason:
    ammo_bfg, ammo_bullets, ammo_cells, ammo_grenades, ammo_lightning, ammo_rockets,
      ammo_shells, ammo_slugs: Quake 3 ammo: Add_Ammo adds up to 200 to ps->ammo[]
-     (g_items.c:209), which Peace uses as each carried gun's loaded magazine (bg_pmove.c:3897),
+     (g_items.c:209), which Peace uses as each carried gun's loaded magazine (bg_pmove.c:3929),
      so it overfills magazines; no Peace gun has an ammo item.
    info_camp: a bot navigation hint read only by botlib (botlib/be_ai_goal.c:505); Peace maps
      have no .aas navigation file and botlib refuses a map without one (g_client.c:988).
@@ -18,13 +18,13 @@
      maps have no .aas navigation file and botlib refuses a map without one (g_client.c:988).
    weapon_flash, weapon_frag, weapon_knife, weapon_semtex, weapon_tacticalinsertion,
      weapon_throwingknife: an action weapon (bg_loadout.c:210): BG_WeaponItem refuses it
-     (bg_pmove.c:3993), so Touch_Item never picks it up (g_items.c:431).
-   weapon_gauntlet: magazine size 0 (bg_pmove.c:3038): BG_WeaponItem refuses it
-     (bg_pmove.c:3994).
-   weapon_grapplinghook: magazine size 0 (bg_pmove.c:3047): BG_WeaponItem refuses it
-     (bg_pmove.c:3994).
+     (bg_pmove.c:4025), so Touch_Item never picks it up (g_items.c:431).
+   weapon_gauntlet: magazine size 0 (bg_pmove.c:3070): BG_WeaponItem refuses it
+     (bg_pmove.c:4026).
+   weapon_grapplinghook: magazine size 0 (bg_pmove.c:3079): BG_WeaponItem refuses it
+     (bg_pmove.c:4026).
    weapon_masterkey: the M16's underbarrel mode, never its own item: BG_WeaponItem refuses a
-     weapon that is not its own base weapon (bg_pmove.c:3994).
+     weapon that is not its own base weapon (bg_pmove.c:4026).
    Not in the baseq3 build at all (#ifdef MISSIONPACK): ammo_belt, ammo_mines, ammo_nails,
      holdable_invulnerability, holdable_kamikaze, holdable_portal, item_ammoregen,
      item_bluecube, item_doubler, item_guard, item_redcube, item_scout, team_CTF_neutralflag,
@@ -70,7 +70,7 @@ STOCK: Bobs up and down for ever (g_mover.c:1551).
 <flag key="X_AXIS" name="X axis" bit="0">Bob along X instead.</flag>
 <flag key="Y_AXIS" name="Y axis" bit="1">Bob along Y instead.</flag>
 --- notes ---
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <group name="func_button" color="0 0.5 0.8">
@@ -94,7 +94,7 @@ STOCK: A button: touched (or shot, with health), it moves along angle, fires its
 <boolean key="notsingle" name="Not in single player">1 removes it in Single Player (g_spawn.c:413).</boolean>
 --- notes ---
 Its sounds are retail Quake 3 files (g_mover.c:1206) that Peace does not ship, so it moves silently.
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <group name="func_door" color="0 0.5 0.8">
@@ -123,7 +123,7 @@ STOCK: A door: the brushes slide along angle by their own size less lip, wait, a
 --- notes ---
 Without targetname or health it opens when a player comes near. Its sounds are retail Quake 3 files (g_mover.c:954) that Peace does not ship, so it moves silently.
 Put the door brush on an area portal (common/areaportal) to have it close off vis.
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <group name="func_group" color="0 0 0">
@@ -150,7 +150,7 @@ STOCK: Swings for ever around its origin brush; the swing time follows the lengt
 <boolean key="notteam" name="Not in team games">1 removes it in Team Deathmatch and every type above it, Search and Destroy included (g_spawn.c:422).</boolean>
 <boolean key="notsingle" name="Not in single player">1 removes it in Single Player (g_spawn.c:413).</boolean>
 --- notes ---
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <group name="func_plat" color="0 0.5 0.8">
@@ -174,7 +174,7 @@ STOCK: A lift: drawn at its top position, it rests at the bottom and rises when 
 <boolean key="notsingle" name="Not in single player">1 removes it in Single Player (g_spawn.c:413).</boolean>
 --- notes ---
 Its sounds are retail Quake 3 files (g_mover.c:1121) that Peace does not ship, so it moves silently.
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <group name="func_rotating" color="0 0.5 0.8">
@@ -195,7 +195,7 @@ STOCK: Spins for ever around its origin brush (common/origin), about the Z axis 
 <flag key="Y_AXIS" name="Y axis" bit="3">Spin about the Y axis.</flag>
 --- notes ---
 It always spins: the old START_ON flag is not read.
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <group name="func_static" color="0 0.5 0.8">
@@ -246,7 +246,7 @@ STOCK: Moves along path_corner entities, starting at the first one it targets. N
 <flag key="BLOCK_STOPS" name="Block stops" bit="2">Stops when blocked and deals no damage (g_mover.c:1430).</flag>
 --- notes ---
 START_ON and TOGGLE are defined but not read (g_mover.c:1255).
-Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:180): a door left open stays open. Avoid movers in S&amp;D maps for now.
+Rounds: a new S&amp;D round does not reset movers (dev/SEARCH_AND_DESTROY.md:181): a door left open stays open. Avoid movers in S&amp;D maps for now.
 </group>
 
 <point name="holdable_medkit" color="0.6 0.6 0.6" box="-16 -16 -16 16 16 16">
@@ -265,7 +265,7 @@ NONMW2: Quake 3 holdable: Medkit (bg_misc.c:570). It still works in Peace, but M
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
-It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6491).
+It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6522).
 </point>
 
 <point name="holdable_teleporter" color="0.6 0.6 0.6" box="-16 -16 -16 16 16 16">
@@ -284,7 +284,7 @@ NONMW2: Quake 3 holdable: Personal Teleporter (bg_misc.c:555). It still works in
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
-It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6491).
+It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6522).
 </point>
 
 <point name="info_notnull" color="0 0.5 0" box="-4 -4 -4 4 4 4">
@@ -304,6 +304,7 @@ COMPILER: A point that only q3map2 and tools use, for example a spotlight's targ
 <angle key="angle" name="Yaw">Used by checker markers (below).</angle>
 --- notes ---
 Ladder check: an info_null with a targetname starting check_ladder, set just above the floor in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.
+Timing marker: an info_null with a targetname timing_&lt;label&gt; (for example timing_mid), set just above the floor, is a place the S&amp;D timings report each side's arrival at (the floor a standing player fits on within 128 units below it).
 </point>
 
 <point name="info_player_deathmatch" color="1 0 1" box="-15 -15 -24 15 15 46">
@@ -956,7 +957,7 @@ PEACE: Search and Destroy round start of the defenders (the defending team, whic
 <boolean key="notsingle" name="Not in single player">1 removes it in Single Player (g_spawn.c:413).</boolean>
 --- notes ---
 Rounds: at each round start every defender spawns at one of these (g_client.c:1128, g_snd.c:261). Sides swap every g_sndSwitchRounds rounds (default 3) and the starts keep their roles, so build the red starts as the attackers' base and the blue ones as the defenders'.
-Count: the start is picked at random among those no player box overlaps; at most 32 are looked at (g_team.c:967). When all are taken the first is used anyway. In S&amp;D everyone spawns while the round has not started, when nothing takes damage (g_snd.c:605, g_snd.c:246-253), so the extra player stands inside a teammate and both are stuck; in Capture the Flag the spawn kills whoever stands there. Starts of the two teams that overlap take one another's place the same way. Give each side at least as many as there are players, and at least 4 (dev/SEARCH_AND_DESTROY.md:167).
+Count: the start is picked at random among those no player box overlaps; at most 32 are looked at (g_team.c:967). When all are taken the first is used anyway. In S&amp;D everyone spawns while the round has not started, when nothing takes damage (g_snd.c:605, g_snd.c:246-253), so the extra player stands inside a teammate and both are stuck; in Capture the Flag the spawn kills whoever stands there. Starts of the two teams that overlap take one another's place the same way. Give each side at least as many as there are players, and at least 4 (dev/SEARCH_AND_DESTROY.md:168).
 Fallback: a side with none spawns at info_player_deathmatch, and with none of those either the server stops with Couldn't find a spawn point (g_team.c:1024, g_client.c:244).
 Box: Peace's standing player, 30 wide and 70 tall, origin 24 above the feet (bg_public.h:57). The player is put 9 above the origin, then down onto the floor within 32 units (g_client.c:1261): set the box on the floor, clear of walls.
 No spawnflags are read.
@@ -997,7 +998,7 @@ PEACE: Search and Destroy round start of the attackers (the attacking team, whic
 <boolean key="notsingle" name="Not in single player">1 removes it in Single Player (g_spawn.c:413).</boolean>
 --- notes ---
 Rounds: at each round start every attacker spawns at one of these (g_client.c:1128, g_snd.c:261). Sides swap every g_sndSwitchRounds rounds (default 3) and the starts keep their roles, so build the red starts as the attackers' base and the blue ones as the defenders'.
-Count: the start is picked at random among those no player box overlaps; at most 32 are looked at (g_team.c:967). When all are taken the first is used anyway. In S&amp;D everyone spawns while the round has not started, when nothing takes damage (g_snd.c:605, g_snd.c:246-253), so the extra player stands inside a teammate and both are stuck; in Capture the Flag the spawn kills whoever stands there. Starts of the two teams that overlap take one another's place the same way. Give each side at least as many as there are players, and at least 4 (dev/SEARCH_AND_DESTROY.md:167).
+Count: the start is picked at random among those no player box overlaps; at most 32 are looked at (g_team.c:967). When all are taken the first is used anyway. In S&amp;D everyone spawns while the round has not started, when nothing takes damage (g_snd.c:605, g_snd.c:246-253), so the extra player stands inside a teammate and both are stuck; in Capture the Flag the spawn kills whoever stands there. Starts of the two teams that overlap take one another's place the same way. Give each side at least as many as there are players, and at least 4 (dev/SEARCH_AND_DESTROY.md:168).
 Fallback: a side with none spawns at info_player_deathmatch, and with none of those either the server stops with Couldn't find a spawn point (g_team.c:1024, g_client.c:244).
 Box: Peace's standing player, 30 wide and 70 tall, origin 24 above the feet (bg_public.h:57). The player is put 9 above the origin, then down onto the floor within 32 units (g_client.c:1261): set the box on the floor, clear of walls.
 No spawnflags are read.
@@ -1107,8 +1108,8 @@ LEGACY: BFG10K (bg_misc.c:388). It still works as a map gun and is still in the 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1128,8 +1129,8 @@ PEACE: Map gun, the G19 (WP_G19, bg_misc.c:1011).
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1149,8 +1150,8 @@ LEGACY: Grenade Launcher (bg_misc.c:308). It still works as a map gun and is sti
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1170,8 +1171,8 @@ LEGACY: Lightning Gun (bg_misc.c:340). It still works as a map gun and is still 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1192,8 +1193,8 @@ PEACE: Map gun, the M16 + Masterkey (WP_M16, bg_misc.c:1000).
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 One gun with two modes: the rifle and its Masterkey underbarrel, each with its own ammunition. weapon_masterkey is not a map item.
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1214,8 +1215,8 @@ PEACE: Map gun, the M300 Praetorian (WP_M40A3, bg_misc.c:988).
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 The classname keeps the gun's old name.
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1235,8 +1236,8 @@ LEGACY: Machinegun (bg_misc.c:292). It still works as a map gun and is still in 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1256,8 +1257,8 @@ LEGACY: Plasma Gun (bg_misc.c:372). It still works as a map gun and is still in 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1277,8 +1278,8 @@ LEGACY: Railgun (bg_misc.c:356). It still works as a map gun and is still in the
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1298,8 +1299,8 @@ LEGACY: Rocket Launcher (bg_misc.c:324). It still works as a map gun and is stil
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1320,8 +1321,8 @@ PEACE: Map gun, the SPAS-12 (WP_SHOTGUN, bg_misc.c:276).
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 No Peace world model yet: the game still loads models/weapons2/shotgun/shotgun.md3 (bg_misc.c:278), which Peace does not ship, so the editor draws a box.
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4011) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4044, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>

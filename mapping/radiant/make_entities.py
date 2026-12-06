@@ -326,6 +326,7 @@ MISC = "code/game/g_misc.c"
 MAIN = "code/game/g_main.c"
 PMOVE = "code/game/bg_pmove.c"
 SNDDOC = "dev/SEARCH_AND_DESTROY.md"
+NAV = "mapping/check/navgraph.c"
 
 
 def num(rel, name):
@@ -346,6 +347,10 @@ def metrics():
         step=num(BGL, "STEPSIZE"), step_prone=num(BGL, "STEPSIZE_PRONE"),
         walk_normal=num(BGL, "MIN_WALK_NORMAL"), jump=num(BG, "BG_JUMP_HEIGHT"),
         speed=num(BG, "BG_PLAYER_SPEED"), item=num(BG, "ITEM_RADIUS"),
+        sprint_scale=num(BG, "BG_SPRINT_SPEED_SCALE"), sprint_time=num(BG, "BG_SPRINT_TIME"),
+        sprint_min=num(BG, "BG_SPRINT_MIN_TIME"),
+        nav_grid=num(NAV, "NAV_GRID_DEFAULT"), nav_sub=num(NAV, "NAV_SUB"),
+        nav_trap=num(NAV, "NAV_TRAP_MIN"), nav_marker=num(NAV, "NAV_MARKER_FLOOR"),
         ladder_reach=num(BG, "BG_LADDER_REACH"), ladder_speed=num(BG, "BG_LADDER_SPEED"),
         ladder_nz=V(PMOVE, r"fabs\(\s*trace\.plane\.normal\[2\]\s*\)\s*<\s*([0-9.]+)f"),
         sites=num(BG, "SND_MAX_SITES"),
@@ -993,7 +998,10 @@ def build(m):
         keys=[tname("Name a light or other entity targets."),
               Key("angle", "Yaw", "angle", "Used by checker markers (below).")],
         notes=["Ladder check: an info_null with a targetname starting check_ladder, set just above the floor "
-               "in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it."]))
+               "in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.",
+               "Timing marker: an info_null with a targetname timing_<label> (for example timing_mid), set just "
+               "above the floor, is a place the S&D timings report each side's arrival at (the floor a standing "
+               "player fits on within %d units below it)." % m["nav_marker"]]))
     C.append(EClass(
         "info_notnull", "point", "0 0.5 0", status="stock", box="-4 -4 -4 4 4 4",
         text="A point the game keeps, for entities that aim at it (%s). Same as target_position." % R(MISC, r"^void SP_info_notnull"),
@@ -1368,6 +1376,9 @@ def guide_html(m, classes):
     row("Walkable slope", "normal z at least %g (about 45 degrees)" % m["walk_normal"], '<span class="ref">%s</span>' % R(BGL, r"#define\s+MIN_WALK_NORMAL"))
     row("Jump", "%g high; there is no mantle" % m["jump"], '<span class="ref">%s</span>' % R(BG, r"#define BG_JUMP_HEIGHT"))
     row("Run speed", "%g units per second" % m["speed"], '<span class="ref">%s</span>' % R(BG, r"#define BG_PLAYER_SPEED"))
+    row("Sprint", "x%g the run for %g s at most, used while sprinting and refilled 1:1 while not; starting "
+        "needs more than %g s left" % (m["sprint_scale"], m["sprint_time"] / 1000.0, m["sprint_min"] / 1000.0),
+        '<span class="ref">%s, %s</span>' % (R(BG, r"#define BG_SPRINT_TIME"), R(PMOVE, r"^static void PM_CheckSprint")))
     p.append("\n".join(rows) + "\n</table>\n")
 
     p.append("<h2>Search and Destroy</h2>\n<ul>\n")
@@ -1423,6 +1434,33 @@ def guide_html(m, classes):
              "crate, trim, ladder, sky, site_a, site_b) are placeholders. <code>peace_dev/sky</code> seals the map "
              "like a wall and lights it with a sun, so outdoor maps need no light entities.</p>\n")
 
+    p.append("<h2>S&amp;D timings</h2>\n<p>The checker lays a grid of %d units over the floor (one spot per "
+             "floor height in each cell, found every %d units, so a gap of %d is the narrowest it sees) and "
+             "joins neighbouring spots where Peace's real player movement gets from one to the other: running "
+             "at %g, forward held and facing the next spot, up stairs, slopes and ladders, down drops (one way) "
+             "and onto ledges with one jump. The times along it are each side's earliest arrival. Each route "
+             "is then run again in one go from a standing start, running and sprinting the way a player "
+             "does (pressed again as soon as the meter allows). "
+             '<span class="ref">%s</span></p>\n<ul>\n'
+             "<li><b>Table.</b> <code>attackers -&gt; A run 18.4 s sprint 14.9 s (fastest start entity 31, "
+             "slowest entity 22: ...)</code>: the fastest start's route, running and sprinting, then the slowest "
+             "start's. <code>A: defenders lead by 12.2 s</code> is the difference of the two sides' running times; "
+             "<i>meets</i> names the first spot on the attackers' route the defenders reach no later. The "
+             "rotation is from one site's plant spot into the other's plant zone, the same for both sides. "
+             "A time marked <code>~ *</code> is the graph's, where the run did not get there (the line after the "
+             "table says where it stopped).</li>\n"
+             "<li><b>Picture.</b> <code>&lt;map&gt;_timings.png</code> beside the BSP, north up: red floor the "
+             "attackers reach first, blue the defenders, the deeper the bigger the lead; yellow where both "
+             "arrive together; grey floor nobody reaches (wall and crate tops); dark no floor. Lines are the "
+             "fastest routes to the sites, x the first contact.</li>\n"
+             "<li><b>Markers.</b> An <code>info_null</code> with <code>targetname</code> "
+             "<code>timing_&lt;label&gt;</code> just above the floor adds a row for that place.</li>\n"
+             "<li><b>Limits.</b> Times are for a class speed of 1.0; the rifle and shotgun classes (0.95) take "
+             "about 5%% longer on the ground. Crouch-only and prone-only gaps, water, moving brushes and other "
+             "players are not part of it. One-way floor of fewer than %d spots is not reported.</li>\n</ul>\n"
+             % (m["nav_grid"], m["nav_sub"], 2 * m["half"] + m["nav_sub"], m["speed"],
+                R(NAV, r"^static void NavSim\("), m["nav_trap"]))
+
     p.append("<h2>Checks</h2>\n<p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>\n<ul>\n"
              "<li><b>Compile</b>: BSP only (fast, finds leaks), quick, or final.</li>\n"
              "<li><b>Check</b>: every texture, model and sound must be a Peace file (a retail name is an error), "
@@ -1430,7 +1468,12 @@ def guide_html(m, classes):
              "collision and movement code: spawns clear and on the floor, items that do not fall into brushes, bomb sites reachable and "
              "in sight, and ladders that attach and climb. To have a ladder tested, put an "
              "<code>info_null</code> with a <code>targetname</code> starting <code>check_ladder</code> just above "
-             "the floor in front of it, <code>angle</code> facing it.</li>\n"
+             "the floor in front of it, <code>angle</code> facing it. It also walks the map with the real "
+             "movement (S&amp;D timings, above): an error for a site the attackers' or the defenders' starts cannot get to, a start "
+             "that cannot get to a site its side can, and an FFA or TDM spawn cut off from the others (a one-way "
+             "drop counts only with a way back); a warning for floor players can get into but not out of.</li>\n"
+             "<li><b>S&amp;D timings</b>: how long each side takes to each site, the other side's starts and every "
+             "timing marker, running and sprinting, with a picture (above).</li>\n"
              "<li><b>Test</b>: copies the map into the game's home folder and starts Peace on it in S&amp;D, FFA or "
              "TDM, and reports when the game quits; the dedicated-server check loads it in S&amp;D with two "
              "training dummies and reads the log for problems.</li>\n"

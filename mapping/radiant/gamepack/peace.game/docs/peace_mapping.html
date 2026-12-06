@@ -28,6 +28,7 @@
 <tr><td>Walkable slope</td><td>normal z at least 0.7 (about 45 degrees)</td><td><span class="ref">bg_local.h:25</span></td></tr>
 <tr><td>Jump</td><td>39 high; there is no mantle</td><td><span class="ref">bg_public.h:835</span></td></tr>
 <tr><td>Run speed</td><td>190 units per second</td><td><span class="ref">bg_public.h:839</span></td></tr>
+<tr><td>Sprint</td><td>x1.5 the run for 4 s at most, used while sprinting and refilled 1:1 while not; starting needs more than 1 s left</td><td><span class="ref">bg_public.h:827, bg_pmove.c:6272</span></td></tr>
 </table>
 <h2>Search and Destroy</h2>
 <ul>
@@ -36,12 +37,12 @@
 <li><b>Starts.</b> Attackers always start at <code>team_CTF_redplayer</code>, defenders at <code>team_CTF_blueplayer</code>, also after the sides swap. Give each side at least 4, and at least as many as players; at most 32 are used. Put the sites on the defenders' (blue) half. <span class="ref">g_snd.c:259, g_team.c:967</span></li>
 <li><b>Other spawns.</b> Add a few <code>info_player_deathmatch</code> so the map loads in FFA and TDM (without any, those modes stop with <i>Couldn't find a spawn point</i>), and one <code>info_player_intermission</code>, where spectators start. <span class="ref">g_client.c:244</span></li>
 <li><b>Spawn boxes.</b> Every spawn box is the standing player, 30 x 30 x 70; set it on the floor. The player appears 9 above the origin and is put down onto the floor within 32. <span class="ref">g_client.c:1261</span></li>
-<li><b>Rounds.</b> A new round clears missiles, dropped items and corpses but not movers or anything a map changes: keep doors, plats and other movers out of S&amp;D maps. <span class="ref">dev/SEARCH_AND_DESTROY.md:180</span></li>
+<li><b>Rounds.</b> A new round clears missiles, dropped items and corpses but not movers or anything a map changes: keep doors, plats and other movers out of S&amp;D maps. <span class="ref">dev/SEARCH_AND_DESTROY.md:181</span></li>
 <li><b>Arena file.</b> Ship <code>scripts/&lt;map&gt;.arena</code> whose <code>type</code> list contains <code>snd</code> (and <code>team ffa</code> if the map has those spawns), and a <code>levelshots/&lt;map&gt;</code> image. The menu only lists maps whose arena names the mode.</li>
 <li><b>Per mode.</b> An entity's <code>gametype</code> key keeps it only in the listed modes (names: <code>ffa</code>, <code>tournament</code>, <code>single</code>, <code>team</code>, <code>ctf</code>, <code>oneflag</code>, <code>obelisk</code>, <code>harvester</code>, <code>snd</code>); <code>notteam 1</code> removes it in TDM and S&amp;D, <code>notfree 1</code> in FFA. <span class="ref">g_spawn.c:402</span></li>
 </ul>
 <h2>Ladders</h2>
-<p>A ladder is a face with <code>surfaceparm ladder</code> that is within about 5.7 degrees of vertical (normal z under 0.1). The player attaches within 4 units of it and climbs at 160. Mark only the face that is climbed: <code>peace_dev/ladder</code> for a visible ladder, or <code>common/ladderclip</code> on the climbed face of an invisible clip brush (its other faces <code>common/clip</code>) in front of a ladder model. Never put a ladder surface on the top face. <span class="ref">bg_pmove.c:982, bg_public.h:317</span></p>
+<p>A ladder is a face with <code>surfaceparm ladder</code> that is within about 5.7 degrees of vertical (normal z under 0.1). The player attaches within 4 units of it and climbs at 160. Mark only the face that is climbed: <code>peace_dev/ladder</code> for a visible ladder, or <code>common/ladderclip</code> on the climbed face of an invisible clip brush (its other faces <code>common/clip</code>) in front of a ladder model. Never put a ladder surface on the top face. <span class="ref">bg_pmove.c:1012, bg_public.h:317</span></p>
 <h2>Tool textures (common/)</h2>
 <table>
 <tr><th>Texture</th><th>Use</th><th>surfaceparms</th></tr>
@@ -59,11 +60,20 @@
 <tr><td><code>common/ladderclip</code></td><td>An invisible ladder: on the ONE face the player climbs; give the brush&#x27;s other faces common/clip.</td><td><span class="ref">nodraw nolightmap nonsolid trans nomarks noimpact playerclip ladder</span></td></tr>
 </table>
 <p>The dev materials (<code>peace_dev/</code>: floor, wall, ceiling, crate, trim, ladder, sky, site_a, site_b) are placeholders. <code>peace_dev/sky</code> seals the map like a wall and lights it with a sun, so outdoor maps need no light entities.</p>
+<h2>S&amp;D timings</h2>
+<p>The checker lays a grid of 32 units over the floor (one spot per floor height in each cell, found every 8 units, so a gap of 38 is the narrowest it sees) and joins neighbouring spots where Peace's real player movement gets from one to the other: running at 190, forward held and facing the next spot, up stairs, slopes and ladders, down drops (one way) and onto ledges with one jump. The times along it are each side's earliest arrival. Each route is then run again in one go from a standing start, running and sprinting the way a player does (pressed again as soon as the meter allows). <span class="ref">mapping/check/navgraph.c:466</span></p>
+<ul>
+<li><b>Table.</b> <code>attackers -&gt; A run 18.4 s sprint 14.9 s (fastest start entity 31, slowest entity 22: ...)</code>: the fastest start's route, running and sprinting, then the slowest start's. <code>A: defenders lead by 12.2 s</code> is the difference of the two sides' running times; <i>meets</i> names the first spot on the attackers' route the defenders reach no later. The rotation is from one site's plant spot into the other's plant zone, the same for both sides. A time marked <code>~ *</code> is the graph's, where the run did not get there (the line after the table says where it stopped).</li>
+<li><b>Picture.</b> <code>&lt;map&gt;_timings.png</code> beside the BSP, north up: red floor the attackers reach first, blue the defenders, the deeper the bigger the lead; yellow where both arrive together; grey floor nobody reaches (wall and crate tops); dark no floor. Lines are the fastest routes to the sites, x the first contact.</li>
+<li><b>Markers.</b> An <code>info_null</code> with <code>targetname</code> <code>timing_&lt;label&gt;</code> just above the floor adds a row for that place.</li>
+<li><b>Limits.</b> Times are for a class speed of 1.0; the rifle and shotgun classes (0.95) take about 5% longer on the ground. Crouch-only and prone-only gaps, water, moving brushes and other players are not part of it. One-way floor of fewer than 3 spots is not reported.</li>
+</ul>
 <h2>Checks</h2>
 <p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>
 <ul>
 <li><b>Compile</b>: BSP only (fast, finds leaks), quick, or final.</li>
-<li><b>Check</b>: every texture, model and sound must be a Peace file (a retail name is an error), the entity rules on this page, and the compiled BSP, which must not leak, run through Peace's own collision and movement code: spawns clear and on the floor, items that do not fall into brushes, bomb sites reachable and in sight, and ladders that attach and climb. To have a ladder tested, put an <code>info_null</code> with a <code>targetname</code> starting <code>check_ladder</code> just above the floor in front of it, <code>angle</code> facing it.</li>
+<li><b>Check</b>: every texture, model and sound must be a Peace file (a retail name is an error), the entity rules on this page, and the compiled BSP, which must not leak, run through Peace's own collision and movement code: spawns clear and on the floor, items that do not fall into brushes, bomb sites reachable and in sight, and ladders that attach and climb. To have a ladder tested, put an <code>info_null</code> with a <code>targetname</code> starting <code>check_ladder</code> just above the floor in front of it, <code>angle</code> facing it. It also walks the map with the real movement (S&amp;D timings, above): an error for a site the attackers' or the defenders' starts cannot get to, a start that cannot get to a site its side can, and an FFA or TDM spawn cut off from the others (a one-way drop counts only with a way back); a warning for floor players can get into but not out of.</li>
+<li><b>S&amp;D timings</b>: how long each side takes to each site, the other side's starts and every timing marker, running and sprinting, with a picture (above).</li>
 <li><b>Test</b>: copies the map into the game's home folder and starts Peace on it in S&amp;D, FFA or TDM, and reports when the game quits; the dedicated-server check loads it in S&amp;D with two training dummies and reads the log for problems.</li>
 <li><b>Quick compile, check, test</b>: the three in one, stopping at the first failure.</li>
 </ul>

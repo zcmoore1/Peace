@@ -17,6 +17,8 @@ maps on Linux) and Windows. Paths may hold spaces.
   rules MAP|BSP [--gametype GT]            entity rules read from the game code
   physics BSP [--gametype GT]              mapping/check's mapcheck: the real Pmove on the map
   check MAP|BSP [--gametype GT]            lint + rules + physics
+  timings MAP|BSP [--gametype sd|ffa|tdm] [--image FILE.png] [--json FILE.json] [--grid N]
+                                           arrival times and routes from the real Pmove: a table and a picture
   test MAP|BSP [--gametype sd|ffa|tdm] [--dedicated] [--seconds N]
   playtest MAP [--gametype sd|ffa|tdm] [--dedicated]   compile --quick, check, then test
   install MAP|BSP [--into DIR]             check a finished map, then copy it into assets/baseq3
@@ -53,6 +55,7 @@ Settings (mapping/peacemap.local.json, gitignored; the environment wins):
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -3208,6 +3211,463 @@ def cmd_check(args):
 
 
 # ---------------------------------------------------------------------------
+# timings: mapcheck's movement graph as a table and an overhead picture
+# ---------------------------------------------------------------------------
+
+def timings_image_path(bsp):
+    """<map>_timings.png beside the BSP, or in mapping/src for a BSP among
+    the game's own data (assets/baseq3), which the game build copies whole."""
+    bsp = Path(bsp).resolve()
+    try:
+        bsp.relative_to(ASSETS.resolve())
+        return SOURCE_MAPS / (bsp.stem + "_timings.png")
+    except ValueError:
+        return bsp.with_name(bsp.stem + "_timings.png")
+
+
+def fmt_s(ms):
+    return "%4.1f s" % (ms / 1000.0)
+
+
+def route_times(start):
+    """(run, sprint) text of one start's route: the replays' times, or the
+    graph's (marked ~) where a replay did not get there."""
+    out = []
+    for key in ("run", "sprint"):
+        if start.get(key + "_ms") is not None:
+            out.append(fmt_s(start[key + "_ms"]))
+        else:
+            out.append("~" + fmt_s(start["graph_ms"]).strip() + "*")
+    return out
+
+
+START_CLASSES = {"attackers": "team_CTF_redplayer", "defenders": "team_CTF_blueplayer",
+                 "players": "info_player_deathmatch"}
+
+
+def timings_table(d):
+    """The readable table of a mapcheck --timings JSON, as lines."""
+    lines = []
+    teams = d["teams"]
+    stuck = []
+    by_target = {}
+    for r in d["routes"]:
+        by_target.setdefault(r["to"], []).append(r)
+    order = [s["site"] for s in d["sites"]] + ["%s' starts" % t for t in reversed(teams)] + \
+        [m["targetname"] for m in d["markers"]]
+    width = max([len(t) for t in teams] + [7]) + 4 + max([len(o) for o in order] + [1])
+    for target in order:
+        routes = by_target.get(target, [])
+        if not routes:
+            continue
+        best = {}
+        for r in routes:
+            head = ("%s -> %s" % (r["team"], target)).ljust(width)
+            f, s = r["fastest"], r["slowest"]
+            if not r["starts"]:
+                lines.append("%s no starts: place %s" % (head, START_CLASSES.get(r["team"], "starts")))
+                continue
+            if f is None:
+                lines.append("%s cannot get there from any of its %d starts" % (head, r["starts"]))
+                continue
+            run, sprint = route_times(f)
+            best[r["team"]] = f
+            text = "%s run %s  sprint %s" % (head, run, sprint)
+            more = []
+            if r["starts"] > 1:
+                srun, ssprint = route_times(s)
+                more.append("fastest start entity %d, slowest entity %d: run %s, sprint %s"
+                            % (f["entity"], s["entity"], srun.strip(), ssprint.strip()))
+            else:
+                more.append("start entity %d" % f["entity"])
+            if r["unreached"]:
+                more.append("%d of its %d starts cannot get there" % (r["unreached"], r["starts"]))
+            lines.append("%s   (%s)" % (text, "; ".join(more)))
+            for st in (f, s):
+                for key in ("run", "sprint"):
+                    if st.get(key + "_ms") is None and st[key + "_status"] not in stuck:
+                        stuck.append("%s -> %s from entity %d (%s): %s" % (r["team"], target, st["entity"], key,
+                                                                            st[key + "_status"]))
+        if len(teams) == 2 and all(t in best for t in teams):
+            a, b = (best[t]["run_ms"] if best[t]["run_ms"] is not None else best[t]["graph_ms"] for t in teams)
+            if a == b:
+                lead = "%s: both sides get there together" % target
+            else:
+                first, by = (teams[0], b - a) if a < b else (teams[1], a - b)
+                lead = "%s: %s lead by %.1f s" % (target, first, by / 1000.0)
+            for r in routes:
+                c = r.get("contact")
+                if c and r["fastest"]:
+                    other = teams[1] if r["team"] == teams[0] else teams[0]
+                    feet = [round(c["at"][0]), round(c["at"][1]), round(c["at"][2] + d["player_mins_z"])]
+                    lead += "; the %s' route meets the %s at %s, %.1f s in (the %s there by %.1f s)" % (
+                        r["team"], other, fmt_point(feet), c["team_ms"] / 1000.0, other, c["other_ms"] / 1000.0)
+            lines.append(lead)
+        lines.append("")
+    for r in d["rotations"]:
+        head = ("rotation %s -> %s" % (r["from"], r["to"])).ljust(width)
+        if r.get("graph_ms") is None:
+            lines.append("%s no way from site %s's plant spot to site %s" % (head, r["from"], r["to"]))
+            continue
+        run, sprint = route_times(r)
+        lines.append("%s run %s  sprint %s   (from site %s's plant spot into %s's plant zone; the same for "
+                     "both sides)" % (head, run, sprint, r["from"], r["to"]))
+        for key in ("run", "sprint"):
+            if r.get(key + "_ms") is None:
+                stuck.append("rotation %s -> %s (%s): %s" % (r["from"], r["to"], key, r[key + "_status"]))
+    if d["rotations"]:
+        lines.append("")
+    for s in stuck:
+        lines.append("note: the replay of %s - the graph's time is shown, marked ~ and *" % s)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+# a 5 x 7 pixel font for the picture's labels: rows top to bottom, bit 4 the left column
+FONT = {
+    "A": (14, 17, 17, 17, 31, 17, 17), "B": (30, 17, 17, 30, 17, 17, 30), "C": (14, 17, 16, 16, 16, 17, 14),
+    "D": (28, 18, 17, 17, 17, 18, 28), "E": (31, 16, 16, 30, 16, 16, 31), "F": (31, 16, 16, 30, 16, 16, 16),
+    "G": (14, 17, 16, 23, 17, 17, 15), "H": (17, 17, 17, 31, 17, 17, 17), "I": (14, 4, 4, 4, 4, 4, 14),
+    "J": (7, 2, 2, 2, 2, 18, 12), "K": (17, 18, 20, 24, 20, 18, 17), "L": (16, 16, 16, 16, 16, 16, 31),
+    "M": (17, 27, 21, 21, 17, 17, 17), "N": (17, 17, 25, 21, 19, 17, 17), "O": (14, 17, 17, 17, 17, 17, 14),
+    "P": (30, 17, 17, 30, 16, 16, 16), "Q": (14, 17, 17, 17, 21, 18, 13), "R": (30, 17, 17, 30, 20, 18, 17),
+    "S": (15, 16, 16, 14, 1, 1, 30), "T": (31, 4, 4, 4, 4, 4, 4), "U": (17, 17, 17, 17, 17, 17, 14),
+    "V": (17, 17, 17, 17, 17, 10, 4), "W": (17, 17, 17, 21, 21, 21, 10), "X": (17, 17, 10, 4, 10, 17, 17),
+    "Y": (17, 17, 17, 10, 4, 4, 4), "Z": (31, 1, 2, 4, 8, 16, 31),
+    "0": (14, 17, 19, 21, 25, 17, 14), "1": (4, 12, 4, 4, 4, 4, 14), "2": (14, 17, 1, 2, 4, 8, 31),
+    "3": (31, 2, 4, 2, 1, 17, 14), "4": (2, 6, 10, 18, 31, 2, 2), "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (6, 8, 16, 30, 17, 17, 14), "7": (31, 1, 2, 4, 8, 8, 8), "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 2, 12), " ": (0, 0, 0, 0, 0, 0, 0), ".": (0, 0, 0, 0, 0, 12, 12),
+    "-": (0, 0, 0, 31, 0, 0, 0), "_": (0, 0, 0, 0, 0, 0, 31), ":": (0, 12, 12, 0, 12, 12, 0),
+    ">": (8, 4, 2, 1, 2, 4, 8), "<": (2, 4, 8, 16, 8, 4, 2), "(": (2, 4, 8, 8, 8, 4, 2),
+    ")": (8, 4, 2, 2, 2, 4, 8), "/": (0, 1, 2, 4, 8, 16, 0), "+": (0, 4, 4, 31, 4, 4, 0),
+    "'": (12, 4, 8, 0, 0, 0, 0), ",": (0, 0, 0, 0, 12, 4, 8),
+}
+
+
+class Picture:
+    """An RGB canvas written as a PNG with the standard library (zlib): the
+    same map gives the same bytes."""
+
+    def __init__(self, width, height, colour):
+        self.w, self.h = width, height
+        self.px = bytearray(bytes(colour) * (width * height))
+
+    def put(self, x, y, c):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            i = (y * self.w + x) * 3
+            self.px[i:i + 3] = bytes(c)
+
+    def rect(self, x0, y0, x1, y1, c):
+        for y in range(max(0, y0), min(self.h, y1)):
+            i = (y * self.w + max(0, x0)) * 3
+            n = min(self.w, x1) - max(0, x0)
+            if n > 0:
+                self.px[i:i + 3 * n] = bytes(c) * n
+
+    def dot(self, x, y, r, c):
+        self.rect(x - r, y - r, x + r + 1, y + r + 1, c)
+
+    def line(self, x0, y0, x1, y1, c, r=0):
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
+        sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+        err = dx + dy
+        while True:
+            self.dot(x0, y0, r, c)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+
+    def circle(self, cx, cy, radius, c):
+        steps = max(16, int(radius * 6))
+        for k in range(steps):
+            a = 2 * math.pi * k / steps
+            self.put(int(round(cx + radius * math.cos(a))), int(round(cy + radius * math.sin(a))), c)
+
+    def text(self, x, y, s, c, scale=1, outline=None):
+        if outline is not None:
+            for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+                self.text(x + ox, y + oy, s, outline, scale)
+        for ch in s.upper():
+            rows = FONT.get(ch, FONT[" "])
+            for ry, bits in enumerate(rows):
+                for rx in range(5):
+                    if bits & (16 >> rx):
+                        self.rect(x + rx * scale, y + ry * scale, x + (rx + 1) * scale, y + (ry + 1) * scale, c)
+            x += 6 * scale
+        return x
+
+    def png(self):
+        raw = b"".join(b"\0" + bytes(self.px[y * self.w * 3:(y + 1) * self.w * 3]) for y in range(self.h))
+
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+NO_FLOOR = (28, 30, 34)
+UNREACHED = (98, 100, 106)
+NEUTRAL = (232, 230, 216)
+TEAM_COLOURS = {"attackers": (206, 48, 40), "defenders": (40, 92, 206), "players": (40, 150, 70)}
+ROUTE_COLOURS = {"attackers": (110, 0, 0), "defenders": (0, 24, 110), "players": (0, 80, 20)}
+FRONT = (255, 210, 0)
+LEAD_FULL_MS = 5000          # a lead this long or longer gets the full colour
+
+
+def mix(a, b, f):
+    return tuple(int(round(a[i] + (b[i] - a[i]) * f)) for i in range(3))
+
+
+def timings_picture(d):
+    """The overhead picture: each floor column coloured by which side gets
+    there first and by how much (S&D), or by how soon anyone does (FFA, TDM)."""
+    cols = d["columns"]
+    w, h, step = cols["w"], cols["h"], cols["step"]
+    shown = []
+    rle = cols["rle"]
+    for i in range(0, len(rle), 2):
+        shown.extend([rle[i]] * rle[i + 1])
+    nodes = d["nodes"]
+    teams = d["teams"]
+    scale = max(1, min(4, 1200 // max(w, h, 1)))           # about 1000 pixels across
+    legend = 50
+    width = max(w * scale, 560)
+    height = h * scale + legend
+    left = (width - w * scale) // 2
+    pic = Picture(width, height, NO_FLOOR)
+    times = [[n[4 + t] for t in range(len(teams))] for n in nodes]
+    longest = max([t for ts in times for t in ts if t >= 0] + [1])
+
+    def colour(n):
+        if n < 0:
+            return NO_FLOOR
+        ts = times[n]
+        if all(t < 0 for t in ts):
+            return UNREACHED
+        if len(teams) == 1:
+            return mix((246, 236, 200), (92, 56, 120), min(1.0, ts[0] / float(longest)))
+        a, b = ts
+        if b < 0:
+            return TEAM_COLOURS[teams[0]]
+        if a < 0:
+            return TEAM_COLOURS[teams[1]]
+        lead = b - a           # > 0: the first team (attackers) is there first
+        f = min(1.0, abs(lead) / float(LEAD_FULL_MS)) ** 0.7
+        return mix(NEUTRAL, TEAM_COLOURS[teams[0] if lead > 0 else teams[1]], f)
+
+    def sign(n):
+        if n < 0 or len(teams) != 2:
+            return 0
+        a, b = times[n]
+        if a < 0 or b < 0:
+            return 0
+        return 1 if b > a else -1 if a > b else 0
+
+    # the floor, rows from the north
+    for j in range(h):
+        y = (h - 1 - j) * scale
+        for i in range(w):
+            pic.rect(left + i * scale, y, left + (i + 1) * scale, y + scale, colour(shown[j * w + i]))
+    # where the two sides arrive together
+    if len(teams) == 2:
+        for j in range(h):
+            for i in range(w):
+                s0 = sign(shown[j * w + i])
+                if not s0:
+                    continue
+                for di, dj in ((1, 0), (0, 1)):
+                    if i + di < w and j + dj < h and sign(shown[(j + dj) * w + i + di]) == -s0:
+                        x, y = left + i * scale, (h - 1 - j) * scale
+                        pic.rect(x, y, x + scale, y + scale, FRONT)
+
+    def to_px(p):
+        x = left + int((p[0] - cols["x0"]) / step * scale)
+        y = int((cols["y0"] + h * step - p[1]) / step * scale)
+        return x, y
+
+    # the fastest routes to the sites, then the sites, starts, markers and contacts
+    r_line = 1 if scale >= 2 else 0
+    for r in d["routes"]:
+        if r["kind"] != "site" or not r["fastest"]:
+            continue
+        pts = [to_px(wp) for wp in r["fastest"]["waypoints"]]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            pic.line(x0, y0, x1, y1, ROUTE_COLOURS.get(r["team"], (0, 0, 0)), r_line)
+    for s in d["sites"]:
+        x, y = to_px(s["origin"])
+        rad = s["radius"] / step * scale
+        pic.circle(x, y, rad + 1, (0, 0, 0))
+        pic.circle(x, y, rad, (255, 255, 255))
+        pic.text(x - 5, y - 7, s["site"], (0, 0, 0), 2, outline=(255, 255, 255))
+    for st in d["starts"]:
+        x, y = to_px(st["origin"])
+        pic.dot(x, y, 4, (0, 0, 0))
+        pic.dot(x, y, 3, (255, 255, 255))
+        pic.dot(x, y, 2, TEAM_COLOURS.get(st["team"], (0, 0, 0)))
+    for m in d["markers"]:
+        x, y = to_px(m["origin"])
+        for k in range(4, -1, -1):
+            pic.rect(x - k, y - (4 - k), x + k + 1, y + (4 - k) + 1, (0, 0, 0) if k == 4 else (255, 214, 0))
+        pic.text(x + 7, y - 3, m["label"], (255, 255, 255), outline=(0, 0, 0))
+    for r in d["routes"]:
+        c = r.get("contact")
+        if c and r["kind"] == "site":
+            x, y = to_px(c["at"])
+            for k in range(-4, 5):
+                pic.dot(x + k, y + k, 1, (0, 0, 0))
+                pic.dot(x + k, y - k, 1, (0, 0, 0))
+            for k in range(-3, 4):
+                pic.put(x + k, y + k, FRONT)
+                pic.put(x + k, y - k, FRONT)
+    # the legend
+    top = h * scale + 6
+    grey = (230, 230, 230)
+    bar = 260
+    if len(teams) == 2:
+        for k in range(bar):
+            lead = (1 - 2.0 * k / (bar - 1)) * LEAD_FULL_MS
+            f = min(1.0, abs(lead) / float(LEAD_FULL_MS)) ** 0.7
+            pic.rect(8 + k, top, 9 + k, top + 10, mix(NEUTRAL, TEAM_COLOURS[teams[0] if lead > 0 else teams[1]], f))
+        pic.rect(8 + bar // 2, top, 9 + bar // 2, top + 10, FRONT)
+        pic.text(8, top + 14, "%s first" % teams[0], grey)
+        right = "%s first" % teams[1]
+        pic.text(8 + bar - 6 * len(right), top + 14, right, grey)
+        pic.text(8, top + 26, "by %d s or more at the ends" % (LEAD_FULL_MS // 1000), grey)
+        pic.text(8, top + 36, "yellow: together  x: first contact", grey)
+    else:
+        for k in range(bar):
+            pic.rect(8 + k, top, 9 + k, top + 10, mix((246, 236, 200), (92, 56, 120), k / float(bar - 1)))
+        pic.text(8, top + 14, "0 s", grey)
+        last = "%.1f s" % (longest / 1000.0)
+        pic.text(8 + bar - 6 * len(last), top + 14, last, grey)
+        pic.text(8, top + 26, "from the nearest spawn", grey)
+    x = 290
+    pic.rect(x - 1, top - 1, x + 11, top + 11, grey)
+    pic.rect(x, top, x + 10, top + 10, UNREACHED)
+    pic.text(x + 15, top + 2, "floor nobody reaches", grey)
+    pic.rect(x - 1, top + 13, x + 11, top + 25, grey)
+    pic.rect(x, top + 14, x + 10, top + 24, NO_FLOOR)
+    pic.text(x + 15, top + 16, "no floor: walls, void", grey)
+    pic.text(x, top + 30, "north up, %d units a pixel" % (step // scale), grey)
+    return pic.png()
+
+
+def timings_findings(out, radiant):
+    """mapcheck's lines: findings printed as physics prints them (OK lines
+    only for the graph and the spawns); returns the ERROR and WARN counts."""
+    errors = warnings = 0
+    for line in out:
+        m = MAPCHECK_LINE.match(line)
+        if not m:
+            continue
+        level, num, cls, where, msg = m.groups()
+        if level == "OK" and ("peacemap timings has the routes" in msg or "movement graph" not in msg and
+                              "info_player_deathmatch reaches" not in msg):
+            continue
+        if level == "ERROR":
+            errors += 1
+        elif level == "WARN":
+            warnings += 1
+        say("%s entity %s %s %s: %s" % (level, num, cls, where, msg), LEVELS[level],
+            (int(num), 0) if radiant and level != "OK" and int(num) > 0 else None)
+    return errors, warnings
+
+
+def cmd_timings(args):
+    path = Path(args.map)
+    if not path.is_file() and path.suffix.lower() == ".bsp":
+        raise EnvError("%s does not exist: compile the map first" % path)
+    if not path.is_file():
+        raise EnvError("%s does not exist" % path)
+    ext = path.suffix.lower()
+    if ext in (".map", ".reg"):
+        mapfile, bsp = path, path.with_suffix(".bsp")
+    elif ext == ".bsp":
+        bsp, mapfile = path, path.with_suffix(".map")
+    else:
+        raise EnvError("%s: give a .map or a .bsp" % path)
+    if args.gametype == "arena":
+        gts, how = gametype_list("arena", path)
+        gt = "sd" if "sd" in gts else gts[0]
+    else:
+        gt, how = args.gametype, "asked"
+    image = Path(args.image) if args.image else timings_image_path(bsp)
+    source = mapfile if mapfile.suffix.lower() == ".map" and mapfile.is_file() else None
+    say("== timings %s [%s]%s" % (path, gt, "" if how == "asked" else " (%s)" % how))
+    tmp = None
+    problems = []
+    timed = bsp
+    try:
+        if ext != ".bsp" and (not bsp.is_file() or bsp.stat().st_mtime < mapfile.stat().st_mtime):
+            # as check: a geometry-only compile of the .map as it is now
+            note("%s %s: timing a geometry-only compile of the .map as it is now (your .bsp is left alone)"
+                 % (bsp.name, "is older than the .map" if bsp.is_file() else "does not exist yet"))
+            tmp, timed = scratch_compile(mapfile)
+            if timed is None:
+                say("timings: FAIL - the map did not compile (above)", 3)
+                return 1
+        else:
+            problems = bsp_problems(bsp, stale=ext == ".bsp")
+        for text in problems:
+            say(text, 3)
+        exe = ensure_mapcheck()
+        fd, json_path = tempfile.mkstemp(prefix="peacemap-timings-", suffix=".json")
+        os.close(fd)
+        try:
+            cmd = [str(exe), "--timings", json_path, "--gametype", gt]
+            if source:
+                cmd += ["--map", str(source)]
+            if args.grid:
+                cmd += ["--grid", str(args.grid)]
+            cmd.append(str(timed))
+            started = time.time()
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out = r.stdout.decode("utf-8", "replace").splitlines()
+            if r.returncode not in (0, 1) or not os.path.getsize(json_path):
+                raise EnvError("mapcheck --timings failed (exit %d): %s" % (
+                    r.returncode, r.stderr.decode("utf-8", "replace").strip() or "no output"))
+            radiant = bool(source) and not any("does not match the BSP" in s or "cannot be read" in s for s in out)
+            if not radiant:
+                say(BSP_NUMBERS_NOTE)
+            errors, warnings = timings_findings(out, radiant)
+            with open(json_path, "rb") as fh:
+                d = json.loads(fh.read().decode("utf-8"))
+            if args.json:
+                shutil.copyfile(json_path, args.json)
+        finally:
+            os.unlink(json_path)
+    finally:
+        if tmp:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+    nodes = sum(1 for n in d["nodes"] if n[3] < 0)
+    say("graph: %d floor spots on a %d-unit grid, %d moves; running at %d u/s (class speed 1.0), sprinting x%s "
+        "for %.0f s at a time; %.1f s" % (nodes, d["grid"], len(d["edges"]), d["speed"], fmt_num(d["sprint_scale"]),
+                                          d["sprint_ms"] / 1000.0, time.time() - started))
+    for line in timings_table(d):
+        say(line)
+    data = timings_picture(d)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(data)
+    say("picture: %s" % image)
+    if args.json:
+        say("graph and routes: %s" % args.json)
+    errors += len(problems)
+    if errors:
+        say("timings: FAIL (%d errors, %d warnings)" % (errors, warnings), 3)
+        return 1
+    say("timings: PASS (%d warnings)" % warnings)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # compile
 # ---------------------------------------------------------------------------
 
@@ -3849,6 +4309,16 @@ def main(argv=None):
     p.add_argument("map", metavar="MAP|BSP")
     p.add_argument("--verbose", "-v", action="store_true", help="also print physics' OK lines")
     p.set_defaults(func=cmd_check)
+
+    p = add("timings", "S&D timings and reachability from mapcheck's movement graph: a table and a picture",
+            connect=True, gametype=["arena", "sd", "ffa", "tdm"])
+    p.add_argument("map", metavar="MAP|BSP")
+    p.add_argument("--image", metavar="FILE.png",
+                   help="where the overhead picture goes (default: <map>_timings.png beside the BSP)")
+    p.add_argument("--json", metavar="FILE.json", help="also keep the graph, arrival times and routes there")
+    p.add_argument("--grid", type=int, choices=[16, 24, 32, 40, 48, 56, 64], metavar="N",
+                   help="the graph's cell in units (16 to 64, a multiple of 8; default 32)")
+    p.set_defaults(func=cmd_timings)
 
     p = add("test", "copy the map to the homepath and start the game on it", connect=True,
             gametype=["sd", "ffa", "tdm"])

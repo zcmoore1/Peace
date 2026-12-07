@@ -237,9 +237,11 @@ nothing aligns one animation to another.
   carry's pose, to -100, about 249 degrees, against the way the draw itself
   brings it home. Begun a sixth of the way up it is a smooth turn of some
   400ms; a third up, the draw is nearly home when idle takes half the weight
-  and most of the turn is made in a few commands; begun with less than 250ms
-  of the draw left, the draw ends before idle has half the weight and
-  nothing goes round. Out of the carry, a plain YY (the drop) and a Y inside
+  and most of the turn is made in a few commands; later still the whole turn
+  is made inside a frame or two; and begun with less than 250ms of the draw
+  left, the draw ends before idle has half the weight and nothing goes round
+  (its last key is idle's pose written the other way, so the sum only
+  changes sign). Out of the carry, a plain YY (the drop) and a Y inside
   the sprint entry go the short way. No other joint of the gun is ever on the
   far side. The draw is Peace's invention, shaped to give that from MW2's
   mix, and provisional: see "MW2's own long way round", below.

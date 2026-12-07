@@ -1651,12 +1651,11 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		}
 		// Align the whole animated viewmodel. Never replace a playing clip
 		// with idle or read its layer to decide whether aiming is permitted.
-		// Frame the crossed hands at the hip. The sight alignment blends
-		// out the lift during ADS. Eye relief along the sight line keeps
-		// the blade and its catch visible without shifting the iron sights.
-		if (knifeFitted) VectorMA(hand.origin, 2.8f, cg.refdef.viewaxis[2], hand.origin);
+		// At the hip the G19 sights sit just below screen center. Apply
+		// this offset before ADS so the iron sights still converge on target.
+		if (knifeFitted) VectorMA(hand.origin, 1.0f, cg.refdef.viewaxis[2], hand.origin);
 		CG_Sights_Apply( ps->weapon, &hand );
-		if (knifeFitted) VectorMA(hand.origin, 4.0f, hand.axis[0], hand.origin);
+		if (knifeFitted) VectorMA(hand.origin, 9.0f, hand.axis[0], hand.origin);
 		// A full-screen ocular replaces the model only once fully aimed. Keep
 		// evaluating its layers above, so unscoping never resumes stale frames.
 		if (CG_Sights_HideViewModel()) return;

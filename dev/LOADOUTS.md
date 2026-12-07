@@ -158,22 +158,26 @@ class. The new loadout arrives on the next spawn (next round in S&D), not instan
 ### G19 Tactical Knife
 
 Choose **Pistols → G19 → Attachments → Tactical Knife** in either slot. Equip
-Second Nature to fit Select Fire as well. The left hand carries the blade
-reversed under the pistol. The regular melee input still uses the existing
-melee action.
+Second Nature to fit Select Fire as well. The blade points forward from the
+pinky side of the left hand, parallel to the barrel, beneath the pistol hand.
+The regular melee input still uses the existing melee action.
 
-The knife's turn is not a feature in code. Sprint with the G19 until it is in
-its carry, tap **Y**, end the sprint, then tap **Y** again before the holster
-finishes: the gun is ready at once and the blade turns the rest of a full
-turn, end over end, as idle takes the picture over half a second. The same
-happens out of a raise: while the G19 is still coming up, sprint, **Y**, end
-the sprint, **Y**. The sprint has to be over at the second **Y** (ease the
-stick off, press sprint again, or aim): it latches, so letting go of the
-button alone does not end it, and with it still on the gun simply lowers
-again. Plain **YY**, or a **Y** inside the sprint's entry, does not turn it.
-All of that comes from MW2's blend and what the G19's clips store; see
-"The turns emerge from the mix" in `CLAUDE.md` and
-`dev/MW2_VIEWMODEL_ANIM.md`.
+The knife's flip is not a feature in code. While the G19 is still coming up
+(swap to it, and act early in its draw), sprint, tap **Y**, end the sprint,
+then tap **Y** again: the gun is ready at once and the blade goes round the
+rest of a full turn, back toward you, down through its sprint carry and
+forward again, as idle takes the picture over half a second. The earlier in
+the draw, the slower and fuller the turn; later it is a quick flick; and once
+less than a quarter of a second of the draw is left at the second **Y**,
+nothing turns and the draw simply ends. The sprint has to be over at the
+second **Y** (ease the stick off, press sprint again, or aim): it latches, so
+letting go of the button alone does not end it, and with it still on the gun
+simply lowers again. Plain **YY**, a **Y** inside the sprint's entry and
+**YY** out of the sprint carry do not flip it. All of that comes from MW2's
+blend and what the G19's clips store; see "The turns emerge from the mix" in
+`CLAUDE.md` and `dev/MW2_VIEWMODEL_ANIM.md`. The draw's shape is provisional:
+MW2's own tactical knife draw (the USP's) is in the game's zone files and has
+not been read yet.
 
 ### G19 Select Fire
 

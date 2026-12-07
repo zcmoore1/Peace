@@ -1,9 +1,9 @@
 # MW2's first-person weapon animation, read from iw4x.exe
 
 How MW2 picks the animation on the gun, how it blends from one to the next,
-and what Peace does with it on `claude/barrel-roll-dev`: a cancelled holster
-is MW2's forced idle, and the glide, the turn of a raise kept through a sprint
-holster and the tactical knife's turn all come out of it.
+and what Peace does with it: a cancelled holster is MW2's forced idle, and
+the glide, the turn of a raise kept through a sprint holster and the tactical
+knife's flip all come out of it.
 
 ## Source
 
@@ -219,18 +219,30 @@ wherever a joint's own pose is no rotation; the SPAS's zero for its gun is
 not. What the executable shows is that its keys must be continuous and that
 nothing aligns one animation to another.
 
-- **The G19 with the tactical knife** (`dev/tools/build_g19.py`). The blade is
-  held reversed: its joint is turned over, end for end, from the way its mesh
-  is built. Ready it is at 188 degrees, at the hip 145 and in the sprint carry
-  152 (`KNIFE_READY`, `KNIFE_HIP`, `KNIFE_CARRY`). A clip that starts short of
-  the half turn has a first key with w > 0 as it stands; one that starts at
-  ready has it flipped. So the raise, the sprint loop and the sprint exit store
-  the blade on the far side of idle, and the drop, the sprint entry, the shot,
-  the reload and the selector clips on idle's. Out of the carry the blade is 36
-  degrees from ready and the forced idle turns it 324, the long way; out of a
-  raise kept through a sprint holster it turns the rest of a full turn from
-  wherever the raise has it; a plain YY (the drop) and a Y inside the sprint
-  entry go the short way. No other joint of the gun is ever on the far side.
+- **The G19 with the tactical knife** (`dev/tools/build_g19.py`). The left
+  hand and its blade hang on one joint, the wrist (`support_wrist`), placed
+  as the owner placed them: the blade forward from the pinky side of the
+  hand, under the pistol hand. The wrist only pitches. Its zero, the pose its
+  mesh is built in, is the sprint carry (`wrist_zero`: `weapon.json`'s
+  `sprint_pitch`, 100 degrees from where the hand rests), so every clip
+  stores the pitch it shows less 100. Idle is stored at -100. The draw
+  (`support_wrist.draw`) starts with the blade held cocked back at -112,
+  which is 212 from the carry, more than half a turn: its first key is
+  written the other way, at +148, and the track runs on from there to +260,
+  which is idle's own pose written the other way. So the raise stores the
+  wrist on the far side of idle, all of it; the drop (-100 down to -212), the
+  sprint's three (between -100 and 0), the shot, the reload and the selector
+  clips are on idle's side. Out of a raise kept through a sprint holster the
+  forced idle takes the blade the long way: from +148 down through 0, the
+  carry's pose, to -100, about 249 degrees, against the way the draw itself
+  brings it home. Begun a sixth of the way up it is a smooth turn of some
+  400ms; a third up, the draw is nearly home when idle takes half the weight
+  and most of the turn is made in a few commands; begun with less than 250ms
+  of the draw left, the draw ends before idle has half the weight and
+  nothing goes round. Out of the carry, a plain YY (the drop) and a Y inside
+  the sprint entry go the short way. No other joint of the gun is ever on the
+  far side. The draw is Peace's invention, shaped to give that from MW2's
+  mix, and provisional: see "MW2's own long way round", below.
 - **The M300 and the M16** go through the same exporter and store nothing on
   the far side; their configs do not say `tracks` yet, which changes nothing
   they show.
@@ -283,9 +295,10 @@ zone files (`zone\<language>\*.ff`), not in the executable. Two tools read it:
   inflates its zones and copies out, as the game stores them, every animation
   and skeleton whose name fits one of `-Names` (`*` is any run of characters;
   a name with none is the start of a name) into `%TEMP%\mw2_animdump.txt`.
-  The default names are the SPAS (`viewmodel_spas12*`), the view hands, and
+  The default names are the SPAS (`viewmodel_spas12*`), the view hands,
   every tactical knife and knife clip (`viewmodel_*_tac_*`,
-  `viewmodel_*tactical*`, `viewmodel_*knife*`). It also lists, by name only,
+  `viewmodel_*tactical*`, `viewmodel_*knife*`) and the USP
+  (`viewmodel_usp*`). It also lists, by name only,
   every view model animation and skeleton in the zones it read (`catalog`),
   so the next thing to ask it for can be named exactly. The retail game's
   zones are in no repository; this is the only way its SPAS clips get read.
@@ -436,9 +449,20 @@ there (`mix --from`) turns the blade the long way, less the later it starts:
 
 So the long way round is in MW2's own data, at the start of a raise, and
 bigger the earlier: for a knife's joint, not for a gun's. Its sprint clips,
-putaway, shot and reloads store nothing on the far side of idle. Peace's G19
-puts its knife on the far side in the raise, the sprint loop and the sprint
-exit, which is more than this data shows.
+putaway, shot and reloads store nothing on the far side of idle.
+
+That is the Desert Eagle's, and its pullout comes round to idle's side by
+frame 5 and ends on idle's own keys: a forced idle there only makes, sooner,
+the turn the pullout was making anyway. The owner's rule is that MW2's tac
+flip is the USP's, not the Desert Eagle's. No public zone or raw file holds
+the USP's tactical knife clips (of the 281 view model animations IW4x's
+public zone names, none is a USP's; its raw files have weapon files for the
+akimbo USP only), so they have not been read. Peace's G19 therefore stores its wrist on the far side
+through all of its raise and ends the raise on idle's pose written the other
+way, the one layout under MW2's mix that gives a turn the draw was not
+already making: provisional, to be rebuilt from the USP's own pullout once
+the owner's install has been read (the dump's default names bring every
+`viewmodel_usp*` clip).
 
 ### What is still unread
 

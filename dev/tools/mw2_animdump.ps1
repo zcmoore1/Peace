@@ -21,9 +21,10 @@ file names and game data only: no path and nothing about your machine.
   -Game  "D:\Games\MW2"       the game's folder, if it is not found
   -Names viewmodel_spas12*    which assets, by name; * is any run of characters
                               and a name with none is the start of a name
-                              (default: the SPAS, the view hands, and every
-                              tactical knife and knife clip). The first is the
-                              one looked for in every zone until it is found.
+                              (default: the SPAS, the view hands, every
+                              tactical knife and knife clip, and the USP).
+                              The first is the one looked for in every zone
+                              until it is found.
 
 The report also lists, by name only, every view model animation and skeleton
 the zones it read hold. It is the game's own data: attach it to the chat, do
@@ -44,7 +45,7 @@ dev/MW2_VIEWMODEL_ANIM.md, "Reading MW2's animations".
 param(
 	[string]$Game = "",
 	[string[]]$Names = @("viewmodel_spas12*", "viewmodel_base_viewhands*", "viewmodel_*_tac_*",
-		"viewmodel_*tactical*", "viewmodel_*knife*"),
+		"viewmodel_*tactical*", "viewmodel_*knife*", "viewmodel_usp*"),
 	[string]$Out = ""
 )
 $ErrorActionPreference = "Stop"

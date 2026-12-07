@@ -67,6 +67,7 @@ jobs:
               SNIPER_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-sniper.sh
               python3 dev/tools/build_m16.py --check
               python3 dev/tests/m16_asset_test.py
+              python3 dev/tools/build_g19.py --check
               sh dev/tests/run-masterkey.sh
               MASTERKEY_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-masterkey.sh
               sh dev/tests/run-ladders.sh

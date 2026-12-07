@@ -2273,26 +2273,36 @@ static void TestCutIn(weapAnimDef_t *def) {
   CHECK(move->clip==WANIM_DROP && move->fit==MOVE_FIT_FORWARD && move->weight>0 && move->weight<1);
  }
 }
-/* Independent check on the shipped IQM: follow the blade orientation through
- * the full turn, including the quaternion sign change at the catch. */
-/* The tactical knife's turn. Nothing in cgame knows of it: it is MW2's forced
+/* The tactical knife's flip. Nothing in cgame knows of it: it is MW2's forced
  * idle (the weights above) mixed MW2's way (XAnimCalc, iw4x 0x659060; the merge
  * at 0x6565f0: each animation's rotation normalized, times its weight, added,
  * with no test of which of q and -q it was stored as) over the G19's clips.
  *
- * The blade is held reversed, its joint turned about half way over from its
- * mesh: a little past the half turn when ready, short of it at the hip and in
- * the sprint carry. The exporter writes each clip as a continuous track from a
- * first key with w >= 0 (dev/tools/build_m40a3.py, tracks), so a clip that
- * starts short of the half turn stores the blade on the other side from idle:
- * the raise, the sprint loop and the sprint exit. A clip that starts at ready
- * stores it on idle's side: the drop, the sprint entry, the shot, the reload.
- * A forced idle out of a far-side clip adds the two and the blade goes the
- * long way round, the rest of a full turn; out of a near-side clip it goes the
- * short way. Which holster the forced idle is taken out of is pmove's: a
- * holster begun in a sprint keeps the sprint loop (or the raise the sprint
- * never took) on screen, and Y back with the sprint over blends it. */
+ * The left hand and its blade hang on one joint, the wrist, whose zero is the
+ * sprint carry (dev/tools/build_g19.py, wrist_zero). The draw holds the blade
+ * cocked back past where it rests and brings it home, and the exporter writes
+ * each clip as a continuous track from a first key within half a turn of the
+ * joint's zero (dev/tools/build_m40a3.py, tracks). The cocked hold is more
+ * than half a turn from the carry, so the draw is stored on the other side
+ * from idle, all of it, and ends on idle's own pose written the other way.
+ * Every other clip (the drop, the sprint's three, the shot, the reload, the
+ * SF's two) starts within half a turn of the carry and stays on idle's side.
+ * A forced idle out of the draw adds the two and the blade goes the long way
+ * round, the rest of a full turn, through the carry's pose and against the
+ * draw's own way home; out of any other clip it goes the short way. The draw
+ * is only on screen for a forced idle to take when a sprint kept it through
+ * the holster (MW2 starts no drop animation while sprinting), which is
+ * pmove's doing: sprint in the draw, Y, end the sprint, Y. Once the draw
+ * would end before idle has half the weight, nothing goes round. */
 #define KNIFE_MODEL "assets/baseq3/models/weapons2/g19/knife.iqm"
+/* The wrist turns about one axis, its pitch. How far it turned from a to b in
+ * degrees, signed, by the shorter way; q and -q are one rotation. */
+static float WristStep(const float *a,const float *b) {
+ float d=(atan2f(b[1],b[3])-atan2f(a[1],a[3]))*180/M_PI;
+ while(d>90) d-=180;
+ while(d<=-90) d+=180;
+ return 2*d;
+}
 /* A G19 in hand on a floor, running forward, with or without the knife. */
 static void KnifeBegin(int attachments) {
  bg_class_t cl=*BG_Class(0);
@@ -2315,24 +2325,37 @@ static void KnifeBegin(int attachments) {
  CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_READY && flowPs.groundEntityNum==ENTITYNUM_WORLD);
  CHECK(cg_weapLayers[LAYER_MOVE].weight==0);
 }
-enum { KNIFE_STICK_UP, KNIFE_PRESS_AGAIN, KNIFE_SPRINT_ON, KNIFE_NO_SPRINT, KNIFE_IN_ENTRY, KNIFE_IN_RAISE, KNIFE_WAYS };
-/* One holster and Y back, drawn every command. Returns how far the blade turned
- * in all, in degrees, with every frame of a forced idle checked against MW2's
- * mix by hand; *clip is the clip the forced idle took, or -1 for none. */
-static float KnifeYY(int way,int *clip,float *apart) {
+/* The ways a holster is begun and taken back. The last three begin it in the
+ * draw, with a sprint: a sixth of the way up, a third, and five sixths. */
+enum { KNIFE_STICK_UP, KNIFE_PRESS_AGAIN, KNIFE_SPRINT_ON, KNIFE_NO_SPRINT, KNIFE_IN_ENTRY,
+ KNIFE_IN_RAISE, KNIFE_THIRD_RAISE, KNIFE_LATE_RAISE, KNIFE_WAYS };
+/* What the blade did over one holster and Y back: the clip the forced idle took
+ * (-1 for none), how far from idle's pose the blade was on screen when Y came
+ * back (the short way), how far it turned in all after that, how far it ended
+ * from where it began (signed: WristStep), the closest it came to the wrist's
+ * zero, the carry's pose, its largest turn in one command, and how many
+ * commands it was moving for. All in degrees. */
+typedef struct { int clip,moving; float apart,turned,net,zero,fastest; } knifeTurn_t;
+/* One holster and Y back, drawn every command, with every frame of a forced
+ * idle checked against MW2's mix by hand. */
+static knifeTurn_t KnifeYY(int way) {
+ static const float unturned[4]={0,0,0,1};
  const weapAnimDef_t *def=&bg_weapAnimDefs[WP_G19];
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE],*retained=&cg_weapLayers[LAYER_RETAINED];
  modelPose_t pose,last,idle,source,want;
- float turned=0,time=0,step;
+ knifeTurn_t turn;
+ float time=0,step;
  int t,elapsed;
  KnifeBegin(BG_ATTACHMENT_TACTICAL_KNIFE);
- *clip=-1; *apart=0;
- if(way==KNIFE_IN_RAISE) {
-  /* away and back: the G19 is coming up, a sixth of the way */
+ memset(&turn,0,sizeof(turn)); turn.clip=-1; turn.zero=360;
+ if(way>=KNIFE_IN_RAISE) {
+  int raise=BG_WeaponRaiseTime(WP_G19);
+  int left=way==KNIFE_IN_RAISE ? raise*5/6 : way==KNIFE_THIRD_RAISE ? raise*2/3 : raise/6;
+  /* away and back: the G19 is coming up */
   FlowSlot(SLOT_SECONDARY); for(t=0;t<10000 && flowPs.weapon==WP_G19;t+=8) FlowWorldStep(qtrue);
   FlowSlot(SLOT_PRIMARY);
-  for(t=0;t<10000 && !(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING &&
-   flowPs.weaponTime<=BG_WeaponRaiseTime(WP_G19)*5/6);t+=8) FlowWorldStep(qtrue);
+  for(t=0;t<10000 && !(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING && flowPs.weaponTime<=left);t+=8)
+   FlowWorldStep(qtrue);
   CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING && move->clip==WANIM_RAISE);
   flow.cmd.buttons=BUTTON_SPRINT; FlowWorldStep(qtrue);
   CHECK((flowPs.pm_flags&PMF_SPRINTING) && flowPs.weaponstate==WEAPON_RAISING);
@@ -2350,7 +2373,7 @@ static float KnifeYY(int way,int *clip,float *apart) {
   for(t=0;t<120;t+=8) FlowWorldStep(qtrue);
  } else {
   CHECK(CG_WeapAnim_HoldsDrop() && retained->weight==1);
-  CHECK(retained->clip==(way==KNIFE_IN_RAISE ? WANIM_RAISE : way==KNIFE_IN_ENTRY ? WANIM_SPRINT_IN : WANIM_SPRINT_LOOP));
+  CHECK(retained->clip==(way>=KNIFE_IN_RAISE ? WANIM_RAISE : way==KNIFE_IN_ENTRY ? WANIM_SPRINT_IN : WANIM_SPRINT_LOOP));
   /* the sprint ends: the stick let go, or a fresh press; or it does not */
   if(way==KNIFE_PRESS_AGAIN) FlowEndSprint();
   else if(way!=KNIFE_SPRINT_ON) { flow.cmd.forwardmove=0; FlowWorldStep(qtrue); }
@@ -2360,15 +2383,19 @@ static float KnifeYY(int way,int *clip,float *apart) {
   time=retained->time;
  }
  Picture(&flowPs,0,&last);
+ ClipPose(def,WANIM_IDLE,0,&idle);
+ turn.apart=JointTurn(last.joints[G19_WRIST_JOINT].rotate,idle.joints[G19_WRIST_JOINT].rotate);
  /* Y back: ready at once */
  FlowSlot(SLOT_PRIMARY); FlowWorldStep(qtrue);
  CHECK(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
  CHECK(move->fit==MOVE_FIT_FORCED_IDLE);
- *clip=move->clip;
+ turn.clip=move->clip;
  if(way==KNIFE_NO_SPRINT) time=move->time; else time+=8;
  for(elapsed=8;elapsed<FORCE_IDLE_MS+64;elapsed+=8) {
+  const float *wrist;
   Picture(&flowPs,0,&pose);
-  CHECK(pose.numJoints==G19_KNIFE_BLADE_JOINT+1);
+  CHECK(pose.numJoints==G19_WRIST_JOINT+1);
+  wrist=pose.joints[G19_WRIST_JOINT].rotate;
   if(move->fit==MOVE_FIT_FORCED_IDLE) {
    float share=ForcedIdleShare(1,(float)elapsed),span=CG_WeapAnim_ClockSpan(def,move->clip);
    if(!def->clips[move->clip].loop && time>span) time=span;
@@ -2376,12 +2403,17 @@ static float KnifeYY(int way,int *clip,float *apart) {
    ClipPose(def,WANIM_IDLE,(float)elapsed,&idle); ClipPose(def,move->clip,time,&source);
    TrackMix(&idle,&source,share,&want);
    CHECK(RigDistance(&pose,&want)<.002f);
-   if(elapsed==8) *apart=JointTurn(source.joints[G19_KNIFE_BLADE_JOINT].rotate,idle.joints[G19_KNIFE_BLADE_JOINT].rotate);
   }
-  step=JointTurn(pose.joints[G19_KNIFE_BLADE_JOINT].rotate,last.joints[G19_KNIFE_BLADE_JOINT].rotate);
-  turned+=step;
+  /* the wrist only pitches, so its turn has a sign */
+  CHECK(fabs(wrist[0])<.0001f && fabs(wrist[2])<.0001f);
+  step=WristStep(last.joints[G19_WRIST_JOINT].rotate,wrist);
+  CHECK(fabs(fabs(step)-JointTurn(wrist,last.joints[G19_WRIST_JOINT].rotate))<.05f);
+  turn.turned+=fabs(step); turn.net+=step;
+  if(fabs(step)>turn.fastest) turn.fastest=fabs(step);
+  if(fabs(step)>.25f) turn.moving++;
+  if(JointTurn(wrist,unturned)<turn.zero) turn.zero=JointTurn(wrist,unturned);
   /* the arm under it does not turn at all, here or in any clip */
-  CHECK(JointTurn(pose.joints[G19_KNIFE_ARM_JOINT].rotate,last.joints[G19_KNIFE_ARM_JOINT].rotate)<.01f);
+  CHECK(JointTurn(pose.joints[G19_ARM_JOINT].rotate,last.joints[G19_ARM_JOINT].rotate)<.01f);
   last=pose;
   FlowWorldStep(qtrue); time+=8;
   if(way==KNIFE_SPRINT_ON && elapsed==8) {
@@ -2392,9 +2424,9 @@ static float KnifeYY(int way,int *clip,float *apart) {
  if(way!=KNIFE_SPRINT_ON) {
   CHECK(flowPs.weaponstate==WEAPON_READY && move->fit==MOVE_FIT_NONE && move->weight==0);
   ClipPose(def,WANIM_IDLE,0,&idle);
-  CHECK(JointTurn(last.joints[G19_KNIFE_BLADE_JOINT].rotate,idle.joints[G19_KNIFE_BLADE_JOINT].rotate)<.01f);
+  CHECK(JointTurn(last.joints[G19_WRIST_JOINT].rotate,idle.joints[G19_WRIST_JOINT].rotate)<.01f);
  }
- return turned;
+ return turn;
 }
 /* One command and its picture; how far the blade turned in it. */
 static float KnifeStep(modelPose_t *last) {
@@ -2402,32 +2434,33 @@ static float KnifeStep(modelPose_t *last) {
  FlowWorldStep(qtrue);
  if(flowPs.weapon!=WP_G19) return 0;
  Picture(&flowPs,0,&pose);
- turned=JointTurn(pose.joints[G19_KNIFE_BLADE_JOINT].rotate,last->joints[G19_KNIFE_BLADE_JOINT].rotate);
+ turned=JointTurn(pose.joints[G19_WRIST_JOINT].rotate,last->joints[G19_WRIST_JOINT].rotate);
  *last=pose;
  return turned;
 }
 /* Everything that is not a forced idle is Peace's own blend, the short way:
- * the far-side clips play, hand over and fade through an ordinary drop, raise
- * and sprint with the blade turning only as far as it is authored to. */
-static void KnifeOrdinary(float hip,float carry) {
+ * the draw, stored on the far side, plays, hands over and fades through an
+ * ordinary drop, raise and sprint with the blade turning only as far as it is
+ * authored to. */
+static void KnifeOrdinary(float hold,float carry) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
  modelPose_t last;
  float turned;
  int t;
  KnifeBegin(BG_ATTACHMENT_TACTICAL_KNIFE);
  Picture(&flowPs,0,&last);
- /* down: ready to the hip */
+ /* down: from where it rests to the cocked hold */
  FlowSlot(SLOT_SECONDARY);
  for(turned=0,t=0;t<10000 && flowPs.weapon==WP_G19;t+=8) turned+=KnifeStep(&last);
- CHECK(flowPs.weapon!=WP_G19 && fabs(turned-hip)<2);
+ CHECK(flowPs.weapon!=WP_G19 && fabs(turned-hold)<2);
  /* up again: the raise is stored on the far side, and its end hands to idle
   * with the move layer's crossfade */
  FlowSlot(SLOT_PRIMARY);
  for(t=0;t<10000 && !(flowPs.weapon==WP_G19 && flowPs.weaponstate==WEAPON_RAISING);t+=8) FlowWorldStep(qtrue);
  Picture(&flowPs,0,&last);
  for(turned=0,t=0;t<10000 && !(flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=8) turned+=KnifeStep(&last);
- CHECK(flowPs.weaponstate==WEAPON_READY && fabs(turned-hip)<2);
- /* a sprint: in, the loop (far side), out (far side), ready */
+ CHECK(flowPs.weaponstate==WEAPON_READY && fabs(turned-hold)<2);
+ /* a sprint: in, the loop, out, ready */
  flow.cmd.buttons=BUTTON_SPRINT;
  for(turned=0,t=0;t<BG_WeaponSprintInTime(WP_G19)+200;t+=8) turned+=KnifeStep(&last);
  CHECK(flowPs.weaponstate==WEAPON_SPRINTING && fabs(turned-carry)<2);
@@ -2435,83 +2468,116 @@ static void KnifeOrdinary(float hip,float carry) {
  for(t=0;t<BG_WeaponSprintOutTime(WP_G19)+200;t+=8) turned+=KnifeStep(&last);
  CHECK(flowPs.weaponstate==WEAPON_READY && fabs(turned-2*carry)<2);
 }
+/* POSE_KNIFE_TURNS=1 prints what TestKnifeTracks measured, for tuning weapon.json's support_wrist. */
 static void TestKnifeTracks(void) {
- static const char *farSide[]={"raise","sprint_loop","sprint_out"};
+ static const char *names[WANIM_COUNT]={"idle","fire","raise","drop","reload_start","reload_loop","reload_end",
+  "sprint_in","sprint_loop","sprint_out","first_raise","alt_raise","select_auto","select_semi"};
+ static const char *ways[KNIFE_WAYS]={"carry, stick up","carry, sprint pressed again","carry, sprint still on","no sprint",
+  "sprint entry","draw, a sixth up","draw, a third up","draw, five sixths up"};
  const weapAnimDef_t *def;
+ const weapAnimClip_t *raise;
+ const float *rest;
  playerState_t ps; modelPose_t before,after;
- int clip,f,j,k,way,taken,found=0;
- float turned,apart,total,hip,carry;
+ knifeTurn_t turn[KNIFE_WAYS];
+ int clip,f,j,k,way,drawn=0;
+ float total,hold,carry,home;
+ qboolean print=getenv("POSE_KNIFE_TURNS")!=NULL;
  /* the config says what the exporter wrote; a model whose config does not say it is mixed the short way */
  CG_WeapAnim_RegisterClips(WP_G19,4,"assets/baseq3/models/weapons2/g19/view.cfg");
  def=&bg_weapAnimDefs[WP_G19];
  CHECK(def->tracks && !bg_weapAnimDefs[WP_M40A3].tracks);
  LoadAuthoredPoses(KNIFE_MODEL);
- CHECK(authored[0].numJoints==G19_KNIFE_BLADE_JOINT+1);
- /* The data. Every clip is a continuous track from a first key with w >= 0,
-  * and the blade sits on the far side of idle in the three clips that start
-  * short of the half turn, and nowhere else. No other joint ever does. */
+ CHECK(authored[0].numJoints==G19_WRIST_JOINT+1);
+ raise=&def->clips[WANIM_RAISE];
+ rest=authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_WRIST_JOINT].rotate;
+ /* The data. Every clip is a continuous track from a first key with w >= 0.
+  * The wrist is on the far side of idle through all of the draw, and in no
+  * other clip; no other joint ever is. */
  for(clip=0;clip<WANIM_COUNT;clip++) {
-  static const char *names[WANIM_COUNT]={"idle","fire","raise","drop","reload_start","reload_loop","reload_end",
-   "sprint_in","sprint_loop","sprint_out","first_raise","alt_raise","select_auto","select_semi"};
   const weapAnimClip_t *c=&def->clips[clip];
-  qboolean other=qfalse;
+  qboolean draw=clip==WANIM_RAISE;
   if(!c->numFrames) continue;
-  for(k=0;k<ARRAY_LEN(farSide);k++) if(!strcmp(names[clip],farSide[k])) other=qtrue;
-  found+=other;
+  drawn+=draw;
   for(j=0;j<authored[0].numJoints;j++) {
    CHECK(authored[c->firstFrame].joints[j].rotate[3]>=0);
    for(f=c->firstFrame;f<c->firstFrame+c->numFrames;f++) {
     float side=QuatDot4(authored[f].joints[j].rotate,authored[def->clips[WANIM_IDLE].firstFrame].joints[j].rotate);
     if(f>c->firstFrame) CHECK(QuatDot4(authored[f].joints[j].rotate,authored[f-1].joints[j].rotate)>0);
-    if((side<=0) != (other && j==G19_KNIFE_BLADE_JOINT))
+    if((side<=0) != (draw && j==G19_WRIST_JOINT))
      fprintf(stderr,"knife tracks: clip %s joint %d frame %d is on the %s side of idle\n",names[clip],j,f,side<=0 ? "far" : "near");
-    CHECK((side<=0) == (other && j==G19_KNIFE_BLADE_JOINT));
+    CHECK((side<=0) == (draw && j==G19_WRIST_JOINT));
    }
   }
  }
- CHECK(found==ARRAY_LEN(farSide));
- /* how far from ready the blade hangs at the hip and in the carry, the short way */
- hip=JointTurn(authored[def->clips[WANIM_RAISE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate,
-  authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate);
- carry=JointTurn(authored[def->clips[WANIM_SPRINT_LOOP].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate,
-  authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate);
- CHECK(hip>20 && hip<90 && carry>20 && carry<90);
+ CHECK(drawn==1 && raise->numFrames>1 && !def->clips[WANIM_FIRST_RAISE].numFrames);
+ /* the draw ends on idle's own pose, written the other way */
+ CHECK(QuatDot4(authored[raise->firstFrame+raise->numFrames-1].joints[G19_WRIST_JOINT].rotate,rest)<-.9999f);
+ /* the carry is the wrist's zero */
+ CHECK(authored[def->clips[WANIM_SPRINT_LOOP].firstFrame].joints[G19_WRIST_JOINT].rotate[3]>.9999f);
+ /* How far from where it rests the blade is held cocked at the draw's start,
+  * and in the carry, the short way; and which way the draw brings it home.
+  * The hold and the carry are on opposite sides of rest and more than half a
+  * turn apart, which is what puts the draw's first key on the far side. */
+ hold=JointTurn(authored[raise->firstFrame].joints[G19_WRIST_JOINT].rotate,rest);
+ carry=JointTurn(authored[def->clips[WANIM_SPRINT_LOOP].firstFrame].joints[G19_WRIST_JOINT].rotate,rest);
+ for(home=0,f=raise->firstFrame+1;f<raise->firstFrame+raise->numFrames;f++)
+  home+=WristStep(authored[f-1].joints[G19_WRIST_JOINT].rotate,authored[f].joints[G19_WRIST_JOINT].rotate);
+ CHECK(fabs(fabs(home)-hold)<.01f);
+ CHECK(fabs(WristStep(authored[def->clips[WANIM_SPRINT_LOOP].firstFrame].joints[G19_WRIST_JOINT].rotate,rest)+
+  (home>0 ? carry : -carry))<.01f);
+ CHECK(hold>20 && carry>20 && hold+carry>180 && hold+carry<360);
+ home=home>0 ? 1 : -1;
  /* Through the real Pmove. */
  nativePose=qtrue;
- KnifeOrdinary(hip,carry);
+ KnifeOrdinary(hold,carry);
  for(way=0;way<KNIFE_WAYS;way++) {
-  turned=KnifeYY(way,&taken,&apart);
+  knifeTurn_t *t=&turn[way];
+  *t=KnifeYY(way);
+  if(print) printf("knife %-28s clip %-11s apart %6.1f turned %6.1f net %7.1f nearest the carry %5.1f fastest %5.1f a command, %d commands\n",
+   ways[way],t->clip>=0 ? names[t->clip] : "none",t->apart,t->turned,t->net*home,t->zero,t->fastest,t->moving);
   switch(way) {
   case KNIFE_STICK_UP: case KNIFE_PRESS_AGAIN:
-   /* out of the sprint loop, the sprint over: the long way round, the rest of
-    * a full turn from where the carry holds the blade */
-   CHECK(taken==WANIM_SPRINT_LOOP && fabs(apart-carry)<.5f);
-   if(fabs(turned-(360-apart))>=1) fprintf(stderr,"knife way %d: turned %.2f, apart %.2f\n",way,turned,apart);
-   CHECK(fabs(turned-(360-apart))<1);
+   /* out of the sprint loop, the sprint over: the carry is on idle's side,
+    * and the blade comes back from it the short way */
+   CHECK(t->clip==WANIM_SPRINT_LOOP && fabs(t->apart-carry)<.5f);
+   CHECK(fabs(t->turned-t->apart)<1 && fabs(t->net*home+t->apart)<1);
    break;
-  case KNIFE_IN_RAISE:
-   /* out of a raise the sprint never took: the raise is on the far side too,
-    * and comes on up while it is blended */
-   CHECK(taken==WANIM_RAISE && apart>hip/2 && apart<=hip && turned>360-hip && turned<360);
+  case KNIFE_IN_RAISE: case KNIFE_THIRD_RAISE:
+   /* out of a draw the sprint never took: the draw is on the far side, and
+    * comes on home while it is blended. The blade ends the rest of a full turn
+    * from where it was, the other way from the draw's, through the carry's
+    * pose; and it does not go round twice */
+   CHECK(t->clip==WANIM_RAISE && t->apart>hold/2 && t->apart<=hold);
+   CHECK(fabs(t->net*home+(360-t->apart))<1 && t->turned<360 && t->zero<=t->fastest/2+.01f);
+   break;
+  case KNIFE_LATE_RAISE:
+   /* the draw nearly home: it ends before idle has half the weight, and the
+    * blade only finishes it, the draw's own way */
+   CHECK(t->clip==WANIM_RAISE && t->apart>1 && t->apart<hold/2);
+   CHECK(fabs(t->turned-t->apart)<1 && fabs(t->net*home-t->apart)<1);
    break;
   case KNIFE_SPRINT_ON:
    /* the sprint still on: one picture of the forced idle, then the entry,
-    * released from that pose: back to ready the short way and out to the
+    * released from that pose: back toward rest the short way and out to the
     * carry again, never round */
-   CHECK(taken==WANIM_SPRINT_LOOP && turned<2*apart+2);
+   CHECK(t->clip==WANIM_SPRINT_LOOP && t->turned<2*t->apart+2);
    break;
   case KNIFE_NO_SPRINT:
    /* no sprint: the holster drew its drop, which is on idle's side. It runs
-    * on down toward the hip while it is blended: out and back the short way */
-   CHECK(taken==WANIM_DROP && turned<2*hip);
+    * on down toward the hold while it is blended: out and back the short way */
+   CHECK(t->clip==WANIM_DROP && t->turned<2*hold);
    break;
   case KNIFE_IN_ENTRY:
-   /* Y inside the sprint entry: the entry started at ready, on idle's side,
+   /* Y inside the sprint entry: the entry started at rest, on idle's side,
     * and runs on to the carry while it is blended: out and back the short way */
-   CHECK(taken==WANIM_SPRINT_IN && turned<2*carry);
+   CHECK(t->clip==WANIM_SPRINT_IN && t->turned<2*carry);
    break;
   }
  }
+ /* The later in the draw, the less of it is left to hold the blade back, and
+  * the quicker the turn: over sooner, and further in its fastest command. */
+ CHECK(turn[KNIFE_THIRD_RAISE].moving<turn[KNIFE_IN_RAISE].moving);
+ CHECK(turn[KNIFE_THIRD_RAISE].fastest>turn[KNIFE_IN_RAISE].fastest);
  /* The raise's end hands to idle with Peace's crossfade, the short way, at a
   * frame length that puts the two at equal weight, where MW2's mix of the
   * far-side raise and idle would be nothing at all; and so after a forced
@@ -2537,25 +2603,24 @@ static void TestKnifeTracks(void) {
    CHECK(cg_weapLayers[LAYER_MOVE].clip==WANIM_RAISE && cg_weapLayers[LAYER_MOVE].weight==1);
    ps.weaponstate=WEAPON_READY; ps.weaponTime=0; Picture(&ps,20,&after);
    CHECK(cg_weapLayers[LAYER_MOVE].weight==.5f);
-   CHECK(JointTurn(after.joints[G19_KNIFE_BLADE_JOINT].rotate,
-    authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate)<1);
+   CHECK(JointTurn(after.joints[G19_WRIST_JOINT].rotate,rest)<1);
   } else {
    /* and a holster fading in from rest, were its drop stored on the far side
-    * (none is; the carry's frames stand in for one here) */
+    * (none is; the draw's frames stand in for one here): half way to the
+    * cocked hold the short way, where MW2's sum would be past it */
    weapAnimClip_t drop=bg_weapAnimDefs[WP_G19].clips[WANIM_DROP];
-   bg_weapAnimDefs[WP_G19].clips[WANIM_DROP]=bg_weapAnimDefs[WP_G19].clips[WANIM_SPRINT_LOOP];
+   bg_weapAnimDefs[WP_G19].clips[WANIM_DROP]=bg_weapAnimDefs[WP_G19].clips[WANIM_RAISE];
    ps.weaponstate=WEAPON_DROPPING; ps.weaponTime=BG_WeaponDropTime(WP_G19); Picture(&ps,20,&after);
    CHECK(cg_weapLayers[LAYER_MOVE].clip==WANIM_DROP && cg_weapLayers[LAYER_MOVE].weight==.5f);
-   CHECK(JointTurn(after.joints[G19_KNIFE_BLADE_JOINT].rotate,
-    authored[def->clips[WANIM_IDLE].firstFrame].joints[G19_KNIFE_BLADE_JOINT].rotate)<carry);
+   CHECK(JointTurn(after.joints[G19_WRIST_JOINT].rotate,rest)<hold);
    bg_weapAnimDefs[WP_G19].clips[WANIM_DROP]=drop;
   }
  }
  /* Y, Y inside a raise with no sprint. The holster runs that draw back down,
   * Peace's own picture where MW2 cuts to its drop animation, which starts at
-  * ready on idle's side. The draw's far-side keys are therefore not what MW2
+  * rest on idle's side. The draw's far-side keys are therefore not what MW2
   * would be adding to idle's: the cancel is blended the short way, and the
-  * blade goes out to the hip and back, never round. */
+  * blade goes out to the hold and back, never round. */
  Ready(&ps,WP_G19);
  ps.weaponstate=WEAPON_RAISING; ps.weaponTime=BG_WeaponRaiseTime(WP_G19)/2; Picture(&ps,8,&before);
  ps.weaponstate=WEAPON_DROPPING; ps.weaponTime=BG_WeaponDropTime(WP_G19); Picture(&ps,8,&before);
@@ -2565,9 +2630,9 @@ static void TestKnifeTracks(void) {
  CHECK(cg_weapLayers[LAYER_MOVE].rate<0 && !cg_weapLayers[LAYER_MOVE].mixTracks);
  for(total=0,f=0;f<FORCE_IDLE_MS+16;f+=8) {
   before=after; Picture(&ps,8,&after);
-  total+=JointTurn(before.joints[G19_KNIFE_BLADE_JOINT].rotate,after.joints[G19_KNIFE_BLADE_JOINT].rotate);
+  total+=JointTurn(before.joints[G19_WRIST_JOINT].rotate,after.joints[G19_WRIST_JOINT].rotate);
  }
- CHECK(cg_weapLayers[LAYER_MOVE].weight==0 && total<2*hip);
+ CHECK(cg_weapLayers[LAYER_MOVE].weight==0 && total<2*hold);
  nativePose=qfalse;
  CG_WeapAnim_RegisterClips(WP_G19,0,NULL);
 }

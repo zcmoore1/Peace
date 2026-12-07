@@ -26,86 +26,101 @@ NODES = [
     ('tag_flash', 0, (10, 0, .8)),
     ('selector', 0, LEVER),
 ]
-# Knife variants extend the gun skeleton. The elbow carries the forearm and
-# glove, and the blade pivots inside the glove independently of the pistol.
+# The left forearm crosses under the pistol. The blade sits on the player's
+# right (-Y) and points forward along the barrel (+X).
 ELBOW = (-5.3, 10.5, -5.9)
-GRIP = (-2.2, .95, -4.15)
+GRIP = (.9, -3.6, -4.15)
+WRIST = (.2, -2.5, -4.42)
 KNIFE_NODES = NODES + [
     ('support_arm', 0, ELBOW),
-    ('knife', len(NODES), art.sub(GRIP, ELBOW)),
+    ('support_wrist', len(NODES), art.sub(WRIST, ELBOW)),
 ]
-KNIFE_HEADING = math.radians(54)
-# The blade is held reversed: its joint is turned over, end for end, from the
-# way its mesh is built, about the axis across the handle. Ready it sits a
-# little past the half turn; at the hip and in the sprint carry the wrist hangs
-# and it is short of it. Degrees of that turn.
-KNIFE_READY, KNIFE_HIP, KNIFE_CARRY = 188, 145, 152
-KNIFE_AXIS = (math.sin(KNIFE_HEADING), -math.cos(KNIFE_HEADING), 0)
+ARM_JOINT, WRIST_JOINT = len(NODES), len(NODES) + 1
 COLORS = {
     'metal': (.19, .21, .22), 'steel': (.44, .47, .48),
     'rubber': (.065, .078, .07), 'stock': (.14, .17, .14), 'fabric': (.17, .19, .16),
 }
 
 
-def tactical_knife(m):
-    arm, blade = len(NODES), len(NODES) + 1
-    wrist = (-2.9, 2.25, -4.42)
+def wrist_turn(v, pitch):
+    """Pitch a vector about +Y, as the wrist joint's rotation does."""
+    x, y, z = v
+    c, s = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+    return (x*c + z*s, y, z*c - x*s)
+
+
+def tactical_knife(m, zero):
+    arm, wrist_joint = ARM_JOINT, WRIST_JOINT
     m.rod('fabric', (-9, 16, -7), ELBOW, 1.65, 1.38, sides=12)
-    m.rod('fabric', ELBOW, wrist, 1.45, .86, joint=arm, sides=12)
-    m.rod('stock', (-3.25, 3.2, -4.55), wrist, 1.04, .94, joint=arm)
-    m.rod('rubber', wrist, GRIP, .93, .90, joint=arm)
+    m.rod('fabric', ELBOW, WRIST, 1.45, .86, joint=arm, sides=12)
+    m.rod('stock', art.add(WRIST, (-.35, .65, -.13)), WRIST, 1.04, .94, joint=arm)
+    m.rod('rubber', WRIST, GRIP, .93, .90, joint=wrist_joint)
     # The fingers wrap across the handle, with the pinky on the blade side.
-    c, s = math.cos(KNIFE_HEADING), math.sin(KNIFE_HEADING)
     def grip_point(x, y, z):
-        return art.add(GRIP, (c*x - s*y, s*x + c*y, z))
+        return art.add(GRIP, (x, y, z))
     for i, x in enumerate((-.95, -.32, .32, .93)):
         r = .29 if i == 3 else .35
-        m.rod('rubber', grip_point(x, .65, .25), grip_point(x, -.68, .18), r, joint=arm)
-        m.rod('rubber', grip_point(x, -.68, .18), grip_point(x, -.54, -.46), r, r*.80, joint=arm)
-    m.rod('rubber', grip_point(-1.25, .52, .55), grip_point(-.72, -.38, .60), .39, .32, joint=arm)
+        m.rod('rubber', grip_point(x, .65, .25), grip_point(x, -.68, .18), r, joint=wrist_joint)
+        m.rod('rubber', grip_point(x, -.68, .18), grip_point(x, -.54, -.46), r, r*.80, joint=wrist_joint)
+    m.rod('rubber', grip_point(-1.25, .52, .55), grip_point(-.72, -.38, .60), .39, .32, joint=wrist_joint)
     # Reuse Peace's faceted blade and grip. Its original handle center is x=-3.5.
     materials = {'coat':'metal', 'edge':'steel', 'tang':'steel', 'grip':'rubber',
                  'rib':'stock', 'pin':'steel'}
     # Cant the flat so its bevel reads against the sleeve at hip and ADS.
     roll = math.radians(38)
     for material, (vertices, triangles) in knife_art.knife().parts.items():
-        # Built where the ready grip shows it, then turned back by the ready
-        # grip's angle: the joint's own turn (knife_pose) puts it there again.
-        points = [knife_turn(grip_point((x+3.5)*.84, .84*(y*math.cos(roll)-z*math.sin(roll)),
-                                        .84*(y*math.sin(roll)+z*math.cos(roll))), -KNIFE_READY)
-                  for (x,y,z), _ in vertices]
+        points = [grip_point((x+3.5)*.84, .84*(y*math.cos(roll)-z*math.sin(roll)),
+                             .84*(y*math.sin(roll)+z*math.cos(roll))) for (x,y,z), _ in vertices]
         for triangle in triangles:
-            m.face(materials[material], blade, [points[i] for i in triangle])
+            m.face(materials[material], wrist_joint, [points[i] for i in triangle])
+    # All of that is the hand and blade where they rest. The model holds them
+    # at the wrist joint's zero instead (wrist_zero): turn what is on the joint
+    # there, about the joint, and every clip's own pitch turns it back.
+    pivot = art.add(WRIST, m.origin)
+    for (_, joint), (vertices, _) in m.parts.items():
+        if joint == wrist_joint:
+            vertices[:] = [(art.add(pivot, wrist_turn(art.sub(point, pivot), zero)), wrist_turn(normal, zero), st, j)
+                           for point, normal, st, j in vertices]
 
 
-def knife_turn(point, degrees):
-    """Turn a point about the handle's cross axis through the grip."""
-    v, k, a = art.sub(point, GRIP), KNIFE_AXIS, math.radians(degrees)
-    turned = art.add(art.add(art.scale(v, math.cos(a)), art.scale(art.cross(k, v), math.sin(a))),
-                     art.scale(k, art.dot(k, v) * (1 - math.cos(a))))
-    return art.add(GRIP, turned)
+def wrist_pitch(clip, t, data):
+    """Where a clip shows the wrist, in degrees of pitch from where it rests."""
+    # The hand comes into view with the wrist cocked and settles as the draw
+    # ends. The sprint carry tucks it the other way. Every other clip rests.
+    wrist = data['support_wrist']
+    if clip in ('raise', 'drop'):
+        phase = t if clip == 'raise' else 1 - t
+        for (a, start), (b, end) in zip(wrist['draw'], wrist['draw'][1:]):
+            if phase <= b:
+                return start + (end - start) * art.ease((phase - a) / (b - a))
+    elif clip.startswith('sprint'):
+        carry = 1 if clip == 'sprint_loop' else art.ease(t if clip == 'sprint_in' else 1 - t)
+        return carry * wrist['sprint_pitch']
+    return 0
 
 
-def knife_angle(name, t):
-    """The blade's turn in a clip, in degrees: the wrist follows the gun."""
-    if name == 'raise':
-        return KNIFE_HIP + (KNIFE_READY - KNIFE_HIP) * art.ease(t)
-    if name == 'drop':
-        return KNIFE_HIP + (KNIFE_READY - KNIFE_HIP) * art.ease(1 - t)
-    if name == 'sprint_loop':
-        return KNIFE_CARRY
-    if name.startswith('sprint'):
-        return KNIFE_READY + (KNIFE_CARRY - KNIFE_READY) * art.ease(t if name == 'sprint_in' else 1 - t)
-    return KNIFE_READY
+def wrist_zero(data):
+    """The wrist joint's zero: the pitch its model is built at, which every
+    clip's rotation is counted from. It is the sprint carry. art.iqm stores a
+    clip's first key within half a turn of the zero and every later key on the
+    side of the one before (art.tracks), so the zero decides which side of idle
+    a clip is stored on: the rest sits one way from the carry and the draw's
+    cocked wrist the other, more than half a turn apart, and the draw goes on
+    to the rest from there, so all of the draw is stored on the far side of
+    idle. Every other clip starts at the rest or the carry, on idle's side.
+    Nothing shows it until MW2's forced idle adds a draw to idle without asking
+    (cg_anim.c): then the wrist goes the rest of a full turn, through the
+    carry's pose. Provisional: MW2's own tactical knife draw has not been read
+    for the USP (dev/MW2_VIEWMODEL_ANIM.md)."""
+    return data['support_wrist']['sprint_pitch']
 
 
-def knife_pose(name, t):
-    half = math.radians(knife_angle(name, t)) / 2
+def support_pose(clip, t, data):
     return [art.channels(ELBOW),
-            (*art.sub(GRIP, ELBOW), *art.scale(KNIFE_AXIS, math.sin(half)), math.cos(half), 1, 1, 1)]
+            art.channels(art.sub(WRIST, ELBOW), (0, wrist_pitch(clip, t, data) - wrist_zero(data), 0))]
 
 
-def geometry(hands=True, fitted=False, knife=False):
+def geometry(hands=True, fitted=False, knife=False, zero=0):
     m = art.Mesh(GUN)
     # A beveled slide, open muzzle, undercut polymer frame and angled grip.
     m.loft('metal', [(-3, 0, 0.8, 0.65, 0.65), (-2.6, 0, 0.8, 0.82, 0.78), (8.9, 0, 0.8, 0.82, 0.78), (9.5, 0, 0.8, 0.65, 0.65)], joint=1, sides=8)
@@ -128,7 +143,7 @@ def geometry(hands=True, fitted=False, knife=False):
         for z in (-1.9, -2.55, -3.2):
             m.rod('rubber', (-2, -0.95, z), (0.4, -0.7, z), 0.32, sides=10)
         if knife:
-            tactical_knife(m)
+            tactical_knife(m, zero)
             if fitted:
                 # The pistol hand operates the selector in the supported grip.
                 m.rod('rubber', THUMB, (-1.4, 1.05, -1.45), .36, .28, joint=3, sides=10)
@@ -153,12 +168,16 @@ def draw_pose(keys, t):
     raise ValueError(f'Draw keyframes do not cover time {t}')
 
 
-def pose(name, t, data, auto):
+def pose(name, t, data, auto, knife):
     gun_offset = gun_angles = thumb_offset = thumb_angles = (0, 0, 0)
     slide = magazine = 0
     detent = float(auto)
     if name in ('raise', 'drop'):
-        gun_offset, gun_angles = draw_pose(data['draw'], 1 - t if name == 'drop' else t)
+        phase = 1 - t if name == 'drop' else t
+        if knife:
+            # Bring both hands into frame before the wrist finishes its draw.
+            phase = min(1, phase / data['support_wrist']['draw_into_view'])
+        gun_offset, gun_angles = draw_pose(data['draw'], phase)
     elif name == 'fire':
         kick = math.sin(math.pi * t) ** 2
         gun_offset = (-.6 * kick, 0, .35 * kick)
@@ -221,6 +240,20 @@ def icon_pixel(x, y):
     return (205, 216, 202, 255 if visible else 0)
 
 
+def check_wrist_sides(animations):
+    """The wrist is stored on the far side of idle through all of the draw, and
+    on idle's side in every other clip. A retune that loses either stops here."""
+    stored = {name: [frame[WRIST_JOINT][3:7] for frame in art.tracks(frames)]
+              for name, frames, _, _ in animations}
+    rest = stored['idle'][0]
+    for name, keys in stored.items():
+        far = [art.dot(q, rest) < 0 for q in keys]
+        if name == 'raise' and not all(far):
+            raise SystemExit('G19 knife: the draw is not stored on the far side of idle')
+        if name != 'raise' and any(far):
+            raise SystemExit(f'G19 knife: {name} is stored on the far side of idle')
+
+
 def build():
     data = json.loads((ROOT / SOURCE).read_text())
     clips = {
@@ -240,11 +273,11 @@ def build():
             count = max(2, round(duration * 60 / 1000))
             loop = name in ('idle', 'sprint_loop')
             intervals = count if loop else count - 1
-            frames = [pose(name, i / intervals, data, auto) for i in range(count)]
+            frames = [pose(name, i / intervals, data, auto, knife) for i in range(count)]
             if knife:
-                frames = [frame + knife_pose(name, i / intervals) for i, frame in enumerate(frames)]
+                frames = [frame + support_pose(name, i / intervals, data) for i, frame in enumerate(frames)]
             animations.append((name, frames, 1000 * count / duration, loop))
-        model, config = art.iqm(geometry(fitted=fitted, knife=knife), animations,
+        model, config = art.iqm(geometry(fitted=fitted, knife=knife, zero=wrist_zero(data)), animations,
                                 KNIFE_NODES if knife else NODES, 'peace/g19_', SOURCE)
         outputs[MODELS + variant + '.iqm'] = model
         if variant == 'view':
@@ -252,6 +285,8 @@ def build():
             # rotations as a continuous track: say so, for the blend that
             # depends on it (CG_WeapAnim_RegisterClips).
             outputs[MODELS + 'view.cfg'] = config + b'tracks\n'
+        if variant == 'knife':
+            check_wrist_sides(animations)
 
     shader = '// Original Peace G19 materials.\n'
     for name, color in COLORS.items():
@@ -265,8 +300,8 @@ def build():
                'click_ms', 'switch_ms')
     header = f'/* Generated from {SOURCE}. */\n'
     header += ''.join(f'#define G19_{key.upper()} {data[key]}\n' for key in defines)
-    header += (f'#define G19_KNIFE_ARM_JOINT {len(NODES)}\n'
-               f'#define G19_KNIFE_BLADE_JOINT {len(NODES)+1}\n')
+    header += (f'#define G19_ARM_JOINT {ARM_JOINT}\n'
+               f'#define G19_WRIST_JOINT {WRIST_JOINT}\n')
     outputs.update({
         MODELS + 'world.md3': art.md3(geometry(False), 'peace/g19_', GUN, (10, 0, .8), 'Peace original G19'),
         MODELS + 'view.sights': (

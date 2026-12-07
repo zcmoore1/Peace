@@ -77,7 +77,7 @@ static int NoContents(const vec3_t p, int pass) { (void)p; (void)pass; return 0;
 #define IN_ALT  2
 
 static int startMode;
-static int perk;	/* the class's first perk: Sleight of Hand times the reload clock, never the actions' */
+static int perk;	/* the class's first perk: Muscle Memory times the reload clock, never the actions' */
 static int Mode(void) { return ( PS->slotFlags[0] & BG_GUN_AUTO ) != 0; }
 static int Owes(void) {
 	bg_weaponInstance_t gun;
@@ -653,8 +653,8 @@ int main(void) {
 		SideBySide("the close note's event on a NAC", NacEvent, nac, ARRAY_LEN(nac));
 		SideBySide("freeze", Freeze, freeze, ARRAY_LEN(freeze));
 		/* the knife and the reload on every command of the action, with
-		 * Sleight of Hand too: it times a reload's notes, never an action's */
-		for (perk = PERK_NONE; perk <= PERK_QUICK_RELOAD; perk += PERK_QUICK_RELOAD) {
+		 * Muscle Memory too: it times a reload's notes, never an action's */
+		for (perk = PERK_NONE; perk <= PERK_MUSCLE_MEMORY; perk += PERK_MUSCLE_MEMORY) {
 			for (g = 0; g < GUNS; g++) {
 				int answer[ANSWERS];
 				G = &guns[g]; Landmarks();

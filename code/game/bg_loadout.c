@@ -29,14 +29,19 @@ const char *BG_AttachmentName( int index ) {
 }
 
 static const bg_perkDef_t perks[BG_PERK_COUNT] = {
-	{ "None", "Leave this perk slot empty.", 100, 1, 100 },
-	{ "Quick Reload", "Half reload time. Swap and bolt speeds are unchanged.", 50, 1, 100 },
-	{ "9 Lives", "Landing cannot damage you. Other damage is unchanged.", 100, 1, 100 },
-	{ "Inaudible", "Silent running and wading footsteps for everyone.", 100, 1, 100 },
-	{ "Second Nature", "Allows up to two compatible attachments per gun.", 100, 2, 100 },
+	{ "None", "Leave this perk slot empty.", 100, 1, 100, 1.0f },
+	// MW2's Sleight of Hand (perk_weapReloadMultiplier 0.5, read on its perk
+	// bit at 0x576B70) and its Pro, specialty_quickdraw (BG_QUICKDRAW_SPEED_SCALE
+	// on the aim fraction's step, 0x4A85AF-0x4A85D1), under the ID Quick
+	// Reload was saved with.
+	{ "Muscle Memory", "Half reload time. Aims in and out 1.5x as fast. Swap and bolt speeds are unchanged.",
+		50, 1, 100, BG_QUICKDRAW_SPEED_SCALE },
+	{ "9 Lives", "Landing cannot damage you. Other damage is unchanged.", 100, 1, 100, 1.0f },
+	{ "Inaudible", "Silent running and wading footsteps for everyone.", 100, 1, 100, 1.0f },
+	{ "Second Nature", "Allows up to two compatible attachments per gun.", 100, 2, 100, 1.0f },
 	// MW2's Lightweight (_perkfunctions.gsc setLightWeight): moveSpeedScaler
 	// 1.07, which multiplies the class speed, so it is the walk's alone.
-	{ "Lightweight", "7% faster on the ground. Air, ladder, swim and weapon speeds unchanged.", 100, 1, 107 }
+	{ "Lightweight", "7% faster on the ground. Air, ladder, swim and weapon speeds unchanged.", 100, 1, 107, 1.0f }
 };
 typedef char perkMaskFitsWire[(BG_PERK_COUNT - 1 <= PS_PERK_BITS) ? 1 : -1];
 
@@ -78,6 +83,20 @@ float BG_MoveClassScale( const playerState_t *ps ) {
 	scale = BG_MoveClassFactor( ps->moveClass );
 	for ( perk = 1; perk < BG_PERK_COUNT; perk++ )
 		if ( BG_HasPerk(ps, perk) ) scale *= perks[perk].movementPercent / 100.0f;
+	return scale;
+}
+// MW2's aim speed (PM_UpdateAimDownSightLerp 0x4A85AF-0x4A85D1: with
+// specialty_quickdraw the step's milliseconds times perk_quickDrawSpeedScale):
+// the product of the held perks' scales, of which only Muscle Memory's is not
+// 1. A pure lookup: BG_AdsLerp multiplies each step by it, and nothing else
+// in play reads it (peacedump prints it). No weapon's times or anything pmove
+// runs are changed.
+float BG_AdsSpeedScale( const playerState_t *ps ) {
+	int perk;
+	float scale = 1.0f;
+	if ( !ps ) return scale;
+	for ( perk = 1; perk < BG_PERK_COUNT; perk++ )
+		if ( BG_HasPerk(ps, perk) ) scale *= perks[perk].adsSpeedScale;
 	return scale;
 }
 qboolean BG_ClassPerksValid( const bg_class_t *loadout ) {

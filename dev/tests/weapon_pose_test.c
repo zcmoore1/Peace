@@ -1545,7 +1545,7 @@ static void TestRaiseKeptThroughSprintHolster(weapAnimDef_t *def,int gun,const c
 static void TestReloadPerk(weapAnimDef_t *def,int weapon) {
  playerState_t ps;int seq,perk,duration;
  for(seq=0;seq<RSEQ_COUNT;seq++)for(perk=0;perk<2;perk++) {
-  Ready(&ps,weapon);ps.perks=perk ? 1<<(PERK_QUICK_RELOAD-1) : 0;
+  Ready(&ps,weapon);ps.perks=perk ? 1<<(PERK_MUSCLE_MEMORY-1) : 0;
   duration=BG_ReloadSegmentTime(&ps,seq);if(!duration)continue;
   ps.weaponstate=WEAPON_RELOADING;ps.weaponAnimSeq=seq;ps.weaponAnimTime=duration/2;
   Update(def,&ps,16);

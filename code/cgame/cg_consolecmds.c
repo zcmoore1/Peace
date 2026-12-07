@@ -517,6 +517,7 @@ static void CG_PeaceDump_f( void ) {
 	for ( i = 1; i < BG_PERK_COUNT; i++ )
 		if ( BG_HasPerk(ps, i) ) CG_Printf( "   %s", BG_Perk(i)->name );
 	CG_Printf( "\n" );
+	CG_Printf( "aim      clock %.3f   speed x%.2f\n", cg.adsFrac, BG_AdsSpeedScale( ps ) );
 	CG_Printf( "replay   %i   viewer %i   camera %i   snapshot %i\n",
 		!!CG_Killcam_Active(), cg.clientNum, ps->clientNum, cg.snap ? cg.snap->serverTime : 0 );
 	CG_Printf( "position %.1f %.1f %.1f   ground %i   health %i\n",

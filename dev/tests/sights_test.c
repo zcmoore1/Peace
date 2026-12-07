@@ -2,6 +2,7 @@
 #include "../../code/cgame/cg_sights.c"
 #include "../../code/game/bg_m40a3_data.h"	/* the M300's zoom, from weapon.json */
 #include "../../code/game/bg_m16_data.h"	/* the M16 rifle's and the Masterkey's zoom, from weapon.json */
+#include "aim_clock_model.h"	/* MW2's aim fraction, written out from the exe */
 
 cg_t cg;
 cgs_t cgs;
@@ -477,6 +478,103 @@ static void TestAttachedSights(void) {
 	}
 }
 
+/* Muscle Memory's aim is MW2's Sleight of Hand Pro (specialty_quickdraw):
+ * PM_UpdateAimDownSightLerp multiplies the step's milliseconds by
+ * perk_quickDrawSpeedScale before it picks aim in or aim out
+ * (0x4A85AF-0x4A85D1), so a sight's aim-in and aim-out times are both
+ * divided by it. Every gun with a sight file, and one with none, at 8, 16,
+ * 20, 25, 33 and 40ms frames, with no perk, Muscle Memory, another perk alone
+ * and every perk at once, through the real aim clock. Each frame the clock is
+ * MW2's fraction to the bit (aim_clock_model.h, MW2's arithmetic written out
+ * apart from the code: its sum at the x87's 53 bits) and within rounding of
+ * frames * msec * scale / time; it is through on the frame MW2's fraction is,
+ * which is ceil(time / (msec * scale)), or a frame later only where that
+ * division is whole and the sum, stored as a float, falls an ulp short (as
+ * MW2's own does). The scale is the test's own: the constant where the class
+ * holds the perk, 1 where it does not. */
+static const struct { int weapon; const char *path; } sightGuns[] = {
+	{ WP_SHOTGUN, "models/weapons2/spas12/view.sights" },
+	{ WP_M40A3, "models/weapons2/m40a3/view.sights" },
+	{ WP_M16, "models/weapons2/m16/view.sights" },
+	{ WP_MASTERKEY, "models/weapons2/m16/masterkey.sights" },
+	{ WP_G19, "models/weapons2/g19/view.sights" },
+	{ WP_MACHINEGUN, NULL }	/* no sight file: the default times */
+};
+/* Runs the clock one way from where it is until it is through, each frame
+ * against MW2's fraction; returns the frame it finished on. */
+static int RunClock(int msec, float scale, float in, float out, qboolean aiming) {
+	playerState_t *ps = &cg.predictedPlayerState;
+	float start = cg.adsFrac, end = aiming ? 1.0f : 0.0f, mw2 = cg.adsFrac, want;
+	float time = aiming ? in : out;
+	double q = time / ((double)msec * scale);
+	int n, frames = Mw2AimFrames(aiming, in, out, msec, scale), whole = fabs(q - floor(q + .5)) < 1e-6;
+	CHECK(start == (aiming ? 0.0f : 1.0f));
+	/* MW2's count: the division rounded up, a frame more only at a whole one */
+	CHECK(frames == (int)ceil(q - 1e-6) || (whole && frames == (int)floor(q + .5) + 1));
+	ps->pm_flags = aiming ? PMF_ADS : 0;
+	for (n = 1; n <= frames; n++) {
+		Tick(msec);
+		mw2 = Mw2AimStep(mw2, aiming, in, out, msec, scale);
+		CHECK(cg.adsFrac == mw2);	/* MW2's fraction, bit for bit */
+		want = start + (aiming ? 1.0f : -1.0f) * n * msec * scale / time;
+		NEAR(cg.adsFrac, aiming ? MIN(1.0f, want) : MAX(0.0f, want));
+		CHECK((cg.adsFrac == end) == (n == frames));	/* through on its frame, never before */
+	}
+	return frames;
+}
+static void TestMuscleMemory(void) {
+	/* and three whole divisions where MW2's 53-bit sum is through on another
+	 * frame than a float sum or the old step / time: 20ms (the Masterkey's
+	 * and the G19's aim out with Muscle Memory: MW2's 5, a float sum's 6), 25ms
+	 * (the SPAS letting go: MW2's 9, a float sum's 8) and 40ms (the SPAS aiming
+	 * in: MW2's 6, the old step / time's 5) */
+	const int rates[] = { 8, 16, 20, 25, 33, 40 };
+	const int muscle = 1 << (PERK_MUSCLE_MEMORY - 1);
+	const int perkSets[] = { 0, 1 << (PERK_MUSCLE_MEMORY - 1), 1 << (PERK_LIGHTWEIGHT - 1), (1 << (BG_PERK_COUNT - 1)) - 1 };
+	playerState_t *ps = &cg.predictedPlayerState;
+	int g, r, p, msec, frames, plain[2];
+	float in, out, scale, before;
+	for (g = 0; g < ARRAY_LEN(sightGuns); g++) {
+		CG_Sights_Register(sightGuns[g].weapon, sightGuns[g].path);
+		CHECK(!!cg_sights[sightGuns[g].weapon].iron.valid == !!sightGuns[g].path);
+	}
+	for (g = 0; g < ARRAY_LEN(sightGuns); g++) for (r = 0; r < ARRAY_LEN(rates); r++) {
+		const weaponSights_t *def = &cg_sights[sightGuns[g].weapon];
+		msec = rates[r];
+		in = def->iron.valid ? def->inTime : CG_SIGHTS_DEFAULT_IN_TIME;
+		out = def->iron.valid ? def->outTime : CG_SIGHTS_DEFAULT_OUT_TIME;
+		for (p = 0; p < ARRAY_LEN(perkSets); p++) {
+			scale = (perkSets[p] & muscle) ? BG_QUICKDRAW_SPEED_SCALE : 1.0f;
+			Reset();
+			ps->weapon = sightGuns[g].weapon;
+			ps->perks = perkSets[p];
+			frames = RunClock(msec, scale, in, out, qtrue);	/* aim in from the hip */
+			if (p == 0) plain[0] = frames;
+			else if (scale == 1.0f) CHECK(frames == plain[0]);	/* another perk: unchanged */
+			else CHECK(frames < plain[0]);	/* Muscle Memory: sooner */
+			/* a second pass in the same frame does not advance */
+			CG_Sights_Update(ps); CHECK(cg.adsFrac == 1.0f);
+			frames = RunClock(msec, scale, in, out, qfalse);	/* and back to the hip */
+			if (p == 0) plain[1] = frames;
+			else if (scale == 1.0f) CHECK(frames == plain[1]);
+			else CHECK(frames < plain[1]);
+			/* turned midway: at once, from where it is, at the new direction's rate */
+			ps->pm_flags = PMF_ADS;
+			for (frames = Mw2AimFrames(qtrue, in, out, msec, scale) / 2; frames > 0; frames--) Tick(msec);
+			before = cg.adsFrac;
+			CHECK(before > 0 && before < 1);
+			ps->pm_flags = 0; Tick(msec);
+			CHECK(cg.adsFrac == Mw2AimStep(before, qfalse, in, out, msec, scale));
+			NEAR(cg.adsFrac, MAX(0.0f, before - msec * scale / out));
+			before = cg.adsFrac;
+			ps->pm_flags = PMF_ADS; Tick(msec);
+			CHECK(cg.adsFrac == Mw2AimStep(before, qtrue, in, out, msec, scale));
+			NEAR(cg.adsFrac, MIN(1.0f, before + msec * scale / in));
+		}
+	}
+	Load();
+}
+
 int main(void) {
 	Load();
 	TestInvalidConfigs();
@@ -487,6 +585,7 @@ int main(void) {
 	TestAimPermission();
 	TestScopeThroughPmove();
 	TestAttachedSights();
+	TestMuscleMemory();
 	scopeDraws=0;
 	Reset();
 	CG_Sights_Register(WP_M40A3,"models/weapons2/m40a3/view.sights");
@@ -502,6 +601,6 @@ int main(void) {
 	cg.adsFrac=.5f; CG_Sights_DrawScope(); CHECK(scopeDraws==1);
 	CHECK(!CG_Sights_HideViewModel());
 	cg.adsFrac=1; cg.renderingThirdPerson=qtrue; CG_Sights_DrawScope(); CHECK(scopeDraws==1);
-	printf("PASS: sight config, transitions, alignment and optic projection (%d checks).\n",checks);
+	printf("PASS: sight config, transitions, Muscle Memory's aim, alignment and optic projection (%d checks).\n",checks);
 	return 0;
 }

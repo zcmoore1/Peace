@@ -907,16 +907,30 @@ qboolean BG_UpdateWeaponPickup(playerState_t *ps, const usercmd_t *cmd,
 #define BG_PERK_SLOTS         3
 
 // Stable saved-class IDs. Nonzero IDs occupy bit (ID - 1) in ps->perks.
+// Muscle Memory is the ID Quick Reload was saved under: the same reload, plus
+// MW2's Sleight of Hand Pro aim.
 typedef enum {
-	PERK_NONE, PERK_QUICK_RELOAD, PERK_NO_FALL_DAMAGE, PERK_SILENT_FOOTSTEPS,
+	PERK_NONE, PERK_MUSCLE_MEMORY, PERK_NO_FALL_DAMAGE, PERK_SILENT_FOOTSTEPS,
 	PERK_SECOND_NATURE, PERK_LIGHTWEIGHT, BG_PERK_COUNT
 } bg_perk_t;
+// MW2's Sleight of Hand Pro, specialty_quickdraw (code perk 26, 0x795B68; the
+// upgrade of Sleight of Hand in perkTable.csv row 2, its own row 19):
+// perk_quickDrawSpeedScale, registered at 0x492BBB with its default 1.5
+// (0x72E79C), a cheat dvar (flag 4), so 1.5 in every normal game.
+// PM_UpdateAimDownSightLerp multiplies the step's milliseconds by it before
+// it picks aim in or aim out (0x4A85AF-0x4A85D1), so both run 1.5 times as fast.
+#define BG_QUICKDRAW_SPEED_SCALE	1.5f
 typedef struct {
 	const char *name, *description;
 	int reloadPercent, attachmentLimit, movementPercent;	// movementPercent: of the class speed
+	float adsSpeedScale;	// the aim fraction's step (BG_AdsSpeedScale)
 } bg_perkDef_t;
 const bg_perkDef_t *BG_Perk( int perk );
 qboolean BG_HasPerk( const playerState_t *ps, int perk );
+float BG_AdsSpeedScale( const playerState_t *ps );
+// MW2's aim fraction, as PM_UpdateAimDownSightLerp moves it; cgame's aim clock.
+float BG_AdsLerp( const playerState_t *ps, float fraction, qboolean aiming, int msec,
+	float inTime, float outTime );
 int BG_AttachmentLimit( const playerState_t *ps );
 int BG_AttachmentCount( int mask );
 

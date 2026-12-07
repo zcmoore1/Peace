@@ -75,8 +75,8 @@ void CG_Sights_Register( int weapon, const char *path ) {
 	buffer[length] = '\0';
 
 	memset( &def, 0, sizeof(def) );
-	def.inTime = 150.0f;
-	def.outTime = 120.0f;
+	def.inTime = CG_SIGHTS_DEFAULT_IN_TIME;
+	def.outTime = CG_SIGHTS_DEFAULT_OUT_TIME;
 	def.zoomFov = CG_SIGHTS_DEFAULT_ZOOM_FOV;
 	def.aperture = 0.78f;
 	def.rootJoint = -1;
@@ -184,7 +184,7 @@ float CG_Sights_ZoomFov( int weapon ) {
 
 void CG_Sights_Update( const playerState_t *ps ) {
 	const weaponSights_t *def;
-	float target, duration, step;
+	qboolean valid;
 	int elapsed = cg.time - cg.adsTime;
 	int teleportBit = ps->eFlags & EF_TELEPORT_BIT;
 	qboolean reset;
@@ -214,13 +214,12 @@ void CG_Sights_Update( const playerState_t *ps ) {
 
 	// Gameplay supplies permission. In particular, no visual reload-layer
 	// check belongs here: a real reload is denied by PM_CheckADS in pmove.
-	target = (ps->pm_flags & PMF_ADS) ? 1.0f : 0.0f;
-	duration = def && def->iron.valid ?
-	           (target > cg.adsFrac ? def->inTime : def->outTime) :
-	           (target > cg.adsFrac ? 150.0f : 120.0f);
-	step = elapsed / duration;
-	if ( cg.adsFrac < target ) cg.adsFrac = MIN( target, cg.adsFrac + step );
-	else if ( cg.adsFrac > target ) cg.adsFrac = MAX( target, cg.adsFrac - step );
+	// The clock is MW2's fraction (BG_AdsLerp), on the viewed player's perks:
+	// Muscle Memory runs it 1.5 times as fast both ways, as Sleight of Hand Pro.
+	valid = def && def->iron.valid;
+	cg.adsFrac = BG_AdsLerp( ps, cg.adsFrac, ( ps->pm_flags & PMF_ADS ) != 0, elapsed,
+		valid ? def->inTime : CG_SIGHTS_DEFAULT_IN_TIME,
+		valid ? def->outTime : CG_SIGHTS_DEFAULT_OUT_TIME );
 }
 
 qboolean CG_Sights_HideCrosshair( void ) {

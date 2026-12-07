@@ -496,7 +496,7 @@ read it in a session, never commit it.
   first command it fires on (the action's end E, or the command after it
   where the close note crossed on E too), where the client, which never has
   X's bit, fires a shot the server never fires; his C NAC without it. With MW2's data: the SPAS's D
-  is C + 151ms (C+19/10/5 at 8/16/33ms, C+10/5/3 with Sleight of Hand), the
+  is C + 151ms (C+19/10/5 at 8/16/33ms, C+10/5/3 with Muscle Memory), the
   M300's C + 1199ms. X a command earlier is the owed reload above (its settle
   the fastest NAC, Y on C the skree), X on C an ordinary reload, Y on C the
   plain NAC (owed), Y a command off D a whole drop (paid). The SF owes nothing,
@@ -613,7 +613,8 @@ read it in a session, never commit it.
 - **The view kick is MW2's, and the tilt emerges (owner's rule).** The
   predicted player's own `EV_FIRE_WEAPON` assigns the kick's angular velocity
   (`BG_WeaponFireRecoil`'s view part, MW2's 0x4a5fe0, ADS data only at
-  `cg.adsFrac` exactly 1, the client-only `cg_kickSeed`). `CG_KickAngles`
+  `cg.adsFrac` exactly 1, which Muscle Memory's faster aim clock reaches
+  sooner, the client-only `cg_kickSeed`). `CG_KickAngles`
   (MW2's 0x596790) runs it out once a frame in 5ms steps, at the centre speed
   of `BG_ViewmodelWeapon` (MW2's viewmodel weapon: `ps.weapon`, but the gun
   under the melee knife, which MW2 writes over the gun's state), 2400 with no
@@ -1132,6 +1133,21 @@ read it in a session, never commit it.
   (MW2's `adsZoomFov`; 50 without a file) and f the one aim blend that also
   moves the gun and the hipfire HUD. The mouse follows tan(fov/2)/tan(32.5).
   Never scale the hip FOV for aim, and never let a sight widen the view.
+  Under the blend is one linear aim clock, `cg.adsFrac`, which
+  `CG_Sights_Update` moves once a frame by MW2's lerp of its fraction, in its
+  arithmetic (`BG_AdsLerp`, PM_UpdateAimDownSightLerp 0x4A8370: the frame's ms,
+  times the perk's scale, times one over the time kept as a float, added at the
+  x87's 53 bits, as MW2's CRT sets it (0x6BCFF0), and stored as a float): the
+  sight file's aim-in and aim-out times (150 and 120 without one), both divided
+  by `BG_QUICKDRAW_SPEED_SCALE` for a viewed player with Muscle Memory (MW2's
+  Sleight of Hand Pro). Every reader of the aim (the gun, the FOV, the mouse,
+  the HUD, the scope, the pad's turn rate and the view kick) reads that clock;
+  never give one of them a time or a perk test of its own. Never divide the
+  step by the time, or add in floats: either is through a frame off MW2's at
+  some frame lengths, with the perk or without it (with the shipped sights, up
+  to 66ms, a float sum at 20, 25, 30 and 50ms, a division at those and at 16,
+  24 and 40ms). A QVM cgame adds in floats all the same (q3lcc's double is a
+  float), so only a QVM is a frame off MW2's at 20, 25, 30 and 50ms.
 - **The eye is the playerstate's.** The first- and third-person view origins
   add `ps.viewheight` (a float: MW2's curve passes through fractions),
   whatever pmove put there; nothing in cgame writes 26, 50 or any other eye
@@ -1432,7 +1448,9 @@ read it in a session, never commit it.
   and left at once; the speed is the stick's size, so a flip keeps it. cgame
   sends `cg.adsFrac` (the aim clock's linear base) as `trap_SetUserCmdValue`'s
   third argument: picture state that only the client's look input reads,
-  never gameplay. No pad look while anything catches keys
+  never gameplay. With Muscle Memory the clock, so the lean to the ADS rates,
+  runs 1.5 times as fast, as MW2's `adsLerp` copies its fraction (0x569AA0).
+  No pad look while anything catches keys
   (CG_ShouldUpdateViewAngles). Not ported: aim assist slowdown;
   `fovTurnRateScale` (aaGlob +288, set by MW2's per-frame aim assist; IW4x
   only reads it) is 1; MW2's graph 3 knots (aaInputGraph 0x7A2FC0) are unread,
@@ -1647,9 +1665,17 @@ read it in a session, never commit it.
   than protocol 86 would draw none.
 - `perks` is a five-bit spawn-owned playerstate field. All three class perk
   slots share the roster in `bg_loadout.c`; duplicate nonzero IDs are invalid.
-  Quick Reload retimes authored notes, segment endpoints and presentation via
+  Muscle Memory (`PERK_MUSCLE_MEMORY`, ID 1, the ID Quick Reload was saved
+  under, so saved classes keep it) is MW2's Sleight of Hand and its Pro. Its
+  reload retimes authored notes, segment endpoints and presentation via
   `BG_ReloadTime`/`BG_ReloadSegmentTime`, never by changing clock progression or
   note/holster/fill ordering. Fire/bolt, swap and pickup timings stay unchanged.
+  Its aim is MW2's Sleight of Hand Pro (`specialty_quickdraw`): the aim clock's
+  step times `BG_QUICKDRAW_SPEED_SCALE` (1.5, `perk_quickDrawSpeedScale`,
+  0x4A85AF-0x4A85D1) both ways, aim in and aim out (`BG_AdsSpeedScale`, the
+  catalog's `adsSpeedScale`, read only by `BG_AdsLerp`). Only cgame runs that
+  clock, so pmove, the server and prediction never see it: no GAME_VERSION or
+  protocol change.
   Inaudible filters shared footstep events only; falling damage events still
   reach the server, which separately applies 9 Lives (no fall damage).
   Lightweight is MW2's: x1.07 on the class speed (`BG_MoveClassScale`, the
@@ -1888,8 +1914,8 @@ picture's hang to pmove's after every command (`PictureAgrees`).
 
 `dev/tests/mnac_test.c` (in `run-masterkey`) is MW2's reload that takes its
 gun's action delay, through the real `Pmove`, the client's selection and the
-server's use step at 8, 16 and 33ms commands, with and without Sleight of
-Hand, every command counted from the action's landmarks (C its close note's,
+server's use step at 8, 16 and 33ms commands, with and without Muscle
+Memory, every command counted from the action's landmarks (C its close note's,
 E its end's) and every time from the tables: X on the command before C (and
 `+reload` on C) begins the reload on C with `PWF_RELOAD_TOOK_DELAY`, the
 action paid with one event, its first round on D (the round's time less the
@@ -1931,7 +1957,7 @@ sprint inside it and a sprint then Y; YY; a frag; the trigger held from inside
 it and tapped on its end; a spent pull held through its end (MW2's lock there:
 the SF begun out of a full-auto spray under an M16 burst's pull); the
 close note's event on a NAC; a freeze; a knife and a reload on every command
-of it, with Sleight of Hand too. Back on the G19 after an SF NAC the SF is lost
+of it, with Muscle Memory too. Back on the G19 after an SF NAC the SF is lost
 (rule (e)): its mode as it was, nothing worked again, a new press a whole
 SF from 0 (where the pump is owed and worked from its open note).
 `TestSFEdges` pins the SF's own press: on an empty G19's last command it
@@ -2166,8 +2192,17 @@ never `upmove`.
 
 `dev/tests/run-sights.cmd` builds `sights_test.c` with the shared bg code:
 sight configs, the aim clock, and the SPAS-to-M300 NAC through full `Pmove`
-showing the scope on that frame only. On Linux, build the same file list with
-`cc` (see `.github/workflows/weapon-sights.yml`).
+showing the scope on that frame only. `TestMuscleMemory` runs the clock for
+every gun with a sight file and one with none at 8, 16, 20, 25, 33 and 40ms
+frames, with no perk, Muscle Memory, another perk and every perk: each frame of
+the way in and out is MW2's fraction to the bit (`aim_clock_model.h`, MW2's
+arithmetic, its sum at the x87's 53 bits, written out apart from `BG_AdsLerp`)
+and frames * msec * scale / time within rounding, through on MW2's frame
+(ceil(time / (msec * scale)), a frame later only where that is whole and the
+sum, stored as a float, falls short; at 20, 25 and 40ms a float sum or the old
+step / time is through on another frame), and a turn midway goes at once at
+the new direction's rate. On Linux, build the same file list
+with `cc` (see `.github/workflows/weapon-sights.yml`).
 
 `dev/tests/run-pickups.sh` runs the inventory, pickup, use/reload, take
 window (with the client's selection lagging the snapshot), throwing-knife
@@ -2340,7 +2375,12 @@ empty ring (`body_ring_test.c`).
 numbering) runs the camera through the real `CG_CalcViewValues` with the real
 sights and `Pmove`: MW2's projection at 4:3, 16:10, 16:9 and 21:9, the 65-80
 range, intermission, the aimed lerp from the shipped sight files at every hip
-FOV, the sensitivity, and the eye at every stance from `ps.viewheight`. Then
+FOV, the sensitivity, and the eye at every stance from `ps.viewheight`;
+`TestMuscleMemory` follows Muscle Memory's faster clock (MW2's fraction to
+the bit, `aim_clock_model.h`) at 8, 16 and 33ms frames through the FOV, the
+mouse, the real pad turn (`CL_AimTurn`) and the real view kick (`CG_KickFire`:
+its ADS row from MW2's frame the clock is full on, its hip row from the first
+frame of the way out). Then
 the real `CG_Player`, tag chain and `CG_AddPlayerWeapon` draw live players, a
 leaning runner, a corpse, a podium player and the viewer's mirror body: the
 feet stay, the top reaches the box top, and every attachment sits where the

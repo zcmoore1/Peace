@@ -16,7 +16,7 @@
  *
  * The real client selection (cg_weapons.c), the real full Pmove and the
  * server's real use/reload step (BG_UpdateActivate), in moni_test.c's frame
- * order, at 8, 16 and 33ms commands, with and without Sleight of Hand: the
+ * order, at 8, 16 and 33ms commands, with and without Muscle Memory: the
  * SPAS's pump and the M300's bolt (the window), the Masterkey's (its bolt 1ms
  * into its pump: nothing moves) and the G19's SF (it owes nothing, so there is
  * no window). X is first seen by pmove on the command after its own (the
@@ -55,7 +55,7 @@ static const gun_t guns[] = {
 enum { GUN_SPAS, GUN_M300, GUN_MASTERKEY, GUN_G19 };
 static const gun_t *G;
 static const char *where = "";
-static int perk;	/* the class's first perk: Sleight of Hand times the reload clock */
+static int perk;	/* the class's first perk: Muscle Memory times the reload clock */
 
 #define CHECK(x) do { checks++; if (!(x)) { fprintf(stderr,"FAIL %d (%s, %d ms commands, %s, perk %d): %s\n", \
 	__LINE__, G ? G->name : "-", msec, where, perk, #x); exit(1); } } while (0)
@@ -804,7 +804,7 @@ int main(void) {
 	int i, g;
 	for (i = 0; i < (int)ARRAY_LEN(rates); i++) {
 		msec = rates[i];
-		for (perk = PERK_NONE; perk <= PERK_QUICK_RELOAD; perk += PERK_QUICK_RELOAD) {
+		for (perk = PERK_NONE; perk <= PERK_MUSCLE_MEMORY; perk += PERK_MUSCLE_MEMORY) {
 			for (g = 0; g < (int)ARRAY_LEN(guns); g++) {
 				G = &guns[g];
 				switch (g) {
@@ -814,7 +814,7 @@ int main(void) {
 				}
 				if (g == GUN_SPAS || g == GUN_M300) {
 					printf("%-15s %2d ms commands%s: C %3d, E %3d, D C+%d\n", G->name, msec,
-						perk ? ", Sleight of Hand" : "", C, E, D - C);
+						perk ? ", Muscle Memory" : "", C, E, D - C);
 				}
 			}
 		}

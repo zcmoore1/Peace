@@ -26,7 +26,7 @@
 - A reload begun on the command the pump's shell is chambered (X a frame
   before it, or `+reload` on it) takes the pump's delay as MW2's does: the pump
   is paid there and the start's shell comes 449ms early, **151ms** into the
-  start (19, 10 and 5 commands at 8, 16 and 33ms; 76ms with Sleight of Hand).
+  start (19, 10 and 5 commands at 8, 16 and 33ms; 76ms with Muscle Memory).
   Y first seen on that command is an instant swap, the pump done and the shell
   lost: the owner's M NAC, with the trigger pressed as the pump ends (18ms
   after the shell, a shot only your screen fires; where the shell and the end

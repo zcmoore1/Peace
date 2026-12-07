@@ -1359,7 +1359,7 @@ int main( void ) {
 				for ( i = 0; i < ARRAY_LEN(steps); i++ )
 					for ( perk = 0; perk < 2; perk++ )
 						TestChamberCompletionOrdering( weapon ? WP_M40A3 : WP_SHOTGUN,
-							mode, offset, steps[i], perk ? PERK_QUICK_RELOAD : PERK_NONE );
+							mode, offset, steps[i], perk ? PERK_MUSCLE_MEMORY : PERK_NONE );
 	printf( "PASS: reload interruption, ammo conservation, magazine reload, swap/sprint ordering, chamber debt, the fire cycle and shoot-reload resets (%d checks).\n", checks );
 	return 0;
 }

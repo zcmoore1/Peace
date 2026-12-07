@@ -32,7 +32,10 @@ with `-24` became `--24` (error C2105, '--' needs l-value) where GCC builds.
 - Merged into `dev` and retired, safe to delete (their history is all in `dev`): `dev1`,
   `dev2`, `dev3`, `dev3b`, `gptbranch`, `dev-3b-gpt`, `dev-gpt`,
   `dev-gpt-usereload`, `feature/nested-class-menu`,
-  `integration/usereload-class-menu`.
+  `integration/usereload-class-menu`, `claude/barrel-roll-dev` (MW2's forced
+  idle, the barrel roll, the zone-file reader) and `codex/g19-tactical-knife`
+  (the G19's Tactical Knife; its wrist blend in cgame was left out for the
+  flip that comes out of the clips).
 - Kept as history, superseded: `dev2-standalone` (its `fs_checkPak0` skip is in
   `dev`), `dev-claude` (an earlier S&D; its `peace_sd` map was regenerated for
   `g_snd.c` in `dev`) and the early `claude/*` prototypes (the `dm_outpost`

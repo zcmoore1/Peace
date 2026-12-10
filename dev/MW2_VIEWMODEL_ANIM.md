@@ -163,6 +163,11 @@ which blends that animation into idle over half a second.
   first and starts the entry, the change check then begins the holster without
   an animation. Y back blends the entry while it plays on to the carry; if it
   has already reached the carry it has finished, and idle is taken at once.
+- **The holster has to begin in the sprint.** The change skips its drop
+  animation only while the sprint flag is on (0x57611E). With the sprint over
+  (in the sprint's exit, which the change check takes, 0x578C0A-0x578C47, or
+  the sprint ended on Y's own command, the sprint check being first), the
+  change cuts to the drop animation, and Y back blends that drop.
 - **A full turn** is not in the code at all. It is the mix above over two
   animations that store a bone on opposite sides.
 
@@ -185,11 +190,20 @@ which blends that animation into idle over half a second.
 | Holster during a raise, not sprinting | cuts to the drop's first frame | the draw runs backwards from where it was (owner's rule) |
 | Sprint begun in that holster | nothing: the sprint check returns in DROPPING (0x578060) and the drop animation runs on | the draw goes on down on the move layer; the retained layer never carries a draw run backwards (`CG_WeapAnim_UpdateRetention`) |
 | Y back out of that holster | forced idle over the drop animation, which starts where idle stands | forced idle over the draw run backwards, blended the short way even over tracks: its keys are not what MW2 would be adding (`CG_WeapAnim_BeginForcedIdle`, `reversed`) |
+| Sprint and Y first seen on one command, the gun at rest | the sprint check is first (0x44C4CA, then 0x44C4D7): the entry starts, and the change after it starts no animation | the retained layer plays the entry from its first frame, as far in as the holster is (`CG_WeapAnim_UpdateRetention`, `entry`); the state shows only the holster |
+| Holster begun with the sprint over (in the sprint's exit, or the sprint ended on Y's own command) | cuts to the drop animation | the retained layer keeps what was on screen (the exit, the carry, or what the sprint was carrying) through the holster |
+| Y back out of that holster | forced idle over the drop animation | forced idle over the kept clip, blended the short way even over tracks: its keys are not what MW2 would be adding (`CG_WeapAnim_BeginForcedIdle`, `standIn`) |
 
 Still different, and why:
 
 - **Peace never cuts.** "YY flows; it never snaps" is the owner's rule, so the
   places MW2 cuts are a short release from the pose on screen instead.
+- **A swap begun in the sprint's exit.** MW2 cuts to the drop animation.
+  Peace's retained layer keeps the exit through the whole holster (sprint
+  ownership: a posture transition under way is carried, not replaced), so the
+  gun plays its exit out and stands at rest until the next gun's raise takes
+  the picture: it is never seen going down. Left as it is; only its forced
+  idle changed (the short way, above).
 - **A ladder's hung holster.** MW2's drop animation has played out there, so
   leaving the ladder takes idle at once. Peace's clip is held a frame short of
   its end by the lock, so it is blended, the lowering going with its weight.
@@ -219,32 +233,43 @@ wherever a joint's own pose is no rotation; the SPAS's zero for its gun is
 not. What the executable shows is that its keys must be continuous and that
 nothing aligns one animation to another.
 
-- **The G19 with the tactical knife** (`dev/tools/build_g19.py`). The left
-  hand and its blade hang on one joint, the wrist (`support_wrist`), placed
-  as the owner placed them: the blade forward from the pinky side of the
-  hand, under the pistol hand. The wrist only pitches. Its zero, the pose its
-  mesh is built in, is the sprint carry (`wrist_zero`: `weapon.json`'s
-  `sprint_pitch`, 100 degrees from where the hand rests), so every clip
-  stores the pitch it shows less 100. Idle is stored at -100. The draw
-  (`support_wrist.draw`) starts with the blade held cocked back at -112,
-  which is 212 from the carry, more than half a turn: its first key is
-  written the other way, at +148, and the track runs on from there to +260,
-  which is idle's own pose written the other way. So the raise stores the
-  wrist on the far side of idle, all of it; the drop (-100 down to -212), the
-  sprint's three (between -100 and 0), the shot, the reload and the selector
-  clips are on idle's side. Out of a raise kept through a sprint holster the
-  forced idle takes the blade the long way: from +148 down through 0, the
-  carry's pose, to -100, about 249 degrees, against the way the draw itself
-  brings it home. Begun a sixth of the way up it is a smooth turn of some
-  400ms; a third up, the draw is nearly home when idle takes half the weight
-  and most of the turn is made in a few commands; later still the whole turn
-  is made inside a frame or two; and begun with less than 250ms of the draw
-  left, the draw ends before idle has half the weight and nothing goes round
-  (its last key is idle's pose written the other way, so the sum only
-  changes sign). Out of the carry, a plain YY (the drop) and a Y inside
-  the sprint entry go the short way. No other joint of the gun is ever on the
-  far side. The draw is Peace's invention, shaped to give that from MW2's
-  mix, and provisional: see "MW2's own long way round", below.
+- **The G19 with the tactical knife** (`dev/tools/build_g19.py`). Three
+  joints after the gun's: the forearm (`support_arm`), the wrist under it
+  (`support_wrist`), which carries the left hand, and the blade's own
+  (`support_knife`), under the gun's root as MW2's `tag_knife` is under
+  `j_gun`. The blade is placed as the owner placed it, forward from the pinky
+  side of the hand, under the pistol hand, and every frame keys its joint
+  into the hand: on the grip the wrist carries, turned as the wrist is. The
+  wrist only pitches (`wrist_pitch`): 0 where it rests; in the draw out to
+  -112, cocked back, as the hand comes into view, and home; in the sprint out
+  to +100, the tuck (`sprint_pitch`), the other way. The wrist's zero is its
+  rest, so the hand is on idle's side everywhere. The blade's zero, the pose
+  its mesh is built in, is -178.7 from where it rests (`knife_zero`:
+  `weapon.json`'s `support_knife`), so every clip stores the pitch it shows
+  plus 178.7. Idle is stored at +178.7, just short of half a turn. A sprint
+  clip never shows the hand quite at rest: the entry's first frame is already
+  2.5 degrees into the tuck (`sprint_lead`), which is 181.2, past the half
+  turn: its first key is written the other way, at -178.8, and the track runs
+  on from there to -81.3, the carry. So the sprint's three clips store the
+  blade on the far side of idle, all of them, the entry starting all but on
+  idle's pose written the other way; the draw (out to +66.7 and back), the
+  drop, the shot, the reload and the selector clips are on idle's side, and
+  no other joint is ever on the far side (`check_knife_sides` stops the
+  generator otherwise). That is the layout MW2's plain Desert Eagle has for
+  `tag_knife` ("MW2's own long way round", below). Out of a sprint clip kept
+  through a holster begun in the sprint, the forced idle takes the blade on
+  round the way the tuck was taking it, the rest of a full turn, while the
+  hand comes back the short way: measured through the real Pmove at 8ms
+  commands, 343 degrees on the macro's timing (sprint and Y together, the
+  stick let go and Y back 88ms later, the hand 17 degrees into its tuck) over
+  some 500ms and never more than 8.2 degrees a command, 304 out of the
+  entry's middle, 260 out of the carry, the blade half a turn out of the hand
+  on the way. Once the entry has run out under the holster (300ms) nothing is
+  blended. With the sprint still on at the second Y, with no sprint (the
+  drop), in a draw, and where the holster began with the sprint over, the
+  blade stays in the hand. A shot takes it straight back. The sprint clips'
+  side is Peace's choice, shaped to give that from MW2's mix, and
+  provisional: see "MW2's own long way round", below.
 - **The M300 and the M16** go through the same exporter and store nothing on
   the far side; their configs do not say `tracks` yet, which changes nothing
   they show.
@@ -459,11 +484,24 @@ the turn the pullout was making anyway. The owner's rule is that MW2's tac
 flip is the USP's, not the Desert Eagle's. No public zone or raw file holds
 the USP's tactical knife clips (of the 281 view model animations IW4x's
 public zone names, none is a USP's; its raw files have weapon files for the
-akimbo USP only), so they have not been read. Peace's G19 therefore stores its wrist on the far side
-through all of its raise and ends the raise on idle's pose written the other
-way, the one layout under MW2's mix that gives a turn the draw was not
-already making: provisional, to be rebuilt from the USP's own pullout once
-the owner's install has been read (the dump's default names bring every
+akimbo USP only), so they have not been read.
+
+Two things are public. One is how the plain Desert Eagle's clips hold the
+same joint: its idle 1.3 degrees short of half a turn from the joint's own
+pose, and its three sprint clips just past it (the entry's first frame 1.2
+degrees past), so on the far side of idle on every frame. The other is the
+input, as the community's own macro presses it with the pistol out
+(`Tacflip` in the public config `Quikkster/FableAzza`, "MUST BE ON 57 FPS
+CAP"): `+forward; +breath_sprint; weapnext; wait 5; -forward;
+-breath_sprint; weapnext`. That is a sprint and a holster on one frame, then
+the sprint ended and Y back five frames later, 88ms: under MW2's code, a
+forced idle out of the sprint entry, kept through a holster begun in the
+sprint. Peace's G19 therefore stores its blade as the plain Desert Eagle
+stores `tag_knife`, on the far side of idle through its three sprint clips
+and nowhere else, which under MW2's mix turns the blade a full turn on that
+input. It is an inference from another gun's layout and a macro's input, not
+the USP's own keys: provisional, to be rebuilt from the USP's clips once the
+owner's install has been read (the dump's default names bring every
 `viewmodel_usp*` clip).
 
 ### What is still unread
@@ -508,14 +546,19 @@ and the rest only until that name has given an animation.
 `dev/tests/weapon_pose_test.c` (in `run-loadouts`): `TestFlow`,
 `TestSprintFlow`, `TestForcedIdlePicture`, `TestForcedIdleFromUnmovedEntry`,
 `TestLoopWrapIsFinished`, `TestRaiseKeptThroughSprintHolster`,
-`TestSprintReentry`, `TestLadderHeldPicture`, `TestSFPicture`,
-`TestKnifeTracks` and `TestGunTracks`. The weights and the mix are worked out
+`TestSprintReentry`, `TestSprintWithHolster`, `TestLadderHeldPicture`,
+`TestSFPicture`, `TestKnifeTracks` and `TestGunTracks`. The weights and the mix are worked out
 by hand in the test (`ForcedIdleShare`, `TrackMix`) from the numbers above,
 never by the code's own formula, and every picture of every forced idle is
 compared with them from the shipped poses. 32 mutations of the rule were each
 caught, and five more for the SPAS: never mixing tracks, a draw run backwards
 mixing them, a draw run backwards carried by a sprint, a shot's fade keeping
-MW2's mix, and a forced idle always taking the nearer side.
+MW2's mix, and a forced idle always taking the nearer side. Seven for a
+holster begun with the sprint over (the stand-in ignored, always or never
+set where a holster begins in a retention or with one, passed for the move
+layer, or dropped at the call), and four for a sprint and Y on one command
+(the rule off, a holster already shown, the entry's first frame, the
+holster's elapsed time).
 `dev/tests/spas_asset_test.py` checks what the SPAS's clips store (every key
 on the side of the one before, the far side of idle exactly `raise` and
 `first_raise` on the gun's joint) and that some of the gun is in view on every

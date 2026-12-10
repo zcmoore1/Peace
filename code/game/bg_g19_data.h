@@ -14,3 +14,4 @@
 #define G19_SWITCH_MS 400
 #define G19_ARM_JOINT 6
 #define G19_WRIST_JOINT 7
+#define G19_KNIFE_JOINT 8

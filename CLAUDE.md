@@ -162,14 +162,22 @@ read it in a session, never commit it.
   holster was showing: its drop, the draw it reversed (still running down),
   or what the retained layer kept through a holster begun in a sprint (MW2
   starts no drop animation while sprinting, `PM_BeginWeaponChange` 0x57611E):
-  the sprint carry, which keeps looping, a sprint entry or exit, a shot, or a
-  raise the sprint never took. The draw run back down is Peace's stand-in for
-  the drop animation MW2 cuts to there (owner's rule: no cut), so it is
-  treated as that drop: a sprint begun in its holster leaves it going down
-  (the retained layer never carries a draw run backwards; MW2's sprint check
-  does nothing in DROPPING, 0x578060), and its forced idle is blended the
-  short way even over tracks (next), where the drop animation would stand on
-  idle's side. One-shots stop at their end and hold it. A
+  the sprint carry, which keeps looping, a sprint entry, a shot, or a
+  raise the sprint never took. A sprint and a holster first seen on one
+  command, the gun at rest, is that too: MW2's sprint check comes before its
+  change check (`PM_Weapon`, 0x44C4CA and 0x44C4D7), so the entry starts and
+  the change after it starts no drop animation, and the retained layer plays
+  the entry from its first frame, as far in as the holster is. Two pictures
+  are Peace's stand-ins for the drop animation MW2 cuts to (owner's rule: no
+  cut): the draw run back down by a holster that interrupts it, and a clip
+  the retained layer keeps through a holster that began with the sprint over
+  (Y in the sprint's exit, or the sprint ended on Y's own command; MW2 skips
+  the drop animation only while sprinting). Both are treated as that drop:
+  their forced idle is blended the short way even over tracks (next), where
+  the drop animation would stand on idle's side, and a sprint begun in the
+  reversed draw's holster leaves it going down (the retained layer never
+  carries a draw run backwards; MW2's sprint check does nothing in DROPPING,
+  0x578060). One-shots stop at their end and hold it. A
   clip that has finished is not blended and is let go as any finished clip
   is. Whatever else then takes the picture (another holster, a sprint's
   entry, a reload) starts over, as MW2 starts every animation but idle with
@@ -204,23 +212,32 @@ read it in a session, never commit it.
   of its joint's zero, which is where idle's first frame holds the joint,
   except the gun's own joint, whose zero is `assets/source/spas12/gun.json`'s.
   Every other blend, and every model without the line, is Peace's,
-  the short way. The G19's tactical knife: the left hand and its blade hang
-  on one joint, the wrist, whose zero is the sprint carry (`build_g19.py`,
-  `wrist_zero`; the placement is the owner's, `weapon.json`'s
-  `support_wrist`). The draw starts with the blade held cocked back, more
-  than half a turn from the carry, so `raise` stores the wrist on the far
-  side of idle, all of it, and ends on idle's own pose written the other way;
-  every other clip starts within half a turn of the carry and stays on
-  idle's side. A forced idle out of a raise kept through a sprint holster
-  (the G19 coming up: sprint, Y, end the sprint, Y; the tac flip) takes the
-  blade the rest of a full turn, back, down through the carry's pose and
-  forward, against the draw's own way home: slow and full early in the draw,
-  a quick flick later, and nothing once the draw would end before idle has
-  half the weight (under 250ms of it left at the second Y). Out of the sprint
-  carry, plain YY, a Y inside the sprint entry, Y, Y in a raise with no sprint
-  and a sprint still on at the second Y go the short way. The knife's draw is
-  Peace's invention and provisional, as the SPAS's is: the owner's rule is
-  that MW2's tac flip is the USP's, and the USP's tactical knife clips are
+  the short way. The G19's tactical knife: the blade has a joint of its own
+  under the gun's (`support_knife`, as MW2's `tag_knife` hangs under
+  `j_gun`), keyed on every frame into the left hand, which hangs on the wrist
+  (`support_wrist`; the placement is the owner's, `weapon.json`'s
+  `support_wrist`). The blade's zero is just short of half a turn from where
+  it rests, the other way from the sprint's tuck (`build_g19.py`,
+  `knife_zero`; `weapon.json`'s `support_knife`), and the sprint's three clips
+  start a little into the tuck (`sprint_lead`), past that half turn: so
+  `sprint_in`, `sprint_loop` and `sprint_out` store the blade on the far side
+  of idle, all of them, and every other clip, and every other joint in every
+  clip, is on idle's side. That is how MW2's plain Desert Eagle stores
+  `tag_knife` (idle 1.3 degrees short of half a turn from the joint's own
+  pose, the sprint entry's first frame 1.2 past it). A forced idle out of a
+  sprint clip kept through a holster begun in the sprint (the pistol out:
+  sprint and Y, end the sprint, Y; the tac flip, the community macro's
+  `+forward; +sprint; weapnext; wait; -forward; -sprint; weapnext`) takes the
+  blade on round the way the tuck was taking it, the rest of a full turn, out
+  of the hand and back into it, while the hand under it comes back the short
+  way: nearly a whole turn out of the entry's start, 260 degrees out of the
+  carry, and nothing once the entry has run out under the holster (a finished
+  clip is not blended). A holster begun with the sprint over (above), a
+  sprint still on at the second Y, Y, Y with no sprint and the draw (kept
+  through a sprint holster, or run back down by Y, Y) go the short way, the
+  blade in the hand. The knife's sprint clips are
+  Peace's invention and provisional, as the SPAS's draw is: the owner's rule
+  is that MW2's tac flip is the USP's, and the USP's tactical knife clips are
   only in the owner's install, not yet read. The SPAS's pullout (`assets/source/spas12/draw.json`, Peace's own)
   brings the gun up canted over, more than half a turn from its joint's zero,
   so `raise` and `first_raise` store the gun's joint on the far side of idle
@@ -232,8 +249,9 @@ read it in a session, never commit it.
   once the muzzle comes over the top: the flip); once the raise would end
   before idle has half the weight, about three quarters of the way up,
   nothing turns; a shot stops it (above); and Y, Y with no sprint, a sprint
-  begun after the first Y, YY from rest, the glide and a sprint still on at
-  the second Y go the short way. Some of the gun is on screen throughout
+  begun after the first Y, a sprint ended on the first Y's own command (a
+  holster begun with the sprint over, above), YY from rest, the glide and a
+  sprint still on at the second Y go the short way. Some of the gun is on screen throughout
   (owner's rule: the SPAS never leaves the screen completely). Never add a
   knife, roll or flip state, a turn weight, extra turn
   poses or a weapon id to cgame for any of it; a gun's turns are its clips.
@@ -2090,20 +2108,33 @@ defines every symbol `cg_weapons.c` names and is linked without
 The forced idle out of every sprint posture (the loop, an exit under way, a
 partial entry, an entry that has not moved; a finished entry is not blended)
 is compared frame by frame with MW2's mix worked out by hand from the shipped
-poses, in both rendering paths, for SPAS and M300 (`TestForcedIdlePicture`,
-`TestForcedIdleFromUnmovedEntry`), with the loop's wrap
-(`TestLoopWrapIsFinished`) and a raise kept through a sprint holster, early,
-half way and late (`TestRaiseKeptThroughSprintHolster`). `TestKnifeTracks` is
+poses where its holster began in the sprint, and with the short way's blend
+where it began with the sprint over, in both rendering paths, for SPAS and
+M300 (`TestForcedIdlePicture`, `TestForcedIdleFromUnmovedEntry`), with the
+loop's wrap (`TestLoopWrapIsFinished`) and a raise kept through a sprint
+holster, early, half way and late, the sprint ended in the holster (MW2's
+mix), still on, or ended on the first Y's own command (the short way)
+(`TestRaiseKeptThroughSprintHolster`). `TestSprintWithHolster` is a sprint
+and Y on one command through the real Pmove, for SPAS and M300: the gun at
+rest shows the sprint's entry from its first frame, as far in as the holster
+is, at the entry's own rate, and Y back with the stick let go is MW2's forced
+idle over it; Y a command or more before the sprint keeps the drop, and in a
+raise the raise. `TestKnifeTracks` is
 the G19's tactical knife through the real Pmove: what its clips store (the
-wrist on the far side of idle through all of the draw and in no other clip,
-the draw ending on idle's pose written the other way, the carry the wrist's
-zero); out of a draw kept through a sprint holster, a sixth and a third of
-the way up, the blade ending the rest of a full turn from where it was,
-against the draw's own way and through the carry's pose, quicker the later;
-five sixths up, only the draw finished; the short way out of the carry (the
-stick let go, or sprint pressed again), a plain YY, a Y inside the entry, Y
-and Y inside a raise with no sprint (the draw run back down) and with the
-sprint still on; and never turned by an ordinary raise, drop or sprint.
+blade on the far side of idle through all of the sprint's three clips and in
+no other, no other joint ever, the entry starting all but on idle's pose
+written the other way, every frame keying the blade into the hand); out of
+the entry (sprint and Y together, the macro's input, or Y half way in) and
+out of the carry (the stick let go, or sprint pressed again), the blade on
+round the tuck's way to the rest of a full turn, half a turn out of the hand
+on the way, the hand home the short way, no command taking it a sixteenth of
+the way round; the entry run out under the holster, nothing blended; the
+short way, the blade in the hand, with the sprint still on, with no sprint,
+out of a draw (kept through a sprint holster, or run back down), and where
+the holster began with the sprint over (Y in the exit, or the stick let go
+on Y's own command); a shot a fifth of the way through
+the turn taking the blade straight back the way it came; and never turned by
+an ordinary raise, drop or sprint.
 `POSE_KNIFE_TURNS=1` prints the turns it measured. `TestGunTracks` is the SPAS's barrel roll, only buttons pressed, at
 8, 16 and 33ms commands on the first draw and on a later one: what its clips
 store (every key on the side of the one before; the gun's joint on the far
@@ -2667,18 +2698,22 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   `WP_GRENADE_LAUNCHER`, which nobody holds).
 - The G19's Tactical Knife (`BG_ATTACHMENT_TACTICAL_KNIFE`, the catalog's
   G19 row; three fitted view models, `knife.iqm`, `knife_semi.iqm`,
-  `knife_auto.iqm`, with two joints after the gun's: `support_arm` and
-  `support_wrist`, `G19_ARM_JOINT` and `G19_WRIST_JOINT`) is picture only:
+  `knife_auto.iqm`, with three joints after the gun's: `support_arm`,
+  `support_wrist` and `support_knife`, `G19_ARM_JOINT`, `G19_WRIST_JOINT`
+  and `G19_KNIFE_JOINT`) is picture only:
   the blade points forward from the pinky side of the left hand, under the
   pistol hand (the owner's placement: `weapon.json`'s `support_wrist` and
   `cg_weapons.c`'s two offsets for a fitted knife), and the knife button is
   still the ordinary melee. Its flip is not code ("The turns emerge from the
-  mix"): `build_g19.py` authors the wrist's pitch in each clip about a zero
-  at the sprint carry, the exporter stores the tracks, and the generator
-  stops if the draw is not on the far side of idle or any other clip is
-  (`check_wrist_sides`). The models share the G19's clip config, which says
-  `tracks`. The draw is provisional until MW2's USP tactical knife clips are
-  read from the owner's install. Regenerate with
+  mix"): `build_g19.py` authors the wrist's pitch in each clip and keys the
+  blade's own joint into the hand on every frame, about a zero just short of
+  half a turn from where the blade rests (`weapon.json`'s `support_knife`),
+  the exporter stores the tracks, and the generator stops if any sprint clip
+  does not store the blade on the far side of idle, or any other clip or
+  joint is stored there (`check_knife_sides`). The models share the G19's
+  clip config, which says `tracks`. The sprint clips' side is provisional
+  until MW2's USP tactical knife clips are read from the owner's install.
+  Regenerate with
   `python3 dev/tools/build_g19.py` (`--check` is read-only; CI runs it).
 - The Tactical Insertion (`WP_TACTICAL_INSERTION`) is appended lethal
   equipment (17 basegame / 20 missionpack; its item is appended at the end of

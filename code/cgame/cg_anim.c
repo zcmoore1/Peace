@@ -99,7 +99,8 @@ static qboolean      bg_weapAnimDefsLoaded = qfalse;
 static animLayer_t   cg_weapLayers[ANIM_LAYER_COUNT];
 static int           cg_weapAnimWeapon = WP_NONE;   // weapon these layers belong to
 static int           cg_weapAnimChangeTime;         // cg.time the picture first showed it
-static qboolean      cg_retainedActive, cg_retainedDrop, cg_previousSprint;
+static qboolean      cg_retainedActive, cg_retainedDrop, cg_previousSprint, cg_previousDrop;
+static qboolean      cg_retainedStandIn;	// the holster it is kept through began with the sprint over
 static float         cg_retainedRate = 1.0f;
 static qboolean      cg_animContextValid;
 static int           cg_animClient, cg_animSpawn, cg_animTeleport, cg_animSlot, cg_animAttachments;
@@ -196,7 +197,7 @@ void CG_WeapAnim_Init( void ) {
 void CG_WeapAnim_Reset( void ) {
 	Com_Memset( cg_weapLayers,   0, sizeof(cg_weapLayers) );
 	cg_weapAnimWeapon = WP_NONE;
-	cg_retainedActive = cg_retainedDrop = cg_previousSprint = qfalse;
+	cg_retainedActive = cg_retainedDrop = cg_retainedStandIn = cg_previousSprint = cg_previousDrop = qfalse;
 	cg_animContextValid = qfalse;
 	cg_dropLock = cg_dropDuration = 0;
 	cg_ladderLower = cg_ladderLowerFrom = cg_ladderLowerStart = 0.0f;
@@ -211,7 +212,7 @@ void CG_WeapAnim_Reset( void ) {
 // ---------------------------------------------------------------------------
 static void CG_WeapAnim_WeaponChanged( int weapon ) {
 	Com_Memset( cg_weapLayers, 0, sizeof(cg_weapLayers) );
-	cg_retainedActive = cg_retainedDrop = cg_previousSprint = qfalse;
+	cg_retainedActive = cg_retainedDrop = cg_retainedStandIn = cg_previousSprint = cg_previousDrop = qfalse;
 	cg_retainedRate = 1.0f;
 	cg_ladderLower = cg_ladderLowerFrom = cg_ladderLowerStart = 0.0f;
 	cg_ladderHolster = cg_ladderStowed = qfalse;
@@ -350,7 +351,7 @@ static void CG_WeapAnim_CutToDrop(const playerState_t *ps, animLayer_t *move) {
 	for (i = LAYER_MOVE; i < ANIM_LAYER_COUNT; i++) {
 		cg_weapLayers[i].weight = cg_weapLayers[i].targetWeight = 0.0f;
 	}
-	cg_retainedActive = cg_retainedDrop = qfalse;
+	cg_retainedActive = cg_retainedDrop = cg_retainedStandIn = qfalse;
 	move->clip = WANIM_DROP;
 	move->time = move->startFraction = 0.0f;
 	move->weight = move->targetWeight = 1.0f;
@@ -408,7 +409,7 @@ static void CG_WeapAnim_ReanchorDrop(const playerState_t *ps, animLayer_t *move,
 //
 // qfalse when nothing is still running: the layer is not shown, or its clip has
 // finished. The caller lets it go as it lets any finished clip go.
-static qboolean CG_WeapAnim_BeginForcedIdle(const weapAnimDef_t *def, animLayer_t *l, qboolean reversed) {
+static qboolean CG_WeapAnim_BeginForcedIdle(const weapAnimDef_t *def, animLayer_t *l, qboolean reversed, qboolean standIn) {
 	float span = CG_WeapAnim_ClockSpan(def, l->clip);
 
 	if (l->weight <= 0.0f || l->targetWeight <= 0.0f || span <= 0.0f) return qfalse;
@@ -421,12 +422,15 @@ static qboolean CG_WeapAnim_BeginForcedIdle(const weapAnimDef_t *def, animLayer_
 	l->fadeTime = 0.0f;
 	l->fadeFrom = l->weight;
 	l->fit = MOVE_FIT_FORCED_IDLE;
-	// A draw run back down is Peace's own picture of a holster that interrupts
-	// a draw. MW2 cuts to its drop animation there (StartWeaponAnim with no
-	// transition), and a drop starts where idle stands, on idle's side: the
-	// draw's keys are not what MW2 would be adding to idle's, so this one is
-	// blended as Peace blends, the short way.
-	l->mixTracks = def->tracks && !reversed;
+	// MW2 adds what it was playing to idle's, and two pictures here are not
+	// what it would have been playing: a draw run back down, Peace's own
+	// picture of a holster that interrupts a draw, and a clip kept through a
+	// holster begun with the sprint over (standIn). MW2 cuts to its drop
+	// animation in both (StartWeaponAnim with no transition; only a holster
+	// begun while sprinting starts none, PM_BeginWeaponChange 0x57611e), and a
+	// drop starts where idle stands, on idle's side. Their keys are not what
+	// MW2 would be adding, so they are blended as Peace blends, the short way.
+	l->mixTracks = def->tracks && !reversed && !standIn;
 	// MW2 starts idle from its first frame. Where idle is hidden under the clip
 	// that costs nothing; under a clip still fading in it would jump.
 	if (l->fadeFrom >= 1.0f) cg_weapLayers[LAYER_BASE].time = 0.0f;
@@ -447,7 +451,7 @@ static void CG_WeapAnim_EndForcedIdle(animLayer_t *move) {
 // Sprint does not erase an in-flight action. Carry its presentation forward;
 // a holster then owns that same clip until its destination completes. This is
 // independent of pmove's busy/note clocks and cannot confer weapon readiness.
-static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerState_t *ps) {
+static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerState_t *ps, int msec) {
 	animLayer_t *retained = &cg_weapLayers[LAYER_RETAINED];
 	qboolean sprinting = (ps->pm_flags & PMF_SPRINTING) ||
 		ps->weaponstate == WEAPON_SPRINT_IN || ps->weaponstate == WEAPON_SPRINTING;
@@ -461,13 +465,17 @@ static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerSt
 		ps->weaponstate == WEAPON_RELOADING ||
 		ps->weaponstate == WEAPON_LADDER || ps->stats[STAT_HEALTH] <= 0;
 	int i, source = -1;
+	qboolean entry = qfalse;
 	retained->blendSpeed = RETAINED_BLEND_SPEED;
 
 	if (forbidden) {
 		cg_retainedActive = qfalse;
 		retained->weight = retained->targetWeight = 0;
 	} else if (cg_retainedActive) {
-		if (dropping) cg_retainedDrop = qtrue;
+		if (dropping && !cg_retainedDrop) {
+			cg_retainedDrop = qtrue;
+			cg_retainedStandIn = !sprinting;
+		}
 		if ((cg_retainedDrop && !dropping) || (!cg_retainedDrop && !sprinting) ||
 			(!dropping && !def->clips[retained->clip].loop &&
 			 !CG_WeapAnim_TransitionBusy(def, retained))) {
@@ -475,7 +483,7 @@ static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerSt
 			// A cancelled holster hands the picture it actually carried to the
 			// same forced idle as any cancelled drop, whatever that picture is.
 			if (cg_retainedDrop && ps->weaponstate == WEAPON_READY &&
-				CG_WeapAnim_BeginForcedIdle(def, retained, qfalse)) {
+				CG_WeapAnim_BeginForcedIdle(def, retained, qfalse, cg_retainedStandIn)) {
 				cg_weapLayers[LAYER_MOVE] = *retained;
 				retained->weight = 0;
 			}
@@ -510,6 +518,18 @@ static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerSt
 				CG_WeapAnim_ClipLength(def, move->clip);
 			source = LAYER_MOVE;
 		}
+		// A holster and a sprint first seen together, the gun at rest. MW2's
+		// sprint check runs before its change check (PM_Weapon, 0x44c4ca and
+		// 0x44c4d7): the sprint's entry starts, and the change after it starts no
+		// drop animation while sprinting (PM_BeginWeaponChange, 0x57611e), so the
+		// entry is what plays on through the holster. The state here is only
+		// the holster's, which hid the sprint's own; the entry began with it.
+		if ((source < 0 || cg_weapLayers[source].clip == WANIM_IDLE) && dropping && !cg_previousDrop &&
+			sprinting && !cg_previousSprint && CG_WeapAnim_LastFrameTime(def, WANIM_SPRINT_IN) > 0.0f) {
+			CG_WeapAnim_PlayLayer(&cg_weapLayers[LAYER_SPRINT], WANIM_SPRINT_IN);
+			source = LAYER_SPRINT;
+			entry = qtrue;
+		}
 		// Sprint-to-sprint changes already preserve continuity by reversing the
 		// posture layer. Retain across competing owners, not within that layer.
 		if (source >= 0 && (source != LAYER_SPRINT || dropping) &&
@@ -522,6 +542,7 @@ static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerSt
 			retained->blendSpeed = RETAINED_BLEND_SPEED;
 			cg_retainedActive = qtrue;
 			cg_retainedDrop = dropping;
+			cg_retainedStandIn = dropping && !sprinting;
 			cg_retainedRate = 1;
 			length = CG_WeapAnim_ClipLength(def, retained->clip);
 			switch (retained->clip) {
@@ -539,12 +560,19 @@ static void CG_WeapAnim_UpdateRetention(const weapAnimDef_t *def, const playerSt
 				length = CG_WeapAnim_LastFrameTime(def, retained->clip); break;
 			}
 			if (duration > 0) cg_retainedRate = length / duration;
+			if (entry) {
+				// It is as far in as the holster is; this update's own step,
+				// added below, is already in that.
+				int elapsed = BG_HolsterTime(ps) - ps->weaponTime;
+				retained->time = (float)((elapsed > 0 ? elapsed : 0) - msec) * cg_retainedRate;
+			}
 		}
 	}
 	// Actual fire owns the picture immediately; a cosmetic blend is not a lock.
 	if (!cg_retainedActive && ps->weaponstate == WEAPON_FIRING)
 		retained->weight = retained->targetWeight = 0;
 	cg_previousSprint = sprinting && !forbidden;
+	cg_previousDrop = dropping;
 }
 
 // ---------------------------------------------------------------------------
@@ -564,7 +592,7 @@ static void CG_WeapAnim_UpdateLayers( const weapAnimDef_t *def, playerState_t *p
 	// Its authored loop flag decides whether to loop or hold the final frame.
 	qboolean swapping    = ( ps->weaponstate == WEAPON_RAISING ||
 	                         ps->weaponstate == WEAPON_DROPPING );
-	CG_WeapAnim_UpdateRetention(def, ps);
+	CG_WeapAnim_UpdateRetention(def, ps, msec);
 	// Only a posture still on screen can supply a reversal point. Inactive
 	// layers retain their clip clocks, but those clocks are not a visible pose.
 	for (i = LAYER_MOVE; i < ANIM_LAYER_COUNT; i++) {
@@ -618,7 +646,7 @@ static void CG_WeapAnim_UpdateLayers( const weapAnimDef_t *def, playerState_t *p
 				move->time = CG_WeapAnim_ClipLength( def, move->clip );
 			} else {
 				// Only a cancel leaves a holster for a ready gun.
-				CG_WeapAnim_BeginForcedIdle( def, move, move->fit == MOVE_FIT_REVERSE );
+				CG_WeapAnim_BeginForcedIdle( def, move, move->fit == MOVE_FIT_REVERSE, qfalse );
 			}
 		}
 		if ( ps->weaponstate != WEAPON_READY || move->fit != MOVE_FIT_FORCED_IDLE ) {

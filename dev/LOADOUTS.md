@@ -162,43 +162,52 @@ Second Nature to fit Select Fire as well. The blade points forward from the
 pinky side of the left hand, parallel to the barrel, beneath the pistol hand.
 The regular melee input still uses the existing melee action.
 
-The knife's flip is not a feature in code. While the G19 is still coming up
-(swap to it, and act early in its draw), sprint, tap **Y**, end the sprint,
-then tap **Y** again: the gun is ready at once and the blade goes round the
-rest of a full turn, back toward you, down through its sprint carry and
-forward again, as idle takes the picture over half a second. The earlier in
-the draw, the slower the turn: with the second **Y** in the draw's first
-170ms or so it takes most of half a second; up to about 230ms it is a quick
-flick; a little later the whole turn is made inside a frame or two; and once
-less than a quarter of a second of the 550ms draw is left at the second
-**Y**, nothing turns and the draw simply ends. The sprint has to be over at the
-second **Y** (ease the stick off, press sprint again, or aim): it latches, so
-letting go of the button alone does not end it, and with it still on the gun
-simply lowers again. Plain **YY**, a **Y** inside the sprint's entry and
-**YY** out of the sprint carry do not flip it. All of that comes from MW2's
-blend and what the G19's clips store; see "The turns emerge from the mix" in
-`CLAUDE.md` and `dev/MW2_VIEWMODEL_ANIM.md`. The draw's shape is provisional:
-MW2's own tactical knife draw (the USP's) is in the game's zone files and has
-not been read yet.
+The knife's flip is not a feature in code. With the G19 out, start a sprint
+and tap **Y** with it (or tap **Y** once the sprint is under way), end the
+sprint, then tap **Y** again: the gun is ready at once and the blade goes on
+round a full turn, out of the hand and back into it, as idle takes the
+picture over half a second, while the hand under it comes straight back. It
+is the input the tac flip macros press (`+forward; +sprint; weapnext; wait;
+-forward; -sprint; weapnext`).
 
-To see it with the timing taken out, make a class with the Machinegun in one
-slot and a G19 with the Tactical Knife in the other, hold forward with the
-Machinegun out, and press a key bound like this:
+- The first **Y** has to land in the sprint: with the sprint's press or
+  after it. A **Y** before the sprint, or after the sprint has ended (in its
+  exit), is an ordinary swap, and **YY** from there does not flip.
+- With the first **Y** inside the sprint's 300ms entry, the second has to
+  come before that entry has run out, 300ms after the sprint began; the
+  sooner, the more of the turn is left to make (nearly all of it on the
+  macro's 88ms). With the first **Y** in the sprint's carry, the second can
+  come any time before the G19 is down (449ms), and the blade goes 260
+  degrees round.
+- The sprint has to be over at the second **Y** (ease the stick off, press
+  sprint again, or aim): it latches, so letting go of the button alone does
+  not end it, and with it still on the gun simply lowers again.
+- A shot during the turn takes the blade straight back.
+- Plain **YY**, **YY** while the G19 is coming up (with a sprint or
+  without) and **YY** with the sprint still on do not flip it.
+
+All of that comes from MW2's blend and what the G19's clips store; see "The
+turns emerge from the mix" in `CLAUDE.md` and `dev/MW2_VIEWMODEL_ANIM.md`.
+Which clips hold the blade the other way round is provisional: it follows
+MW2's plain Desert Eagle, and MW2's own tactical knife clips for the USP are
+in the game's zone files and have not been read yet.
+
+To see it with the timing taken out, stand still with a G19 with the
+Tactical Knife out and at rest, and press a key bound like this:
 
 ```
-bind F6 "weapnext; wait 56; +sprint; wait 4; -sprint; wait 4; weapnext; wait 6; +sprint; wait 4; -sprint; wait 6; weapnext"
+bind F6 "+forward; +sprint; weapnext; wait 22; -forward; -sprint; weapnext"
 ```
 
 A `wait` is 4ms at `com_maxfps 125`, which these numbers are for (the client
-runs its command buffer twice a frame). The first wait is the Machinegun's
-200ms drop and 24ms of the G19's draw; after another gun it is that gun's
-drop time plus 24, over 4. A longer first wait puts the turn later in the
-draw and makes it quicker: from about `wait 74` to `wait 88` it is a flick,
-and from about `wait 105` the draw simply ends. This script, and the same
-inputs a command at a time, were run in the
-real client (a Linux build, 8ms frames, a state dump and a screenshot a
-frame): READY on the second **Y**'s command, and the blade going round on
-screen over the 300ms after it.
+runs its command buffer twice a frame), so `wait 22` is the macro's 88ms.
+From `wait 4` to about `wait 74` the blade flips. With `wait 2` the sprint
+has ended on the command the gun starts down, and from `wait 76` the sprint's
+entry has run out before the second **Y**: neither flips. This line, and the
+same inputs a frame at a time, were run in the real client (a Linux build,
+8ms frames, a state dump and a screenshot a frame): READY on the second
+**Y**'s command, and the blade going round on screen from about 100ms to
+360ms after it.
 
 ### G19 Select Fire
 

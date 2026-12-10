@@ -31,11 +31,14 @@ NODES = [
 ELBOW = (-5.3, 10.5, -5.9)
 GRIP = (.9, -3.6, -4.15)
 WRIST = (.2, -2.5, -4.42)
+# The hand hangs on the wrist. The blade has a joint of its own under the gun's,
+# as MW2's tag_knife hangs under j_gun, and every frame keys it into the hand.
 KNIFE_NODES = NODES + [
     ('support_arm', 0, ELBOW),
     ('support_wrist', len(NODES), art.sub(WRIST, ELBOW)),
+    ('support_knife', 0, GRIP),
 ]
-ARM_JOINT, WRIST_JOINT = len(NODES), len(NODES) + 1
+ARM_JOINT, WRIST_JOINT, KNIFE_JOINT = len(NODES), len(NODES) + 1, len(NODES) + 2
 COLORS = {
     'metal': (.19, .21, .22), 'steel': (.44, .47, .48),
     'rubber': (.065, .078, .07), 'stock': (.14, .17, .14), 'fabric': (.17, .19, .16),
@@ -69,18 +72,13 @@ def tactical_knife(m, zero):
     # Cant the flat so its bevel reads against the sleeve at hip and ADS.
     roll = math.radians(38)
     for material, (vertices, triangles) in knife_art.knife().parts.items():
-        points = [grip_point((x+3.5)*.84, .84*(y*math.cos(roll)-z*math.sin(roll)),
-                             .84*(y*math.sin(roll)+z*math.cos(roll))) for (x,y,z), _ in vertices]
+        # Where the blade rests in the hand, then turned about its own joint to
+        # that joint's zero (knife_zero): every clip's rotation turns it back.
+        points = [grip_point(*wrist_turn(((x+3.5)*.84, .84*(y*math.cos(roll)-z*math.sin(roll)),
+                                          .84*(y*math.sin(roll)+z*math.cos(roll))), zero))
+                  for (x,y,z), _ in vertices]
         for triangle in triangles:
-            m.face(materials[material], wrist_joint, [points[i] for i in triangle])
-    # All of that is the hand and blade where they rest. The model holds them
-    # at the wrist joint's zero instead (wrist_zero): turn what is on the joint
-    # there, about the joint, and every clip's own pitch turns it back.
-    pivot = art.add(WRIST, m.origin)
-    for (_, joint), (vertices, _) in m.parts.items():
-        if joint == wrist_joint:
-            vertices[:] = [(art.add(pivot, wrist_turn(art.sub(point, pivot), zero)), wrist_turn(normal, zero), st, j)
-                           for point, normal, st, j in vertices]
+            m.face(materials[material], KNIFE_JOINT, [points[i] for i in triangle])
 
 
 def wrist_pitch(clip, t, data):
@@ -94,30 +92,43 @@ def wrist_pitch(clip, t, data):
             if phase <= b:
                 return start + (end - start) * art.ease((phase - a) / (b - a))
     elif clip.startswith('sprint'):
+        # A sprint clip never shows the hand quite at rest: its first frame is
+        # already sprint_lead into the tuck (and the exit's last still that far
+        # out), as an exported animation's is. See knife_zero.
         carry = 1 if clip == 'sprint_loop' else art.ease(t if clip == 'sprint_in' else 1 - t)
-        return carry * wrist['sprint_pitch']
+        lead = data['support_knife']['sprint_lead']
+        return lead + (wrist['sprint_pitch'] - lead) * carry
     return 0
 
 
-def wrist_zero(data):
-    """The wrist joint's zero: the pitch its model is built at, which every
-    clip's rotation is counted from. It is the sprint carry. art.iqm stores a
-    clip's first key within half a turn of the zero and every later key on the
-    side of the one before (art.tracks), so the zero decides which side of idle
-    a clip is stored on: the rest sits one way from the carry and the draw's
-    cocked wrist the other, more than half a turn apart, and the draw goes on
-    to the rest from there, so all of the draw is stored on the far side of
-    idle. Every other clip starts at the rest or the carry, on idle's side.
-    Nothing shows it until MW2's forced idle adds a draw to idle without asking
-    (cg_anim.c): then the wrist goes the rest of a full turn, through the
-    carry's pose. Provisional: MW2's own tactical knife draw has not been read
-    for the USP (dev/MW2_VIEWMODEL_ANIM.md)."""
-    return data['support_wrist']['sprint_pitch']
+def knife_zero(data):
+    """The blade's joint's zero: the pitch its mesh is built at, counted from
+    where the blade rests, which every clip's rotation is counted from. It is
+    just short of half a turn from the rest, the other way from the sprint's
+    tuck. art.iqm stores a clip's first key within half a turn of the zero and
+    every later key on the side of the one before (art.tracks), so the zero
+    decides which side of idle a clip is stored on: idle, the draw, the drop,
+    the shot, the reload and the SF start at the rest or cocked back from it,
+    inside the half turn, and the sprint's three start a little into the tuck
+    (sprint_lead), past it, so they are stored on the far side of idle, all of
+    them. That is how MW2's plain Desert Eagle holds tag_knife: idle 1.3
+    degrees short of half a turn from the joint's own pose and the sprint
+    entry's first frame 1.2 past it (dev/MW2_VIEWMODEL_ANIM.md).
+    Nothing shows it until MW2's forced idle adds a sprint clip to idle without
+    asking (cg_anim.c): then the blade goes the rest of a full turn, the way
+    the tuck was taking it, while the hand, whose joint rests at its own zero,
+    comes back the short way. Provisional: MW2's USP tactical knife clips have
+    not been read (dev/MW2_VIEWMODEL_ANIM.md)."""
+    return data['support_knife']['zero']
 
 
 def support_pose(clip, t, data):
+    """The arm, the wrist, and the blade keyed where the wrist holds it."""
+    pitch = wrist_pitch(clip, t, data)
     return [art.channels(ELBOW),
-            art.channels(art.sub(WRIST, ELBOW), (0, wrist_pitch(clip, t, data) - wrist_zero(data), 0))]
+            art.channels(art.sub(WRIST, ELBOW), (0, pitch, 0)),
+            art.channels(art.add(WRIST, wrist_turn(art.sub(GRIP, WRIST), pitch)),
+                         (0, pitch - knife_zero(data), 0))]
 
 
 def geometry(hands=True, fitted=False, knife=False, zero=0):
@@ -240,18 +251,20 @@ def icon_pixel(x, y):
     return (205, 216, 202, 255 if visible else 0)
 
 
-def check_wrist_sides(animations):
-    """The wrist is stored on the far side of idle through all of the draw, and
-    on idle's side in every other clip. A retune that loses either stops here."""
-    stored = {name: [frame[WRIST_JOINT][3:7] for frame in art.tracks(frames)]
-              for name, frames, _, _ in animations}
+def check_knife_sides(animations):
+    """The blade is stored on the far side of idle through all of the sprint's
+    three clips and on idle's side in every other, and no other joint is ever
+    on the far side. A retune that loses any of it stops here."""
+    stored = {name: art.tracks(frames) for name, frames, _, _ in animations}
     rest = stored['idle'][0]
-    for name, keys in stored.items():
-        far = [art.dot(q, rest) < 0 for q in keys]
-        if name == 'raise' and not all(far):
-            raise SystemExit('G19 knife: the draw is not stored on the far side of idle')
-        if name != 'raise' and any(far):
-            raise SystemExit(f'G19 knife: {name} is stored on the far side of idle')
+    for name, frames in stored.items():
+        for joint in range(len(rest)):
+            far = [art.dot(frame[joint][3:7], rest[joint][3:7]) < 0 for frame in frames]
+            want = joint == KNIFE_JOINT and name.startswith('sprint')
+            if want and not all(far):
+                raise SystemExit(f'G19 knife: {name} does not store the blade on the far side of idle')
+            if not want and any(far):
+                raise SystemExit(f'G19 knife: {name} stores joint {joint} on the far side of idle')
 
 
 def build():
@@ -277,7 +290,7 @@ def build():
             if knife:
                 frames = [frame + support_pose(name, i / intervals, data) for i, frame in enumerate(frames)]
             animations.append((name, frames, 1000 * count / duration, loop))
-        model, config = art.iqm(geometry(fitted=fitted, knife=knife, zero=wrist_zero(data)), animations,
+        model, config = art.iqm(geometry(fitted=fitted, knife=knife, zero=knife_zero(data)), animations,
                                 KNIFE_NODES if knife else NODES, 'peace/g19_', SOURCE)
         outputs[MODELS + variant + '.iqm'] = model
         if variant == 'view':
@@ -286,7 +299,7 @@ def build():
             # depends on it (CG_WeapAnim_RegisterClips).
             outputs[MODELS + 'view.cfg'] = config + b'tracks\n'
         if variant == 'knife':
-            check_wrist_sides(animations)
+            check_knife_sides(animations)
 
     shader = '// Original Peace G19 materials.\n'
     for name, color in COLORS.items():
@@ -301,7 +314,8 @@ def build():
     header = f'/* Generated from {SOURCE}. */\n'
     header += ''.join(f'#define G19_{key.upper()} {data[key]}\n' for key in defines)
     header += (f'#define G19_ARM_JOINT {ARM_JOINT}\n'
-               f'#define G19_WRIST_JOINT {WRIST_JOINT}\n')
+               f'#define G19_WRIST_JOINT {WRIST_JOINT}\n'
+               f'#define G19_KNIFE_JOINT {KNIFE_JOINT}\n')
     outputs.update({
         MODELS + 'world.md3': art.md3(geometry(False), 'peace/g19_', GUN, (10, 0, .8), 'Peace original G19'),
         MODELS + 'view.sights': (

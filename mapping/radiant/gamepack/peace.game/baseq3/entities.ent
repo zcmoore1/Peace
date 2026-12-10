@@ -10,21 +10,21 @@
  described here, or left out on purpose. Left out, with the reason:
    ammo_bfg, ammo_bullets, ammo_cells, ammo_grenades, ammo_lightning, ammo_rockets,
      ammo_shells, ammo_slugs: Quake 3 ammo: Add_Ammo adds up to 200 to ps->ammo[]
-     (g_items.c:209), which Peace uses as each carried gun's loaded magazine (bg_pmove.c:3929),
+     (g_items.c:209), which Peace uses as each carried gun's loaded magazine (bg_pmove.c:3971),
      so it overfills magazines; no Peace gun has an ammo item.
    info_camp: a bot navigation hint read only by botlib (botlib/be_ai_goal.c:505); Peace maps
      have no .aas navigation file and botlib refuses a map without one (g_client.c:988).
    item_botroam: a bot navigation hint read only by botlib (botlib/be_ai_goal.c:634); Peace
      maps have no .aas navigation file and botlib refuses a map without one (g_client.c:988).
    weapon_flash, weapon_frag, weapon_knife, weapon_semtex, weapon_tacticalinsertion,
-     weapon_throwingknife: an action weapon (bg_loadout.c:210): BG_WeaponItem refuses it
-     (bg_pmove.c:4025), so Touch_Item never picks it up (g_items.c:431).
-   weapon_gauntlet: magazine size 0 (bg_pmove.c:3070): BG_WeaponItem refuses it
-     (bg_pmove.c:4026).
-   weapon_grapplinghook: magazine size 0 (bg_pmove.c:3079): BG_WeaponItem refuses it
-     (bg_pmove.c:4026).
+     weapon_throwingknife: an action weapon (bg_loadout.c:229): BG_WeaponItem refuses it
+     (bg_pmove.c:4067), so Touch_Item never picks it up (g_items.c:431).
+   weapon_gauntlet: magazine size 0 (bg_pmove.c:3112): BG_WeaponItem refuses it
+     (bg_pmove.c:4068).
+   weapon_grapplinghook: magazine size 0 (bg_pmove.c:3121): BG_WeaponItem refuses it
+     (bg_pmove.c:4068).
    weapon_masterkey: the M16's underbarrel mode, never its own item: BG_WeaponItem refuses a
-     weapon that is not its own base weapon (bg_pmove.c:4026).
+     weapon that is not its own base weapon (bg_pmove.c:4068).
    Not in the baseq3 build at all (#ifdef MISSIONPACK): ammo_belt, ammo_mines, ammo_nails,
      holdable_invulnerability, holdable_kamikaze, holdable_portal, item_ammoregen,
      item_bluecube, item_doubler, item_guard, item_redcube, item_scout, team_CTF_neutralflag,
@@ -265,7 +265,7 @@ NONMW2: Quake 3 holdable: Medkit (bg_misc.c:570). It still works in Peace, but M
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
-It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6522).
+It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6564).
 </point>
 
 <point name="holdable_teleporter" color="0.6 0.6 0.6" box="-16 -16 -16 16 16 16">
@@ -284,7 +284,7 @@ NONMW2: Quake 3 holdable: Personal Teleporter (bg_misc.c:555). It still works in
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
-It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6522).
+It is used with the use-item button (+button2), which Peace's default binds leave unbound (bg_pmove.c:6564).
 </point>
 
 <point name="info_notnull" color="0 0.5 0" box="-4 -4 -4 4 4 4">
@@ -305,6 +305,7 @@ COMPILER: A point that only q3map2 and tools use, for example a spotlight's targ
 --- notes ---
 Ladder check: an info_null with a targetname starting check_ladder, set just above the floor in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.
 Timing marker: an info_null with a targetname timing_&lt;label&gt; (for example timing_mid), resting on the floor or just above it, is a place the S&amp;D timings report each side's arrival at (the floor a standing player fits on within 128 units below it). Give each marker its own label.
+Perch marker: an info_null with a targetname perch_&lt;label&gt; marks a perch the S&amp;D audit finds as intended: a landing on floor no side reaches within 128 units of it (and 96 in height) is then listed, not warned about.
 </point>
 
 <point name="info_player_deathmatch" color="1 0 1" box="-15 -15 -24 15 15 46">
@@ -1094,7 +1095,7 @@ A Quake 3 feature, not MW2.
 </group>
 
 <point name="weapon_bfg" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: BFG10K (bg_misc.c:388). It still works as a map gun and is still in the class catalog (bg_loadout.c:229), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: BFG10K (bg_misc.c:388). It still works as a map gun and is still in the class catalog (bg_loadout.c:248), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1108,8 +1109,8 @@ LEGACY: BFG10K (bg_misc.c:388). It still works as a map gun and is still in the 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1129,14 +1130,14 @@ PEACE: Map gun, the G19 (WP_G19, bg_misc.c:1011).
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
 
 <point name="weapon_grenadelauncher" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: Grenade Launcher (bg_misc.c:308). It still works as a map gun and is still in the class catalog (bg_loadout.c:226), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: Grenade Launcher (bg_misc.c:308). It still works as a map gun and is still in the class catalog (bg_loadout.c:245), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1150,14 +1151,14 @@ LEGACY: Grenade Launcher (bg_misc.c:308). It still works as a map gun and is sti
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
 
 <point name="weapon_lightning" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: Lightning Gun (bg_misc.c:340). It still works as a map gun and is still in the class catalog (bg_loadout.c:227), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: Lightning Gun (bg_misc.c:340). It still works as a map gun and is still in the class catalog (bg_loadout.c:246), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1171,8 +1172,8 @@ LEGACY: Lightning Gun (bg_misc.c:340). It still works as a map gun and is still 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1193,8 +1194,8 @@ PEACE: Map gun, the M16 + Masterkey (WP_M16, bg_misc.c:1000).
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 One gun with two modes: the rifle and its Masterkey underbarrel, each with its own ammunition. weapon_masterkey is not a map item.
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1215,14 +1216,14 @@ PEACE: Map gun, the M300 Praetorian (WP_M40A3, bg_misc.c:988).
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 The classname keeps the gun's old name.
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
 
 <point name="weapon_machinegun" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: Machinegun (bg_misc.c:292). It still works as a map gun and is still in the class catalog (bg_loadout.c:222), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: Machinegun (bg_misc.c:292). It still works as a map gun and is still in the class catalog (bg_loadout.c:241), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1236,14 +1237,14 @@ LEGACY: Machinegun (bg_misc.c:292). It still works as a map gun and is still in 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
 
 <point name="weapon_plasmagun" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: Plasma Gun (bg_misc.c:372). It still works as a map gun and is still in the class catalog (bg_loadout.c:228), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: Plasma Gun (bg_misc.c:372). It still works as a map gun and is still in the class catalog (bg_loadout.c:247), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1257,14 +1258,14 @@ LEGACY: Plasma Gun (bg_misc.c:372). It still works as a map gun and is still in 
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
 
 <point name="weapon_railgun" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: Railgun (bg_misc.c:356). It still works as a map gun and is still in the class catalog (bg_loadout.c:224), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: Railgun (bg_misc.c:356). It still works as a map gun and is still in the class catalog (bg_loadout.c:243), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1278,14 +1279,14 @@ LEGACY: Railgun (bg_misc.c:356). It still works as a map gun and is still in the
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
 
 <point name="weapon_rocketlauncher" color="0.45 0.45 0.55" box="-16 -16 -16 16 16 16">
-LEGACY: Rocket Launcher (bg_misc.c:324). It still works as a map gun and is still in the class catalog (bg_loadout.c:225), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
+LEGACY: Rocket Launcher (bg_misc.c:324). It still works as a map gun and is still in the class catalog (bg_loadout.c:244), but its model and icon are retail Quake 3 files Peace does not ship. Avoid it in Peace maps until it has Peace art.
 --- keys ---
 <real key="wait" name="Respawn time">Seconds before it comes back after a pickup; 0 uses the game's time, -1 never (g_items.c:518).</real>
 <real key="random" name="Respawn variance">Adds up to this many seconds, plus or minus, to the respawn time (g_items.c:533).</real>
@@ -1299,8 +1300,8 @@ LEGACY: Rocket Launcher (bg_misc.c:324). It still works as a map gun and is stil
 --- spawnflags ---
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>
@@ -1321,8 +1322,8 @@ PEACE: Map gun, the SPAS-12 (WP_SHOTGUN, bg_misc.c:276).
 <flag key="SUSPENDED" name="Suspended" bit="0">Stays where it is placed instead of dropping to the floor (g_items.c:1055).</flag>
 --- notes ---
 No Peace world model yet: the game still loads models/weapons2/shotgun/shotgun.md3 (bg_misc.c:278), which Peace does not ship, so the editor draws a box.
-Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4043) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
-Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4076, g_items.c:801).
+Ammo: a map gun has a full magazine and the gun's starting reserve (bg_pmove.c:4085) and never an attachment: no key sets one, since only a dropped gun carries them (g_items.c:1048).
+Pickup: walking over it adds its rounds to your reserve, but only when you carry the same gun with the same attachments (g_items.c:431, g_items.c:235-264). To take it in place of the gun in your hands, press use (held 0 ms) or hold use/reload or reload for 250 ms (bg_pmove.c:4118, g_items.c:801).
 Respawn: after g_weaponrespawn seconds (default 5), g_weaponTeamRespawn (default 30) in Team Deathmatch, unless wait is set (g_items.c:260).
 Placement: at map start it drops to the floor: a 30 x 30 x 30 box is traced down from the origin, and an item whose box starts in or even touching a brush is removed with FinishSpawningItem: startsolid (g_items.c:1063). The editor box is one unit bigger each way, so an item set with its editor box on the floor (origin 16 above it) is clear; an origin 15 above the floor is not. In game it spins in place, so angle has no effect (cgame/cg_ents.c:286).
 </point>

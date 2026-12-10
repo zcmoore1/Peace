@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Peace's map checker, mapping/check/mapcheck.c (which includes
-# navgraph.c), against the engine's own collision code and the game's own
+# navgraph.c and audit.c), against the engine's own collision code and the game's own
 # movement: the same sources as dev/tests/run-snd.sh's sd_map test, optimised
 # (-O2: the movement graph runs the real Pmove millions of times). It links
 # without --gc-sections, so an external that nothing defines fails here as it

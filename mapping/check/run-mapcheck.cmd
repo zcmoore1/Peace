@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem Builds Peace's map checker, mapping\check\mapcheck.c (which includes
-rem navgraph.c), against the engine's own collision code and the game's own
+rem navgraph.c and audit.c), against the engine's own collision code and the game's own
 rem movement: the same sources as dev\tests\run-snd.cmd's sd_map test,
 rem optimised (/O2: the movement graph runs the real Pmove millions of times).
 rem Output: out\build\mapcheck\mapcheck.exe

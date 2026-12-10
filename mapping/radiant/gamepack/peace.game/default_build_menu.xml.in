@@ -74,6 +74,9 @@
 <build name="Peace: S&amp;&amp;D timings">
 <command>[peacemap] timings "[MapFile]" --gametype sd[connect]</command>
 </build>
+<build name="Peace: S&amp;&amp;D audit">
+<command>[peacemap] audit "[MapFile]" --gametype sd[connect]</command>
+</build>
 <separator/>
 <build name="Peace: test in Search and Destroy">
 <command>[peacemap] test "[BspFile]" --gametype sd[connect]</command>

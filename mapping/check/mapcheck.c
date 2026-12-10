@@ -1328,22 +1328,25 @@ static void CheckBspHeader( const char *path ) {
 }
 
 #include "navgraph.c"
+#include "audit.c"
 
 /* --- main ------------------------------------------------------------------- */
 static void Usage( void ) {
 	fprintf( stderr, "usage: mapcheck [--gametype sd|ffa|tdm|all] [--map FILE.map] [--grid N] FILE.bsp\n"
 		"       mapcheck --timings FILE.json [--gametype sd|ffa|tdm] [--map FILE.map] [--grid N] FILE.bsp\n"
+		"       mapcheck --audit FILE.json [--gametype sd|ffa|tdm] [--map FILE.map] [--grid N] FILE.bsp\n"
 		"Checks a compiled Peace map against the game's own collision and movement.\n"
 		"Prints ERROR|WARN|OK <ent#> <classname> (<origin>): ... lines and PASS or FAIL.\n"
 		"--timings builds the movement graph for one gametype and writes its arrival times and\n"
-		"routes to FILE.json, printing only the reachability lines. --grid: the graph's cell\n"
+		"routes to FILE.json, printing only the reachability lines. --audit does the same for the\n"
+		"audit (sight lines, perches, shortcuts, escapes: audit.c). --grid: the graph's cell\n"
 		"(16 to 64, a multiple of 8; default 32).\n"
 		"Exit 0 pass, 1 problems found, 2 cannot load or bad arguments.\n" );
 	exit( 2 );
 }
 
 int main( int argc, char **argv ) {
-	const char *bsp = NULL, *mapFile = NULL, *timings = NULL;
+	const char *bsp = NULL, *mapFile = NULL, *timings = NULL, *audit = NULL;
 	int i, gi, gj, checksum, done, group;
 	qboolean ladders = qfalse;
 
@@ -1360,6 +1363,8 @@ int main( int argc, char **argv ) {
 			mapFile = argv[++i];
 		} else if ( !strcmp( argv[i], "--timings" ) && i + 1 < argc ) {
 			timings = argv[++i];
+		} else if ( !strcmp( argv[i], "--audit" ) && i + 1 < argc ) {
+			audit = argv[++i];
 		} else if ( !strcmp( argv[i], "--grid" ) && i + 1 < argc ) {
 			navGrid = atoi( argv[++i] );
 			if ( navGrid < NAV_GRID_MIN || navGrid > NAV_GRID_MAX || navGrid % NAV_SUB ) Usage();
@@ -1373,7 +1378,8 @@ int main( int argc, char **argv ) {
 	}
 	if ( !bsp ) Usage();
 	if ( !selected ) selected = 1;	/* sd */
-	if ( timings && ( selected & ( selected - 1 ) ) ) Usage();	/* one gametype */
+	if ( ( timings || audit ) && ( selected & ( selected - 1 ) ) ) Usage();	/* one gametype */
+	if ( timings && audit ) Usage();
 	bspName = bsp;
 
 	CheckBspHeader( bsp );
@@ -1409,13 +1415,14 @@ int main( int argc, char **argv ) {
 		}
 	}
 
-	if ( timings ) {
+	if ( timings || audit ) {
 		/* the movement graph of one gametype: its reachability lines and the file */
 		for ( gi = 0; !( selected & ( 1 << gi ) ); gi++ ) {}
 		SetMovers( gi );
-		NavTimings( gi, timings );
+		if ( timings ) NavTimings( gi, timings );
+		else NavAudit( gi, audit );
 		PrintLines();
-		printf( "TIMINGS %s\n", timings );
+		printf( "%s %s\n", timings ? "TIMINGS" : "AUDIT", timings ? timings : audit );
 		if ( numErrors ) {
 			printf( "FAIL (%i errors, %i warnings)\n", numErrors, numWarnings );
 			return 1;

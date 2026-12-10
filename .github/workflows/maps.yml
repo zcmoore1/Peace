@@ -6,7 +6,9 @@ name: Map tools and maps
 # mapping/src with the q3map2 of NetRadiant-custom 20260114 (the release the
 # owner maps with) and checks each one (mapping/tools/peacemap.py ci), then
 # times each bundled S&D map (peace_sd_starter, peace_sd_kilnyard: every route
-# must be replayed to its end) and loads each on Peace's own dedicated server.
+# must be replayed to its end), audits Kilnyard (sight lines, perches,
+# shortcuts, escapes: no finding at all) and loads each on Peace's own
+# dedicated server.
 on:
   push:
     branches: [dev, 'claude/quake3-mod-maps-*']
@@ -149,6 +151,17 @@ jobs:
             test -s "mapping/src/${map}_timings.png"
           done
 
+      # The S&D audit (a geometry and full-vis compile of its own): Kilnyard is
+      # held to no finding at all, so a change that opens a sight line, a
+      # perch, a shortcut or an escape on it fails here. The starter is not
+      # audited: it is the template a mapper copies, and two of its attackers'
+      # starts see a defenders' start (the audit's ERROR; mapping/README.md).
+      - name: S&D audit of peace_sd_kilnyard
+        run: |
+          python3 mapping/tools/peacemap.py audit mapping/src/peace_sd_kilnyard.map --gametype sd --json "$RUNNER_TEMP/peace_sd_kilnyard-audit.json" | tee "$RUNNER_TEMP/peace_sd_kilnyard-audit.log"
+          grep -q '^audit: PASS (0 warnings)' "$RUNNER_TEMP/peace_sd_kilnyard-audit.log"
+          test -s mapping/src/peace_sd_kilnyard_audit.png
+
       # The dedicated server and the native game module only: no client,
       # renderers, cgame, ui or QVMs. peace_assets copies assets/baseq3 beside
       # them, as the owner's build does.
@@ -178,4 +191,5 @@ jobs:
             mapping/src/*.bsp
             mapping/src/*.lin
             mapping/src/*_timings.png
+            mapping/src/*_audit.png
           if-no-files-found: ignore

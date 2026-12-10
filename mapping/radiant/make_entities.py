@@ -327,6 +327,7 @@ MAIN = "code/game/g_main.c"
 PMOVE = "code/game/bg_pmove.c"
 SNDDOC = "dev/SEARCH_AND_DESTROY.md"
 NAV = "mapping/check/navgraph.c"
+AUDIT = "mapping/check/audit.c"
 
 
 def num(rel, name):
@@ -352,6 +353,12 @@ def metrics():
         nav_grid=num(NAV, "NAV_GRID_DEFAULT"), nav_sub=num(NAV, "NAV_SUB"),
         nav_trap=num(NAV, "NAV_TRAP_MIN"), nav_marker=num(NAV, "NAV_MARKER_FLOOR"),
         nav_gap=num(NAV, "NAV_GAP_REACH"),
+        aud_start=num(AUDIT, "AUD_START_AREA_MS"), aud_info=num(AUDIT, "AUD_START_INFO_MS"),
+        aud_long=num(AUDIT, "AUD_LONG_LINE"), aud_coarse=num(AUDIT, "AUD_COARSE"),
+        aud_plant=num(AUDIT, "AUD_PLANT_STEP"), aud_far=num(AUDIT, "AUD_FAR_WATCH"),
+        aud_share=num(AUDIT, "AUD_WATCH_SHARE"), aud_short=num(AUDIT, "AUD_SHORTCUT_MS"),
+        aud_mark=num(AUDIT, "AUD_PERCH_MARK"), aud_mark_z=num(AUDIT, "AUD_PERCH_MARK_Z"),
+        aud_early=num(AUDIT, "AUD_EARLY"),
         ladder_reach=num(BG, "BG_LADDER_REACH"), ladder_speed=num(BG, "BG_LADDER_SPEED"),
         ladder_nz=V(PMOVE, r"fabs\(\s*trace\.plane\.normal\[2\]\s*\)\s*<\s*([0-9.]+)f"),
         sites=num(BG, "SND_MAX_SITES"),
@@ -1002,7 +1009,10 @@ def build(m):
                "in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.",
                "Timing marker: an info_null with a targetname timing_<label> (for example timing_mid), resting "
                "on the floor or just above it, is a place the S&D timings report each side's arrival at (the floor "
-               "a standing player fits on within %d units below it). Give each marker its own label." % m["nav_marker"]]))
+               "a standing player fits on within %d units below it). Give each marker its own label." % m["nav_marker"],
+               "Perch marker: an info_null with a targetname perch_<label> marks a perch the S&D audit finds as "
+               "intended: a landing on floor no side reaches within %g units of it (and %g in height) is then listed, "
+               "not warned about." % (m["aud_mark"], m["aud_mark_z"])]))
     C.append(EClass(
         "info_notnull", "point", "0 0.5 0", status="stock", box="-4 -4 -4 4 4 4",
         text="A point the game keeps, for entities that aim at it (%s). Same as target_position." % R(MISC, r"^void SP_info_notnull"),
@@ -1469,6 +1479,36 @@ def guide_html(m, classes):
              % (m["nav_grid"], m["nav_sub"], 2 * m["half"] + m["nav_sub"], m["speed"], m["nav_gap"],
                 R(NAV, r"^static void NavSim\("), m["nav_trap"]))
 
+    p.append("<h2>S&amp;D audit</h2>\n<p>What the map shows and lets a player do that a review would find "
+             "by hand, from the same graph and the real movement. A line is clear when a bullet passes "
+             "(<code>MASK_SHOT</code>: <code>common/clip</code> lets it through); a spot sees another when its "
+             "standing (%g) or crouched (%g) eye sees the other's head, chest or waist (of a crouched body for "
+             "planters). <span class=\"ref\">%s</span></p>\n<ul>\n"
+             "<li><b>First contact</b>: the earliest moment a spot the attackers can have reached sees one the "
+             "defenders can have, running and sprinting (the meter: full at the start, a sprint pressed again as "
+             "soon as it allows), with both spots.</li>\n"
+             "<li><b>Start areas</b>: an <b>error</b> where a player at an attackers' start and one at a defenders' "
+             "start see each other (rounds after the first start live); a warning where floor either side reaches "
+             "within %.1f s of its starts sees the other's (within %.1f s, counted).</li>\n"
+             "<li><b>Sites</b>: a warning where the two plant zones see each other, or where floor %g or more from "
+             "a site sees a quarter of its crouched plant spots; and how many of them each start area, each "
+             "timing marker and the other site see.</li>\n"
+             "<li><b>Cross-front lines</b>: lines %g or longer between floor the attackers reach first and floor "
+             "the defenders do, every %d units, the longest with the markers near their ends.</li>\n"
+             "<li><b>Perches, shortcuts, escapes</b>: from the reached floor at every edge and in front of every "
+             "rise, real jumps at 3 to 33 ms commands (a 3 ms command jumps highest), running and sprinting, "
+             "pressed up to %d commands before the edge, running off, steered or not, and standing. A landing on "
+             "floor no side reaches is a perch (warning; an <code>info_null</code> "
+             "<code>perch_&lt;label&gt;</code> marks one intended), on reached floor %.1f s or more sooner than the "
+             "graph's way there a shortcut (warning), and out of the play space or on top of the sky an escape "
+             "(<b>error</b>). Perches are found only from where the search jumps (the reached floor): one reached "
+             "only from another perch is not.</li>\n"
+             "<li><b>Picture</b>: <code>&lt;map&gt;_audit.png</code> beside the BSP, north up, the lines and "
+             "landings drawn over the floor.</li>\n</ul>\n"
+             % (m["eye_stand"], m["eye_crouch"], R(AUDIT, r"^static void NavAudit\("),
+                m["aud_start"] / 1000.0, m["aud_info"] / 1000.0, m["aud_far"], m["aud_long"], m["aud_coarse"],
+                m["aud_early"], m["aud_short"] / 1000.0))
+
     p.append("<h2>Checks</h2>\n<p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>\n<ul>\n"
              "<li><b>Compile</b>: BSP only (fast, finds leaks), quick, or final.</li>\n"
              "<li><b>Check</b>: every texture, model and sound must be a Peace file (a retail name is an error), "
@@ -1482,6 +1522,7 @@ def guide_html(m, classes):
              "drop counts only with a way back); a warning for floor players can get into but not out of.</li>\n"
              "<li><b>S&amp;D timings</b>: how long each side takes to each site, the other side's starts and every "
              "timing marker, running and sprinting, with a picture (above).</li>\n"
+             "<li><b>S&amp;D audit</b>: sight lines, perches, shortcuts and escapes, with a picture (above).</li>\n"
              "<li><b>Test</b>: copies the map into the game's home folder and starts Peace on it in S&amp;D, FFA or "
              "TDM, and reports when the game quits; the dedicated-server check loads it in S&amp;D with two "
              "training dummies and reads the log for problems.</li>\n"

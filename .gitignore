@@ -69,6 +69,7 @@ mapping/src/*.prt
 mapping/src/*.srf
 mapping/src/*.lin
 mapping/src/*_timings.png
+mapping/src/*_audit.png
 mapping/src/*/
 # NetRadiant-custom's autosaves and region files beside a map (autosave.cpp:
 # <name>.autosave.map, and maps/autosave.map for an unnamed map, which the

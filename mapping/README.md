@@ -122,6 +122,9 @@ the numbers in Help > Peace mapping guide):
   (`timing_mid`, `timing_window`, ...) resting on the floor or just above it
   adds a row for that place to the S&D timings (below); give each its own
   label. The game removes `info_null`, so markers cost nothing in play.
+- **Perch markers:** an `info_null` with `targetname` `perch_<label>` on a
+  cover top, a ledge or a roof a jump is meant to reach tells the S&D audit
+  (below) the perch is intended: it is listed, not warned about.
 - **Guns:** `weapon_m16`, `weapon_g19` and `weapon_m40a3` have Peace art.
   Rest the editor box on the floor (origin 16 above it). The game's own box
   is one unit smaller each way, and a gun whose game box touches a brush
@@ -145,6 +148,7 @@ them are drawn by `tools/make_textures.py` (`--check` verifies them).
 | check (the game types its .arena lists) | lint + rules + physics, below. |
 | check for Search and Destroy / every game type | The same, for those modes. |
 | S&D timings | How long each side takes to each site, the other side's starts and every timing marker, running and sprinting, and a picture. See below. |
+| S&D audit | Sight lines between the sides, the starts and the sites, and the jumps that reach floor the timings do not: perches, shortcuts and escapes; with a picture. See below. |
 | test in S&D / FFA / TDM | Copies the map into the engine's data folder (Linux `~/.local/share/Quake3/baseq3/maps`), starts Peace on it, and reports when you quit the game. |
 | dedicated server S&D load check | Loads the map on `ioq3ded` in S&D with two training dummies for 15 s and reads the log (spawn errors, freed items, invalid sites). Needs no display or player model. |
 | quick compile, check, test S&D | All three in turn, stopping at the first failure. |
@@ -257,18 +261,112 @@ nearest spawn to each marker, and the picture shades the floor by it.
 Limits: the times are for a class speed of 1.0 (SMG, pistol and sniper
 classes); a rifle or shotgun class (0.95) takes about 5% longer on the
 ground. The graph has no crouch-only or prone-only passages, no water, no
-moving brushes and no other players. Every jump is tried at run speed: a
-sprint jump goes farther (about 300 units off a 160-high roof onto a lower
-roof, a lower floor or a ledge up to jump height 150 to 250 units across),
-so the graph does not have it. Check roof edges near lower roofs, and cover
-near raised floor, by hand, and keep players off what they should not
-reach with `common/clip`. A one-way pocket smaller than 3 spots is not
-reported. A 4096 x 4096 map of rooms takes about 15 s; the bundled maps
+moving brushes and no other players. Every jump is tried at run speed and
+8 ms commands: a sprint jump goes farther (about 300 units off a 160-high
+roof onto a lower roof, a lower floor or a ledge up to jump height 150 to
+250 units across), and a 3 ms command jumps higher (46 units against 41),
+so the graph has neither. The S&D audit (below) tries them, and reports
+what they reach. A one-way pocket smaller than 3 spots is not reported. A 4096 x 4096 map of rooms takes about 15 s; the bundled maps
 0.3 s (box2guns) to about 9 s (peace_sd_kilnyard) on 4 cores.
 
 Like physics, timings on a `.bsp` reports a stale or leaked BSP as an ERROR;
 timings on a `.map` saved since its last compile times a geometry-only
 compile of it made in a temporary folder, as check does.
+
+## S&D audit
+
+    python3 mapping/tools/peacemap.py audit mapping/src/yourmap.map [--gametype sd] [--image FILE.png] [--json FILE.json]
+
+(Build menu: **Peace: S&D audit**.) What a reviewer finds by walking the
+map, from the timings' graph and the real `Pmove`: who sees whom, and where a
+jump takes a player that the graph does not go. ERROR fails the audit (exit
+1); WARN does not. On a `.map` it always audits a compile of the geometry
+with full vis made in a temporary folder (the sight lines need the PVS a full
+vis makes; your `.bsp` is left alone); on a `.bsp`, a stale or leaked one is
+an ERROR, as in check, and one with no vis is traced pair by pair (minutes on
+a big map). peace_sd_kilnyard takes about 9 s; the jump search grows with
+the unreached floor a jump can get to (up to a minute on a big map with
+many low cover tops).
+
+**Sight.** A line is clear when a bullet passes it (`MASK_SHOT`: brushes and
+bodies; `common/clip` lets it through, so a player-clip brush screens
+nothing; `common/weapclip` stops it). A spot sees another when its standing
+eye (60 above the floor) or crouched eye (40) sees the other's head, chest
+or waist, standing (60, 47.5, 35) or crouched (40, 32.5, 25). Pairs whose clusters
+the PVS keeps apart are not traced. Every grid spot counts for first
+contact; the pair work samples every other spot (a 64-unit grid), so a
+line through a slit narrower than that can be missed. The lines:
+
+- **first contact**: the earliest moment a spot the attackers can have
+  reached sees a spot the defenders can have, running and sprinting (the
+  meter as the timings' replays use it: full at the start, pressed again as
+  soon as more than 1 s is back), with both spots.
+- **start areas**: an ERROR for every attackers' start and defenders' start
+  whose players see each other the moment they spawn (S&D spawns both sides
+  at once and every round after the first starts live, with no countdown);
+  a WARN when floor either side reaches within 1.5 s of its starts sees the
+  other's, with the earliest line; how many lines within 3 s.
+- **site to site**: a WARN when a player in one plant zone sees one in the
+  other: a defender holds both sites from one spot.
+- **plant zones**: for each site, the crouched planter's spots (every 16
+  units in the radius) seen from each side's start area, from every timing
+  marker's neighbourhood and from the other site's zone, and the longest
+  lines into it with the markers nearest their ends. A WARN when floor 1200
+  or more from the site sees a quarter or more of its plant spots (the
+  plant held from far off).
+- **cross-front lines**: lines 1400 or longer between floor the attackers
+  reach first and floor the defenders do: how many, and the longest with
+  the markers nearest their ends.
+
+The spawn sight line is an audit ERROR, not a check one: check fails a map
+the game cannot play, and a spawn line is a design fault (the starter has
+one, below).
+
+**Jumps.** From the reached floor (spots a side gets to), wherever its floor
+ends near unreached floor or lower floor, or a rise is in front of it,
+mapcheck runs real jumps: at 3, 4, 7, 8, 11, 16 and 33 ms commands (the
+command length that jumps highest and the one that jumps farthest are
+measured first and added when they are not among them; 3 ms rises 46.4,
+8 ms 41.3), running and sprinting (the meter full), the jump pressed on the
+last command on the floor (or the first against the face) or 1 to 4
+commands before, running off the edge with no jump, steered at the target in
+the air or not, and a standing jump. A run that comes down is held back
+until it stands, and classified:
+
+- **escape** (ERROR): it stands out of the play space (unreached floor the
+  sides' floor is level with, in the open: past a low outer wall), on top of
+  the sky, or in sight of the outside over the outer wall.
+- **perch** (WARN): it stands on floor no side reaches (a cover top, a
+  parapet, a roof). One within 128 units (and 96 in height) of a
+  `perch_<label>` marker is listed as intended instead.
+- **shortcut** (WARN): it stands on reached floor 1.5 s or more sooner than
+  the graph's own best way there from the take-off.
+
+Findings are grouped by the floor they land on (a shortcut also by where it
+leaves): each line gives one landing and its take-off, the way the jump was
+made, every command length it works at and the ones it does not, and how
+many runs landed there. A perch found only at 3 ms needs `com_maxfps 333`;
+it is still a perch. The search jumps only from reached
+floor: a perch reached only from another perch is not found, and neither is
+a jump that needs a run-up longer than the floor before its edge allows or
+a turn in the air other than toward the target.
+
+The report, peace_sd_kilnyard:
+
+    first contact running   12.0 s: the attackers at (-52 -100 160) by 12.0 s and the defenders at (-148 908 128) by 11.7 s, 1013 apart
+    start areas: no start sees the other side's; 0 lines between floor each side reaches within 1.5 s of its starts (of 92496 pairs); 0 within 3.0 s
+    site B plant zone: 54 crouched plant spots; seen from the attackers' start area 0, the defenders' 0, the other site's zone 0; from the markers: timing_b_dock 54, timing_b_main 46
+    perches (WARN): none
+
+The picture, `<map>_audit.png` beside the BSP (gitignored), is the map from
+above, north up: the floor pale red where the attackers arrive first, pale
+blue the defenders, grey where nobody does, dark where there is none; the
+first contact (yellow running, orange sprinting), spawn lines (red), start
+area lines (magenta), site to site (cyan), the longest lines into each plant
+zone (white, a white x where it is watched from afar) and across the front
+(purple), and every finding as a line from its take-off to a dot where it
+lands (orange perch, grey an intended one, blue shortcut, a red x escape).
+`--json` keeps every number, line and finding.
 
 ## In the menu, and into the game
 
@@ -301,6 +399,7 @@ data folder, which wins over the game folder's; delete it when done
 | `compile MAP [--bsp-only \| --quick \| --final]` | Compile. |
 | `lint`, `rules`, `physics`, `check MAP\|BSP [--gametype arena\|sd\|ffa\|tdm\|all]` | Run the checks. `arena`, the default, means the modes the `.arena` lists, or S&D when there is none. |
 | `timings MAP\|BSP [--gametype arena\|sd\|ffa\|tdm] [--image FILE.png] [--json FILE.json] [--grid N]` | The S&D timings table and picture (above). `--grid` is the graph's cell, 16 to 64 (default 32). |
+| `audit MAP\|BSP [--gametype arena\|sd\|ffa\|tdm] [--image FILE.png] [--json FILE.json] [--grid N]` | The S&D audit and its picture (above). In FFA and TDM only the jumps. |
 | `test MAP\|BSP [--gametype sd\|ffa\|tdm] [--dedicated] [--seconds N]` | Start the game on the map. |
 | `playtest MAP [--gametype ..] [--dedicated]` | compile `--quick`, check, test. What the test needs (game build, display, player model) is checked first. |
 | `install MAP\|BSP [--into DIR]` | Check, then copy into `assets/baseq3`. |
@@ -320,7 +419,13 @@ overwrite a map edited in Radiant, unless you pass `--force`.
 
 - `peace_sd_starter`: the S&D starter. Attackers start in the south and
   defenders in the north. It has sites A (open yard) and B (roofed), a
-  three-lane middle wall, and a tower with a checked ladder.
+  three-lane middle wall, and a tower with a checked ladder. The audit
+  fails it: the attackers' two western starts (entities 3 and 7, at -288
+  -944 and -288 -864) see the defenders' start at 288 864 (entity 14) down
+  the middle lane, past the tower's east corner, and a jump off the tower's
+  roof lands on the three 64-high crates beside it (two toward A, one
+  toward B). Fix those in your copy: the tower 16 units wider to the east
+  (to x 144) closes the line.
 - `peace_sd_kilnyard` ("Kilnyard"): a full-size S&D map (4064 square) in
   brick, concrete, metal and clay. Three lanes: the west lane to site A, a
   roofed drying shed with a window onto its pad; mid through two dog-leg
@@ -328,7 +433,9 @@ overwrite a map edited in Radiant, unless you pass `--force`.
   east lane to site B, an open loading dock. Timed with `peacemap timings`
   (sprinting, from the fastest start): attackers reach A in 15.4 s and B in
   15.3 s, defenders 5.9 s sooner at each; the defenders rotate between the
-  sites in 12 s. No start sees another. It also plays FFA and TDM. Two hint
+  sites in 12 s. No start sees another, and the audit finds nothing: first
+  contact 12.0 s running and 8.8 s sprinting, kiln roof against office
+  roof; no perch, shortcut or escape. It also plays FFA and TDM. Two hint
   brushes cover the whole map above z 160 and z 320 (they keep vis from
   seeing over the roofs): hide them in Radiant with View > Filter > Hints
   (Ctrl+H). Player-clip brushes keep jumps off the docks and the kiln roof
@@ -350,9 +457,11 @@ yourself:
 
     sh mapping/check/run-mapcheck.sh [--gametype sd] [--map FILE.map] FILE.bsp
     sh mapping/check/run-mapcheck.sh --timings OUT.json --gametype sd [--map FILE.map] FILE.bsp
+    sh mapping/check/run-mapcheck.sh --audit OUT.json --gametype sd [--map FILE.map] FILE.bsp
 
 Pass `--map` with the source `.map` to get Radiant's entity numbers. The
-movement graph is `check/navgraph.c`, which `mapcheck.c` includes; the
+movement graph is `check/navgraph.c` and the audit `check/audit.c`, which
+`mapcheck.c` includes; the
 checker is built with optimisation (`-O2`, `/O2`) because the graph runs the
 real `Pmove` millions of times. `MAPCHECK_NAV_DEBUG=1` prints every command
 of every route's replay.
@@ -370,6 +479,8 @@ and server code, on pull requests, and by hand. It runs:
 - `peacemap.py ci`;
 - `peacemap.py timings` on `peace_sd_starter` and `peace_sd_kilnyard`, every
   route replayed to its end;
+- `peacemap.py audit` on `peace_sd_kilnyard`, which must give
+  `audit: PASS (0 warnings)` (not on the starter: its spawn line, below);
 - the dedicated S&D load check of both, which must give
   `test: PASS (0 warnings)`.
 
@@ -383,6 +494,7 @@ To run the same locally:
     python3 mapping/tools/peacemap.py timings mapping/src/peace_sd_starter.map --gametype sd
     python3 mapping/tools/peacemap.py test mapping/src/peace_sd_starter.map --gametype sd --dedicated
     python3 mapping/tools/peacemap.py timings mapping/src/peace_sd_kilnyard.map --gametype sd
+    python3 mapping/tools/peacemap.py audit mapping/src/peace_sd_kilnyard.map --gametype sd
     python3 mapping/tools/peacemap.py test mapping/src/peace_sd_kilnyard.map --gametype sd --dedicated
 
 `ci` leaves the compiled `.bsp` files in `mapping/src` (gitignored).

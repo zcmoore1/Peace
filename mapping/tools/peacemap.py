@@ -19,6 +19,8 @@ maps on Linux) and Windows. Paths may hold spaces.
   check MAP|BSP [--gametype GT]            lint + rules + physics
   timings MAP|BSP [--gametype sd|ffa|tdm] [--image FILE.png] [--json FILE.json] [--grid N]
                                            arrival times and routes from the real Pmove: a table and a picture
+  audit MAP|BSP [--gametype sd|ffa|tdm] [--image FILE.png] [--json FILE.json] [--grid N]
+                                           S&D audit: sight lines, perches, shortcuts, escapes; a report and a picture
   test MAP|BSP [--gametype sd|ffa|tdm] [--dedicated] [--seconds N]
   playtest MAP [--gametype sd|ffa|tdm] [--dedicated]   compile --quick, check, then test
   install MAP|BSP [--into DIR]             check a finished map, then copy it into assets/baseq3
@@ -3094,15 +3096,16 @@ def cmd_physics(args):
 # check
 # ---------------------------------------------------------------------------
 
-def scratch_compile(mapfile):
+def scratch_compile(mapfile, mode="bsp-only"):
     """A geometry-only compile of the .map as it is now, in a temporary
     folder, so check never runs physics on a stale BSP and never touches the
-    mapper's own (lit) .bsp. Returns (temp folder, bsp); raises EnvError."""
+    mapper's own (lit) .bsp. mode "bsp-vis" adds a full vis (the audit's
+    PVS). Returns (temp folder, bsp); raises EnvError."""
     tmp = Path(tempfile.mkdtemp(prefix="peacemap-check-"))
     copy = tmp / mapfile.name
     shutil.copy2(str(mapfile), str(copy))
     try:
-        rc = compile_map(copy, "bsp-only", quiet=True, relay=False)
+        rc = compile_map(copy, mode, quiet=True, relay=False)
     except EnvError:
         shutil.rmtree(str(tmp), ignore_errors=True)
         raise
@@ -3678,11 +3681,365 @@ def cmd_timings(args):
 
 
 # ---------------------------------------------------------------------------
+# audit: sight lines, perches, shortcuts and escapes (mapping/check/audit.c)
+# ---------------------------------------------------------------------------
+
+def audit_image_path(bsp):
+    """<map>_audit.png beside the BSP (in mapping/src for one among the
+    game's data), as the timings picture."""
+    p = timings_image_path(bsp)
+    return p.with_name(p.name[:-len("_timings.png")] + "_audit.png")
+
+
+def fmt_feet(p):
+    return "(%s)" % " ".join(fmt_num(round(v)) for v in p)
+
+
+def audit_line_text(l):
+    """One listed line: its length, and both ends with the nearest timing
+    marker of each."""
+    def end(p, marker, dist):
+        return "%s%s" % (fmt_feet(p), " [%s, %d away]" % (marker, dist) if marker else "")
+    return "%5d  %s -> %s" % (l["len"], end(l["a"], l.get("a_marker"), l.get("a_marker_dist", 0)),
+                              end(l["b"], l.get("b_marker"), l.get("b_marker_dist", 0)))
+
+
+def audit_report(d):
+    """The readable report of a mapcheck --audit JSON, as lines."""
+    out = []
+    teams = d["teams"]
+    cost = d["cost"]
+    sd = d["gametype"] == "sd"
+    out.append("cost: graph %.1f s; sight %.1f s (%d pairs, %d past the PVS%s, %d traces); jumps %.1f s (%d take-off "
+               "spots, %d aims, %d runs, %d Pmove commands)" % (
+                   cost["graph_s"], cost["sight_s"], cost["pairs"], cost["pvs_pairs"],
+                   "" if d["pvs"] else ": the BSP has no vis, so every pair was traced", cost["traces"],
+                   cost["jumps_s"], cost["takeoffs"], cost["aims"], cost["runs"], cost["pmoves"]))
+    pts = d["points"]
+    out.append("sight: a line is clear to a bullet (MASK_SHOT; clip lets it through); a spot sees another when its "
+               "standing (%s) or crouched (%s) eye sees the other's head, chest or waist (%s, %s, %s; a crouched "
+               "planter's %s, %s, %s), feet up" % (
+                   fmt_num(pts["standing eye/head"]), fmt_num(pts["crouched eye/head"]), fmt_num(pts["standing eye/head"]),
+                   fmt_num(pts["standing chest"]), fmt_num(pts["standing waist"]), fmt_num(pts["crouched eye/head"]),
+                   fmt_num(pts["crouched chest"]), fmt_num(pts["crouched waist"])))
+    if sd:
+        fc = d["first_contact"]
+        for key, what in (("run", "running"), ("sprint", "sprinting")):
+            c = fc.get(key)
+            if not c:
+                out.append("first contact %-9s none: no spot either side reaches sees one the other does" % what)
+                continue
+            out.append("first contact %-9s %4.1f s: the attackers at %s by %.1f s and the defenders at %s by %.1f s, "
+                       "%d apart" % (what, c["ms"] / 1000.0, fmt_feet(c["attackers"]), c["attackers_ms"] / 1000.0,
+                                     fmt_feet(c["defenders"]), c["defenders_ms"] / 1000.0, c["len"]))
+        sa = d["start_areas"]
+        lim = d["limits"]
+        out.append("start areas: %s; %d lines between floor each side reaches within %.1f s of its starts (of %d pairs); "
+                   "%d within %.1f s" % ("%d spawn sight lines (ERROR)" % sa["spawn_lines"] if sa["spawn_lines"] else
+                                         "no start sees the other side's", sa["lines"], lim["start_area_ms"] / 1000.0,
+                                         sa["pairs"], sa["info_lines"], lim["start_info_ms"] / 1000.0))
+        for l in sa["examples"][:3]:
+            out.append("    " + audit_line_text(l))
+        ss = d["site_to_site"]
+        out.append("site to site: %d of %d lines between the two plant zones%s" % (
+            ss["lines"], ss["pairs"], " (WARN)" if ss["lines"] else ""))
+        for l in ss["longest"][:3]:
+            out.append("    " + audit_line_text(l))
+        for z in d["plant"]:
+            marks = ", ".join("%s %d" % (k, v) for k, v in sorted(z["from_markers"].items()) if v) or "none"
+            out.append("site %s plant zone: %d crouched plant spots; seen from the attackers' start area %d, the "
+                       "defenders' %d, the other site's zone %d; from the markers: %s" % (
+                           z["site"], z["spots"], z["from_attackers_start"], z["from_defenders_start"],
+                           z["from_other_site"], marks))
+            if z["far_viewers"]:
+                out.append("    watched from afar (WARN): %d spots %s or more away see a quarter of it; the most from %s "
+                           "(%d spots)" % (z["far_viewers"], fmt_num(d["limits"].get("far_watch", 1200)),
+                                           fmt_feet(z["far_from"]), z["far_seen"]))
+            for l in z["longest"][:3]:
+                out.append("    longest: " + audit_line_text(l))
+        cf = d["cross_front"]
+        out.append("cross-front lines: %d of %d pairs of %d-unit spots (one the attackers reach first, one the "
+                   "defenders do) %s or more apart see each other; the longest:" % (
+                       cf["lines"], cf["pairs"], d["coarse"], fmt_num(cf["over"])))
+        for l in cf["longest"]:
+            out.append("    " + audit_line_text(l))
+    j = d["jumps"]
+    out.append("jumps: at %s ms commands (a standing jump rises %s at %d ms, %s at 8 ms); running and sprinting, "
+               "pressed on the last command on the floor or 1 to 4 before, running off, steered or not, and standing" % (
+                   ", ".join(str(r) for r in j["rates"]), fmt_num(j["max_rise"]),
+                   1 + max(range(len(j["rise"])), key=lambda k: j["rise"][k]), fmt_num(j["rise"][7])))
+    for kind, title in (("escape", "escapes (ERROR)"), ("perch", "perches (WARN)"), ("shortcut", "shortcuts (WARN)")):
+        fs = [f for f in d["findings"] if f["kind"] == kind]
+        if not fs:
+            out.append("%s: none" % title)
+            continue
+        out.append("%s: %d" % (title, len(fs)))
+        for f in fs:
+            extra = ""
+            if kind == "shortcut":
+                extra = ", %s%.1f s sooner than the graph" % ("at least " if f["saved_at_least"] else "",
+                                                              f["saved_ms"] / 1000.0)
+            elif kind == "escape":
+                extra = ", %s" % f["why"]
+            elif f.get("marker"):
+                extra = ", intended (%s)" % f["marker"]
+            out.append("    at %s from %s%s: %s; at %s ms (%d runs)" % (
+                fmt_feet(f["land"]), fmt_feet(f["from"]), extra, f["how_text"], ", ".join(str(r) for r in f["rates"]),
+                f["count"]))
+    return out
+
+
+AUDIT_FLOOR = {"attackers": (226, 196, 192), "defenders": (190, 202, 228), "players": (214, 224, 212)}
+AUDIT_COLOURS = {
+    "contact_run": (255, 210, 0), "contact_sprint": (255, 140, 0), "spawn": (230, 0, 0), "start": (220, 0, 220),
+    "site": (0, 200, 220), "plant": (250, 250, 250), "cross": (90, 40, 140), "perch": (255, 120, 0),
+    "shortcut": (0, 170, 255), "escape": (255, 0, 0), "far": (255, 255, 255),
+}
+
+
+def audit_picture(d):
+    """The overhead picture: the floor (pale red or blue by the side there
+    first, grey nobody reaches, dark none), the sites, starts and markers, and
+    over it the audit's lines and landings."""
+    cols = d["columns"]
+    w, h, step = cols["w"], cols["h"], cols["step"]
+    shown = []
+    rle = cols["rle"]
+    for i in range(0, len(rle), 2):
+        shown.extend([rle[i]] * rle[i + 1])
+    nodes = d["nodes"]
+    teams = d["teams"]
+    scale = max(1, min(4, 1200 // max(w, h, 1)))
+    legend = 62
+    width = max(w * scale, 640)
+    height = h * scale + legend
+    left = (width - w * scale) // 2
+    pic = Picture(width, height, NO_FLOOR)
+
+    def colour(n):
+        if n < 0:
+            return NO_FLOOR
+        ts = nodes[n][4:4 + len(teams)]
+        reached = [t for t in ts if t >= 0]
+        if not reached:
+            return UNREACHED
+        if len(teams) == 1:
+            return AUDIT_FLOOR["players"]
+        a, b = ts
+        if b < 0 or (0 <= a < b):
+            return AUDIT_FLOOR[teams[0]]
+        if a < 0 or b < a:
+            return AUDIT_FLOOR[teams[1]]
+        return NEUTRAL
+
+    for j in range(h):
+        y = (h - 1 - j) * scale
+        for i in range(w):
+            pic.rect(left + i * scale, y, left + (i + 1) * scale, y + scale, colour(shown[j * w + i]))
+
+    def to_px(p):
+        x = left + int((p[0] - cols["x0"]) / step * scale)
+        y = int((cols["y0"] + h * step - p[1]) / step * scale)
+        return x, y
+
+    def seg(a, b, c, r=0):
+        (x0, y0), (x1, y1) = to_px(a), to_px(b)
+        pic.line(x0, y0, x1, y1, c, r)
+
+    def cross(p, c, k=4):
+        x, y = to_px(p)
+        for t in range(-k, k + 1):
+            pic.dot(x + t, y + t, 1, (0, 0, 0))
+            pic.dot(x + t, y - t, 1, (0, 0, 0))
+        for t in range(-k + 1, k):
+            pic.put(x + t, y + t, c)
+            pic.put(x + t, y - t, c)
+
+    for s in d["sites"]:
+        x, y = to_px(s["origin"])
+        rad = s["radius"] / step * scale
+        pic.circle(x, y, rad + 1, (0, 0, 0))
+        pic.circle(x, y, rad, (255, 255, 255))
+        pic.text(x - 5, y - 7, s["site"], (0, 0, 0), 2, outline=(255, 255, 255))
+    for st in d["starts"]:
+        x, y = to_px(st["origin"])
+        pic.dot(x, y, 4, (0, 0, 0))
+        pic.dot(x, y, 3, (255, 255, 255))
+        pic.dot(x, y, 2, TEAM_COLOURS.get(st["team"], (0, 0, 0)))
+    for m in d["markers"]:
+        x, y = to_px(m["origin"])
+        for k in range(4, -1, -1):
+            pic.rect(x - k, y - (4 - k), x + k + 1, y + (4 - k) + 1, (0, 0, 0) if k == 4 else (255, 214, 0))
+        pic.text(x + 7, y - 3, m["label"], (255, 255, 255), outline=(0, 0, 0))
+    r_line = 1 if scale >= 2 else 0
+    if d["gametype"] == "sd":
+        for l in d["cross_front"]["longest"]:
+            seg(l["a"], l["b"], AUDIT_COLOURS["cross"], r_line)
+        for z in d["plant"]:
+            for l in z["longest"]:
+                seg(l["a"], l["b"], AUDIT_COLOURS["plant"], 0)
+            if z.get("far_from"):
+                cross(z["far_from"], AUDIT_COLOURS["far"], 5)
+        for l in d["site_to_site"]["longest"]:
+            seg(l["a"], l["b"], AUDIT_COLOURS["site"], r_line)
+        for l in d["start_areas"]["examples"]:
+            seg(l["a"], l["b"], AUDIT_COLOURS["start"], r_line)
+        for l in d["start_areas"]["spawn"]:
+            seg(l["a"], l["b"], AUDIT_COLOURS["spawn"], r_line + 1)
+        for key, c in (("sprint", "contact_sprint"), ("run", "contact_run")):
+            fc = d["first_contact"].get(key)
+            if fc:
+                seg(fc["attackers"], fc["defenders"], AUDIT_COLOURS[c], r_line)
+                for p in (fc["attackers"], fc["defenders"]):
+                    x, y = to_px(p)
+                    pic.dot(x, y, 3, (0, 0, 0))
+                    pic.dot(x, y, 2, AUDIT_COLOURS[c])
+    for f in d["findings"]:
+        c = AUDIT_COLOURS[f["kind"]]
+        if f["kind"] == "perch" and f.get("marker"):
+            c = (160, 160, 160)
+        seg(f["from"], f["land"], (0, 0, 0), r_line)
+        x, y = to_px(f["land"])
+        if f["kind"] == "escape":
+            cross(f["land"], c, 6)
+        else:
+            pic.dot(x, y, 5, (0, 0, 0))
+            pic.dot(x, y, 4, c)
+    # the legend
+    top = h * scale + 6
+    grey = (230, 230, 230)
+    items = [("contact_run", "first contact running"), ("contact_sprint", "... sprinting"),
+             ("spawn", "spawn sight line"), ("start", "start areas"), ("site", "site to site"),
+             ("plant", "longest into a plant zone"), ("cross", "longest cross-front"),
+             ("perch", "perch"), ("shortcut", "shortcut"), ("escape", "escape")]
+    col = (width - 16) // 4
+    for k, (key, label) in enumerate(items):
+        x = 8 + (k % 4) * col
+        y = top + (k // 4) * 14
+        pic.rect(x, y + 2, x + 14, y + 6, AUDIT_COLOURS[key])
+        pic.text(x + 18, y, label, grey)
+    pic.text(8, top + 44, "floor: pale red attackers first, pale blue defenders first, grey nobody, dark none; "
+             "north up, %d units a pixel" % (step // scale), grey)
+    return pic.png()
+
+
+def audit_findings(out, radiant):
+    """mapcheck's lines for the audit: ERROR and WARN, and the audit's own OK
+    lines; returns the ERROR and WARN counts."""
+    errors = warnings = 0
+    keep = ("movement graph", "perch ")         # the rest of the OK lines are in the report
+    for line in out:
+        m = MAPCHECK_LINE.match(line)
+        if not m:
+            continue
+        level, num, cls, where, msg = m.groups()
+        if level == "OK" and not any(k in msg for k in keep):
+            continue
+        if level == "ERROR":
+            errors += 1
+        elif level == "WARN":
+            warnings += 1
+        say("%s entity %s %s %s: %s" % (level, num, cls, where, msg), LEVELS[level],
+            (int(num), 0) if radiant and level != "OK" and int(num) > 0 else None)
+    return errors, warnings
+
+
+def cmd_audit(args):
+    path = Path(args.map)
+    if not path.is_file() and path.suffix.lower() == ".bsp":
+        raise EnvError("%s does not exist: compile the map first" % path)
+    if not path.is_file():
+        raise EnvError("%s does not exist" % path)
+    ext = path.suffix.lower()
+    if ext in (".map", ".reg"):
+        mapfile, bsp = path, path.with_suffix(".bsp")
+    elif ext == ".bsp":
+        bsp, mapfile = path, path.with_suffix(".map")
+    else:
+        raise EnvError("%s: give a .map or a .bsp" % path)
+    if args.gametype == "arena":
+        gts, how = gametype_list("arena", path)
+        gt = "sd" if "sd" in gts else gts[0]
+    else:
+        gt, how = args.gametype, "asked"
+    image = Path(args.image) if args.image else audit_image_path(bsp)
+    source = mapfile if mapfile.suffix.lower() == ".map" and mapfile.is_file() else None
+    say("== audit %s [%s]%s" % (path, gt, "" if how == "asked" else " (%s)" % how))
+    tmp = None
+    problems = []
+    audited = bsp
+    try:
+        if ext != ".bsp":
+            # A .map: its geometry and full vis compiled in a temporary folder,
+            # always - the sight lines need the PVS a full vis makes (a quick
+            # compile's fast vis lets nearly every pair through); the mapper's
+            # own .bsp is left alone
+            note("auditing a geometry and full-vis compile of %s as it is now, made in a temporary folder (your "
+                 ".bsp is left alone)" % mapfile.name)
+            tmp, audited = scratch_compile(mapfile, "bsp-vis")
+            if audited is None:
+                say("audit: FAIL - the map did not compile (above)", 3)
+                return 1
+        else:
+            problems = bsp_problems(bsp, stale=True)
+            if not bsp_vis_light(bsp)[0]:
+                note("%s has no vis: every pair of spots is traced (minutes on a big map) - compile it with "
+                     "--final, or audit the .map" % bsp.name)
+        for text in problems:
+            say(text, 3)
+        exe = ensure_mapcheck()
+        fd, json_path = tempfile.mkstemp(prefix="peacemap-audit-", suffix=".json")
+        os.close(fd)
+        try:
+            cmd = [str(exe), "--audit", json_path, "--gametype", gt]
+            if source:
+                cmd += ["--map", str(source)]
+            if args.grid:
+                cmd += ["--grid", str(args.grid)]
+            cmd.append(str(audited))
+            started = time.time()
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out = r.stdout.decode("utf-8", "replace").splitlines()
+            if r.returncode not in (0, 1) or not os.path.getsize(json_path):
+                raise EnvError("mapcheck --audit failed (exit %d): %s" % (
+                    r.returncode, r.stderr.decode("utf-8", "replace").strip() or "no output"))
+            radiant = bool(source) and not any("does not match the BSP" in s or "cannot be read" in s for s in out)
+            if not radiant:
+                say(BSP_NUMBERS_NOTE)
+            errors, warnings = audit_findings(out, radiant)
+            with open(json_path, "rb") as fh:
+                d = json.loads(fh.read().decode("utf-8"))
+            if args.json:
+                shutil.copyfile(json_path, args.json)
+        finally:
+            os.unlink(json_path)
+    finally:
+        if tmp:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+    for line in audit_report(d):
+        say(line)
+    data = audit_picture(d)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(data)
+    say("picture: %s" % image)
+    if args.json:
+        say("audit data: %s" % args.json)
+    say("audit took %.1f s" % (time.time() - started))
+    errors += len(problems)
+    if errors:
+        say("audit: FAIL (%d errors, %d warnings)" % (errors, warnings), 3)
+        return 1
+    say("audit: PASS (%d warnings)" % warnings)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # compile
 # ---------------------------------------------------------------------------
 
 COMPILE_STAGES = {
     "bsp-only": [["-meta"]],
+    "bsp-vis": [["-meta"], ["-vis", "-saveprt"]],          # the audit's scratch compile: geometry and the full PVS
     "quick": [["-meta"], ["-vis", "-fast", "-saveprt"], ["-light", "-fast", "-filter"]],
     "final": [["-meta"], ["-vis", "-saveprt"],
               ["-light", "-fast", "-patchshadows", "-samples", "2", "-filter", "-bounce", "2"]],
@@ -4329,6 +4686,16 @@ def main(argv=None):
     p.add_argument("--grid", type=int, choices=[16, 24, 32, 40, 48, 56, 64], metavar="N",
                    help="the graph's cell in units (16 to 64, a multiple of 8; default 32)")
     p.set_defaults(func=cmd_timings)
+
+    p = add("audit", "S&D audit: sight lines, perches, shortcuts and escapes, with a picture", connect=True,
+            gametype=["arena", "sd", "ffa", "tdm"])
+    p.add_argument("map", metavar="MAP|BSP")
+    p.add_argument("--image", metavar="FILE.png",
+                   help="where the overhead picture goes (default: <map>_audit.png beside the BSP)")
+    p.add_argument("--json", metavar="FILE.json", help="also keep the audit's data there")
+    p.add_argument("--grid", type=int, choices=[16, 24, 32, 40, 48, 56, 64], metavar="N",
+                   help="the graph's cell in units (16 to 64, a multiple of 8; default 32)")
+    p.set_defaults(func=cmd_audit)
 
     p = add("test", "copy the map to the homepath and start the game on it", connect=True,
             gametype=["sd", "ffa", "tdm"])

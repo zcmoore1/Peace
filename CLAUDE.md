@@ -2124,7 +2124,9 @@ the G19's tactical knife through the real Pmove: what its clips store (the
 blade on the far side of idle through all of the sprint's three clips and in
 no other, no other joint ever, the entry starting all but on idle's pose
 written the other way, every frame keying the blade into the hand); out of
-the entry (sprint and Y together, the macro's input, or Y half way in) and
+the entry (the public macro's line as the client makes its commands, a frame
+each at its own 57 a second: the sprint, the holster, the stick let go, Y
+back; sprint and Y on one command; or Y half way in) and
 out of the carry (the stick let go, or sprint pressed again), the blade on
 round the tuck's way to the rest of a full turn, half a turn out of the hand
 on the way, the hand home the short way, no command taking it a sixteenth of

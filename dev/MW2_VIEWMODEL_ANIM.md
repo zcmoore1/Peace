@@ -259,12 +259,14 @@ nothing aligns one animation to another.
   `tag_knife` ("MW2's own long way round", below). Out of a sprint clip kept
   through a holster begun in the sprint, the forced idle takes the blade on
   round the way the tuck was taking it, the rest of a full turn, while the
-  hand comes back the short way: measured through the real Pmove at 8ms
-  commands, 343 degrees on the macro's timing (sprint and Y together, the
-  stick let go and Y back 88ms later, the hand 17 degrees into its tuck) over
-  some 500ms and never more than 8.2 degrees a command, 304 out of the
-  entry's middle, 260 out of the carry, the blade half a turn out of the hand
-  on the way. Once the entry has run out under the holster (300ms) nothing is
+  hand comes back the short way: measured through the real Pmove, 354
+  degrees on the public macro's line, a command a frame at its own 57 a
+  second (the gun READY three frames into the entry, the hand 6 degrees into
+  its tuck); and at 8ms commands 343 with a sprint and Y on one command and
+  the stick let go and Y back 80ms later (17 degrees in), 304 out of the
+  entry's middle, 260 out of the carry: over some 500ms, no command taking it
+  a sixteenth of the way round, the blade half a turn out of the hand on the
+  way. Once the entry has run out under the holster (300ms) nothing is
   blended. With the sprint still on at the second Y, with no sprint (the
   drop), in a draw, and where the holster began with the sprint over, the
   blade stays in the hand. A shot takes it straight back. The sprint clips'
@@ -493,10 +495,40 @@ degrees past), so on the far side of idle on every frame. The other is the
 input, as the community's own macro presses it with the pistol out
 (`Tacflip` in the public config `Quikkster/FableAzza`, "MUST BE ON 57 FPS
 CAP"): `+forward; +breath_sprint; weapnext; wait 5; -forward;
--breath_sprint; weapnext`. That is a sprint and a holster on one frame, then
-the sprint ended and Y back five frames later, 88ms: under MW2's code, a
-forced idle out of the sprint entry, kept through a holster begun in the
-sprint. Peace's G19 therefore stores its blade as the plain Desert Eagle
+-breath_sprint; weapnext`. That is a sprint and a holster pressed on one
+frame, then the sprint ended and Y back.
+
+What commands that makes is in MW2's client, read in the executable (the
+function names here are Quake 3's for the same jobs):
+
+- The frame runs the command buffer twice (0x47DF95, and 0x47DFD5 after its
+  second event loop). Before each line, a run that finds `wait`'s count
+  above 0 takes one off it and stops (0x6096E0, 0x6097A2; the count is the
+  command's argument, 0x4969F0): the run that ran the `wait` takes the first
+  one off. Key events are handed out by the event loop (0x43D140, its case
+  1), and the frame cap's wait is a loop around the first one (0x47DD80), so
+  a key pressed while a frame is drawn or the cap waits is run by the next
+  frame's first run, and what follows `wait 5` by the second run two frames
+  later. (A key that falls between a frame's two event loops is run by its
+  second run, and the rest three frames later.)
+- A selection reaches the command a frame after a button pressed with it.
+  The frame's command is built inside the cgame's frame (0x486BE4, through
+  0x4A87C0, to `CL_CreateNewCommands` 0x5A6E30; its `CL_FinishMove`, 0x5A66E0,
+  stamps the weapon from the client's copy, 0xB2F87C), and only after it does
+  that frame hand the cgame's selection (0x863F7C, which is what `weapnext`
+  writes, 0x48BBBE) to the copy (0x486EC4, the call at 0x4EB3B0 to
+  0x4CA5E0).
+
+So the four commands are one a frame: the sprint starts, the holster begins
+(the entry a frame in), the stick is let go, which ends the sprint, and the
+pistol is named again, READY three frames into the entry, 53ms at that cap.
+Under MW2's code that is a forced idle out of the sprint entry, kept through
+a holster begun in the sprint. Peace's client has both orders (they are
+ioquake3's: the buffer twice a frame with the same `wait`, the selection
+handed over in `CG_DrawActiveFrame` after that frame's command), so the same
+line presses the same commands there, and at another frame rate `wait N`
+puts the third command N / 2 frames, rounded down, after the first.
+Peace's G19 therefore stores its blade as the plain Desert Eagle
 stores `tag_knife`, on the far side of idle through its three sprint clips
 and nowhere else, which under MW2's mix turns the blade a full turn on that
 input. It is an inference from another gun's layout and a macro's input, not

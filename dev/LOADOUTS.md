@@ -176,7 +176,8 @@ is the input the tac flip macros press (`+forward; +sprint; weapnext; wait;
 - With the first **Y** inside the sprint's 300ms entry, the second has to
   come before that entry has run out, 300ms after the sprint began; the
   sooner, the more of the turn is left to make (nearly all of it on the
-  macro's 88ms). With the first **Y** in the sprint's carry, the second can
+  macro's line, which has the gun ready 53ms into the sprint). With the
+  first **Y** in the sprint's carry, the second can
   come any time before the G19 is down (449ms), and the blade goes 260
   degrees round.
 - The sprint has to be over at the second **Y** (ease the stick off, press
@@ -196,18 +197,27 @@ To see it with the timing taken out, stand still with a G19 with the
 Tactical Knife out and at rest, and press a key bound like this:
 
 ```
-bind F6 "+forward; +sprint; weapnext; wait 22; -forward; -sprint; weapnext"
+bind F6 "+forward; +sprint; weapnext; wait 12; -forward; -sprint; weapnext"
 ```
 
-A `wait` is 4ms at `com_maxfps 125`, which these numbers are for (the client
-runs its command buffer twice a frame), so `wait 22` is the macro's 88ms.
+That is the community macro's line with its `wait 5` made `wait 12`. The
+client runs its command buffer twice a frame and each run takes one off a
+`wait`, the run that reads it included, and a `weapnext` reaches the game a
+frame after a button pressed with it: so the gun starts down a frame after
+the sprint begins, the stick is let go N / 2 frames (rounded down) after it
+begins, and the gun is ready a frame after that. MW2's client does all of
+that the same way (`dev/MW2_VIEWMODEL_ANIM.md`), so the macro's `wait 5` at
+the 57 frames a second it is written for is the gun ready 53ms into the
+sprint; `wait 12` is that at `com_maxfps 125` (56ms), which these numbers are
+for. With a 57 frame cap, use the macro's own `wait 5`.
+
 From `wait 4` to about `wait 74` the blade flips. With `wait 2` the sprint
 has ended on the command the gun starts down, and from `wait 76` the sprint's
-entry has run out before the second **Y**: neither flips. This line, and the
-same inputs a frame at a time, were run in the real client (a Linux build,
-8ms frames, a state dump and a screenshot a frame): READY on the second
-**Y**'s command, and the blade going round on screen from about 100ms to
-360ms after it.
+entry has run out before the second **Y**: neither flips. This line (with
+`wait 12`, `wait 14` and `wait 22`), and the same inputs a frame at a time,
+were run in the real client (a Linux build, 8ms frames, a state dump and a
+screenshot a frame): READY on the second **Y**'s command, and the blade
+going round on screen over the 400ms after it.
 
 ### G19 Select Fire
 

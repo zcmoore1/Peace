@@ -8,17 +8,29 @@
  * players and corpses, which a map has none of), through the world and the
  * solid movers that sit still at round start, as mapcheck's Trace. Player
  * clip (common/clip, ladderclip) is CONTENTS_PLAYERCLIP and lets it through;
- * common/weapclip is solid and stops it. The points, in units above the feet, from bg_public.h's
- * body: the standing eye BG_EYE_STAND (60) and the crouched eye BG_EYE_CROUCH
- * (40); a standing body's head (its eye, 60), waist (half its height,
- * DEFAULT_HEIGHT - MINS_Z = 70: 35) and chest (half way between, 47.5); a
- * crouched body's head 40, waist 25 (of CROUCH_HEIGHT - MINS_Z = 50) and chest
- * 32.5. A line counts when any eye sees any target point:
- *  - between two spots (first contact, the start areas, site to site, the
- *    cross-front lines): either spot's standing or crouched eye to the other's
- *    standing head, chest or waist (eleven different segments);
- *  - into a plant zone (exposure): the viewer's standing or crouched eye to
- *    a crouched planter's head, chest or waist (six).
+ * common/weapclip is solid and stops it. A line is traced from the eye that
+ * looks to what it looks at (a patch collides one way, and a bullet meets it
+ * so), and one that is clear only through a seam (the shared edge of two
+ * brushes that touch, which a point trace slips through and nobody sees
+ * through) is not clear: it must stay clear moved AUD_SEAM to one side or the
+ * other, and AUD_SEAM up or down (AudClear). The points, in units above the
+ * feet, from bg_public.h's body: the eyes BG_EYE_STAND (60), BG_EYE_CROUCH (40)
+ * and BG_EYE_PRONE (11); and the body a bullet hits, the box (BG_PlayerBox:
+ * PLAYER_WIDTH each way, up to DEFAULT_HEIGHT - MINS_Z = 70 standing and
+ * CROUCH_HEIGHT - MINS_Z = 50 crouched, BG_HIT_HEAD_ALLOWANCE above the eye),
+ * at eleven points inside it: up its middle its top less a unit (69, 49), the
+ * eye (60, 40), the chest (half way between the eye and the waist: 47.5,
+ * 32.5), the waist (half the height: 35, 25) and the knee (a quarter: 17.5,
+ * 12.5); and at the top, the chest and the knee its two vertical edges
+ * farthest left and right of the line as the viewer sees it (the box is axis
+ * aligned, so seen along a diagonal they are its corners), PLAYER_WIDTH - 1
+ * out each way. A line counts when any eye sees any of those points:
+ *  - between two spots (first contact, the start areas, the starts, site to
+ *    site, the cross-front lines): either spot's three eyes to the other's
+ *    standing body (66 segments; a crouched body is inside the standing box);
+ *  - into a plant zone (exposure): the viewer's three eyes to a crouched
+ *    planter's body (33).
+ * A prone body (MW2's, longer than the box) is not a target.
  * The spots are navgraph.c's floor spots (one per floor height and grid
  * cell, at a standing player's origin), reached from a start by either side.
  * Pair work (the cross-front lines, the longest lines into a plant zone)
@@ -27,21 +39,27 @@
  * jamb, a corner peek) can be missed there. First contact, the start areas and
  * the plant zones use every spot (plant zones: every AUD_PLANT_STEP units).
  * Pairs the map's PVS says cannot see each other are not traced (CM_ClusterPVS
- * of every point's cluster, both ways; q3map2's vis is conservative): a BSP
- * compiled without vis has no PVS, and every pair is traced.
+ * of every cluster the body's box touches, eyes and sides included, both
+ * ways; q3map2's vis is conservative): a BSP compiled without vis has no PVS
+ * (or one cluster), and every pair is traced.
  *
  * Perches, shortcuts and escapes (AudJumps): from the reached floor at every
  * edge (the floor ends within AUD_EDGE_PROBE ahead) and in front of every
- * rise (unreached floor up to the highest jump above, AUD_UP_CELLS away), the
- * real Pmove runs, holds forward at a target and jumps at every command
- * length of audRates (velocity is rounded every command, so how high and far
- * a jump goes depends on the command's length): running and sprinting with
- * the meter full, pressed on the last command on the floor (or the first
- * against a face) and 1 to 4 commands before it, running off without a jump,
- * air-steered at the target or not, and a standing jump. Where it comes to
- * rest decides:
+ * rise (unreached floor up to the highest jump above, AUD_UP_CELLS away, or
+ * farther across a gap from an edge), the real Pmove runs, holds forward at a
+ * target and jumps at every command length of audRates (velocity is rounded
+ * every command, so how high and far a jump goes depends on the command's
+ * length): running and sprinting with the meter full, pressed on the last
+ * command on the floor (or the first against a face) and 1 to AUD_EARLY
+ * commands before it, running off without a jump; the press at the edge and
+ * the run off held straight in the air, air-steered at the target, or
+ * air-strafed (the view AUD_STRAFE_DEG left or right of the velocity: the
+ * Quake 2 air accelerate gains speed, a strafe jump); and a standing jump.
+ * Where it comes to rest decides (a box resting where the grid has no spot is
+ * walked out with the real Pmove to find the floor it is on, AudWalkOut):
  *  - PERCH: on floor no side reaches in the graph (WARN), unless an info_null
- *    targetname perch_<label> marks it within AUD_PERCH_MARK of the landing;
+ *    targetname perch_<label> stands on that floor (or, off the grid, within
+ *    AUD_PERCH_MARK of the landing): then it is listed as intended;
  *  - SHORTCUT: on reached floor at least AUD_SHORTCUT_MS sooner than the
  *    graph's own best way from the take-off spot (WARN);
  *  - ESCAPE: outside the play space (ERROR): its eye outside the sealed map;
@@ -61,61 +79,118 @@
 #define AUD_MARKER_NEAR     64.0f   /* a timing marker's neighbourhood: spots this near on its floor */
 #define AUD_FAR_WATCH       1200.0f /* a plant zone watched from afar: from this far from the site ... */
 #define AUD_WATCH_SHARE     0.25f   /* ... at least this share of its plant spots in sight */
-#define AUD_MAX_CL          6       /* the six points' clusters */
+#define AUD_MAX_CL          16      /* clusters a body's box touches (more: the spot is never culled) */
+#define AUD_MAX_LEAVES      64      /* ... from this many leaves */
+#define AUD_SEAM            0.5f    /* a clear line must stay clear moved this far (AudClear) */
 #define AUD_SPRINT_LABELS   16      /* sprint labels kept a spot (time, meter) */
 #define AUD_SPRINT_SLACK    100.0f  /* ... one with at most this much more meter left and no sooner is not kept */
 
-/* the body's points, in units above the feet (filled from bg_public.h) */
-#define AUD_STAND_HEAD      0
-#define AUD_STAND_CHEST     1
-#define AUD_STAND_WAIST     2
-#define AUD_CROUCH_HEAD     3
-#define AUD_CROUCH_CHEST    4
-#define AUD_CROUCH_WAIST    5
-static float audH[AUD_MAX_CL];
-static const char *audPointNames[AUD_MAX_CL] = {
-	"standing eye/head", "standing chest", "standing waist", "crouched eye/head", "crouched chest", "crouched waist"
-};
+/* the eyes, in units above the feet (filled from bg_public.h) */
+#define AUD_EYE_STAND       0
+#define AUD_EYE_CROUCH      1
+#define AUD_EYE_PRONE       2
+#define AUD_EYES            3
+/* the body's points: heights above the feet up its middle, and its two
+ * edges as seen (left and right of the line) at three of those heights */
+#define AUD_TOP             0
+#define AUD_HEAD            1
+#define AUD_CHEST           2
+#define AUD_WAIST           3
+#define AUD_KNEE            4
+#define AUD_HEIGHTS         5
+#define AUD_POINTS          ( AUD_HEIGHTS + 6 )
+#define AUD_STANDING_BODY   0
+#define AUD_CROUCHED_BODY   1
+static float audEye[AUD_EYES], audBodyH[2][AUD_HEIGHTS], audSide, audLow, audHigh;
+static const char *audEyeNames[AUD_EYES] = { "standing", "crouched", "prone" };
+static const char *audPointNames[AUD_HEIGHTS] = { "top", "eye", "chest", "waist", "knee" };
+/* each point: its height and side (1 the left edge, -1 the right, 0 the
+ * middle), the likeliest first */
+static const int audPointHeight[AUD_POINTS] = { AUD_HEAD, AUD_CHEST, AUD_TOP, AUD_WAIST, AUD_CHEST, AUD_CHEST, AUD_TOP,
+	AUD_TOP, AUD_KNEE, AUD_KNEE, AUD_KNEE };
+static const int audPointSide[AUD_POINTS] = { 0, 0, 0, 0, 1, -1, 1, -1, 0, 1, -1 };
 
 typedef struct {
 	vec3_t at;		/* the standing player's origin */
 	int node;		/* the graph spot, or -1 */
 	int numCl;
 	int cl[AUD_MAX_CL];
-	qboolean noCull;	/* a point outside every cluster: always traced */
+	qboolean noCull;	/* an eye outside every cluster, or too many clusters: always traced */
 } audSpot_t;
 
 static qboolean audCull;	/* the BSP has a PVS */
-static int audTraces, audPairs, audPvsPairs;
+static double audTraces, audPairs, audPvsPairs;	/* counts: past an int's range at --grid 16 on a big map */
 
 static void AudBody( void ) {
-	float stand = (float)( DEFAULT_HEIGHT - MINS_Z ), crouch = (float)( CROUCH_HEIGHT - MINS_Z );
-	audH[AUD_STAND_HEAD] = (float)BG_EYE_STAND;
-	audH[AUD_STAND_WAIST] = stand * 0.5f;
-	audH[AUD_STAND_CHEST] = ( audH[AUD_STAND_HEAD] + audH[AUD_STAND_WAIST] ) * 0.5f;
-	audH[AUD_CROUCH_HEAD] = (float)BG_EYE_CROUCH;
-	audH[AUD_CROUCH_WAIST] = crouch * 0.5f;
-	audH[AUD_CROUCH_CHEST] = ( audH[AUD_CROUCH_HEAD] + audH[AUD_CROUCH_WAIST] ) * 0.5f;
+	float top[2], eye[2];
+	int b;
+	top[AUD_STANDING_BODY] = (float)( DEFAULT_HEIGHT - MINS_Z );
+	top[AUD_CROUCHED_BODY] = (float)( CROUCH_HEIGHT - MINS_Z );
+	eye[AUD_STANDING_BODY] = (float)BG_EYE_STAND;
+	eye[AUD_CROUCHED_BODY] = (float)BG_EYE_CROUCH;
+	audEye[AUD_EYE_STAND] = (float)BG_EYE_STAND;
+	audEye[AUD_EYE_CROUCH] = (float)BG_EYE_CROUCH;
+	audEye[AUD_EYE_PRONE] = (float)BG_EYE_PRONE;
+	for ( b = 0; b < 2; b++ ) {
+		audBodyH[b][AUD_TOP] = top[b] - 1;
+		audBodyH[b][AUD_HEAD] = eye[b];
+		audBodyH[b][AUD_WAIST] = top[b] * 0.5f;
+		audBodyH[b][AUD_CHEST] = ( eye[b] + audBodyH[b][AUD_WAIST] ) * 0.5f;
+		audBodyH[b][AUD_KNEE] = top[b] * 0.25f;
+	}
+	audSide = (float)( PLAYER_WIDTH - 1 );
+	audLow = audEye[AUD_EYE_PRONE] < audBodyH[AUD_CROUCHED_BODY][AUD_KNEE] ? audEye[AUD_EYE_PRONE] :
+		audBodyH[AUD_CROUCHED_BODY][AUD_KNEE];
+	audHigh = audBodyH[AUD_STANDING_BODY][AUD_TOP];
 }
 
-static void AudPoint( const audSpot_t *s, int h, vec3_t p ) {
+static void AudEyePoint( const audSpot_t *s, int e, vec3_t p ) {
 	VectorCopy( s->at, p );
-	p[2] += MINS_Z + audH[h];
+	p[2] += MINS_Z + audEye[e];
+}
+
+/* Point k (audPointHeight, audPointSide) of a body (standing or crouched) at
+ * a spot, as a viewer whose eye is at from sees it. An edge is the box's
+ * vertical edge farthest to the left or the right of the horizontal line from
+ * the eye (the box is axis aligned: seen along a diagonal its corners stick
+ * out farthest), a unit inside the box */
+static void AudBodyPoint( const audSpot_t *s, int body, int k, const vec3_t from, vec3_t p ) {
+	VectorCopy( s->at, p );
+	p[2] += MINS_Z + audBodyH[body][audPointHeight[k]];
+	if ( audPointSide[k] ) {
+		float dx = s->at[0] - from[0], dy = s->at[1] - from[1], nx, ny;
+		if ( dx == 0 && dy == 0 ) dx = 1;
+		nx = -dy * audPointSide[k];	/* the side's way, across the line */
+		ny = dx * audPointSide[k];
+		p[0] += nx > 0 ? audSide : nx < 0 ? -audSide : 0;
+		p[1] += ny > 0 ? audSide : ny < 0 ? -audSide : 0;
+	}
 }
 
 static void AudSpotInit( audSpot_t *s, const vec3_t at, int node ) {
-	int h, k, c;
-	vec3_t p;
+	int e, k, c, i, n, last, leaves[AUD_MAX_LEAVES];
+	vec3_t p, lo, hi;
 	VectorCopy( at, s->at );
 	s->node = node;
 	s->numCl = 0;
 	s->noCull = qfalse;
-	for ( h = 0; h < AUD_MAX_CL; h++ ) {
-		AudPoint( s, h, p );
-		c = CM_LeafCluster( CM_PointLeafnum( p ) );
-		if ( c < 0 ) { s->noCull = qtrue; continue; }
+	/* an eye in no cluster (out of the sealed map): never culled */
+	for ( e = 0; e < AUD_EYES; e++ ) {
+		AudEyePoint( s, e, p );
+		if ( CM_LeafCluster( CM_PointLeafnum( p ) ) < 0 ) s->noCull = qtrue;
+	}
+	/* every cluster the body's box touches, where any of its points can be */
+	VectorSet( lo, at[0] - audSide, at[1] - audSide, at[2] + MINS_Z + audLow );
+	VectorSet( hi, at[0] + audSide, at[1] + audSide, at[2] + MINS_Z + audHigh );
+	n = CM_BoxLeafnums( lo, hi, leaves, AUD_MAX_LEAVES, &last );
+	if ( n >= AUD_MAX_LEAVES ) s->noCull = qtrue;
+	for ( i = 0; i < n && !s->noCull; i++ ) {
+		c = CM_LeafCluster( leaves[i] );
+		if ( c < 0 ) continue;
 		for ( k = 0; k < s->numCl; k++ ) if ( s->cl[k] == c ) break;
-		if ( k == s->numCl ) s->cl[s->numCl++] = c;
+		if ( k < s->numCl ) continue;
+		if ( s->numCl == AUD_MAX_CL ) { s->noCull = qtrue; break; }
+		s->cl[s->numCl++] = c;
 	}
 }
 
@@ -134,53 +209,77 @@ static qboolean AudPvs( const audSpot_t *a, const audSpot_t *b ) {
 	return qfalse;
 }
 
-/* A clear line for a bullet (MASK_SHOT) from p to q */
-static qboolean AudClear( const vec3_t p, const vec3_t q ) {
+static qboolean AudTraceClear( const vec3_t p, const vec3_t q ) {
 	trace_t tr;
 	audTraces++;
 	Trace( &tr, p, NULL, NULL, q, ENTITYNUM_NONE, MASK_SHOT );
 	return !tr.startsolid && !tr.allsolid && tr.fraction == 1.0f;
 }
 
-static qboolean AudSegment( const audSpot_t *a, int ha, const audSpot_t *b, int hb ) {
-	vec3_t p, q;
-	AudPoint( a, ha, p );
-	AudPoint( b, hb, q );
-	return AudClear( p, q );
-}
-
-/* Two spots see each other: either one's standing or crouched eye sees the
- * other's standing head, chest or waist (the eleven different segments, the
- * two standing eyes' first) */
-static const int audGeneral[11][2] = {
-	{ AUD_STAND_HEAD, AUD_STAND_HEAD }, { AUD_STAND_HEAD, AUD_STAND_CHEST }, { AUD_STAND_CHEST, AUD_STAND_HEAD },
-	{ AUD_STAND_HEAD, AUD_STAND_WAIST }, { AUD_STAND_WAIST, AUD_STAND_HEAD }, { AUD_CROUCH_HEAD, AUD_STAND_HEAD },
-	{ AUD_STAND_HEAD, AUD_CROUCH_HEAD }, { AUD_CROUCH_HEAD, AUD_STAND_CHEST }, { AUD_STAND_CHEST, AUD_CROUCH_HEAD },
-	{ AUD_CROUCH_HEAD, AUD_STAND_WAIST }, { AUD_STAND_WAIST, AUD_CROUCH_HEAD }
-};
-
-static qboolean AudSees( const audSpot_t *a, const audSpot_t *b ) {
-	int k;
-	audPairs++;
-	if ( !AudPvs( a, b ) ) return qfalse;
-	audPvsPairs++;
-	for ( k = 0; k < 11; k++ ) if ( AudSegment( a, audGeneral[k][0], b, audGeneral[k][1] ) ) return qtrue;
+/* the line moved off either way: clear one way or the other */
+static qboolean AudShiftedClear( const vec3_t p, const vec3_t q, const vec3_t off ) {
+	vec3_t a, b;
+	int s;
+	for ( s = -1; s <= 1; s += 2 ) {
+		VectorMA( p, (float)s, off, a );
+		VectorMA( q, (float)s, off, b );
+		if ( AudTraceClear( a, b ) ) return qtrue;
+	}
 	return qfalse;
 }
 
-/* A viewer sees a crouched planter: the viewer's standing or crouched eye to
- * the planter's crouched head, chest or waist */
-static const int audPlant[6][2] = {
-	{ AUD_STAND_HEAD, AUD_CROUCH_HEAD }, { AUD_STAND_HEAD, AUD_CROUCH_CHEST }, { AUD_STAND_HEAD, AUD_CROUCH_WAIST },
-	{ AUD_CROUCH_HEAD, AUD_CROUCH_HEAD }, { AUD_CROUCH_HEAD, AUD_CROUCH_CHEST }, { AUD_CROUCH_HEAD, AUD_CROUCH_WAIST }
-};
+/* A clear line for a bullet (MASK_SHOT) from p to q. A point trace slips
+ * through the shared edge of two brushes that touch (the grid's spots line up
+ * with brush corners, so a diagonal can run exactly through one), so a clear
+ * line must stay clear moved AUD_SEAM to one side or the other and AUD_SEAM up
+ * or down: a line past a corner or just over a cover top stays clear, one
+ * through a seam does not */
+static qboolean AudClear( const vec3_t p, const vec3_t q ) {
+	vec3_t d, side, up;
+	if ( !AudTraceClear( p, q ) ) return qfalse;
+	VectorSubtract( q, p, d );
+	VectorSet( side, -d[1], d[0], 0 );
+	if ( VectorNormalize( side ) < 0.001f ) VectorSet( side, 1, 0, 0 );
+	CrossProduct( d, side, up );
+	if ( VectorNormalize( up ) < 0.001f ) VectorSet( up, 0, 0, 1 );
+	VectorScale( side, AUD_SEAM, side );
+	VectorScale( up, AUD_SEAM, up );
+	return AudShiftedClear( p, q, side ) && AudShiftedClear( p, q, up );
+}
 
+/* v's eye e sees point k of t's body (standing or crouched), traced from the eye */
+static qboolean AudSegment( const audSpot_t *v, int e, const audSpot_t *t, int body, int k ) {
+	vec3_t p, q;
+	AudEyePoint( v, e, p );
+	AudBodyPoint( t, body, k, p, q );
+	return AudClear( p, q );
+}
+
+/* Two spots see each other: either one's eyes see the other's standing body
+ * (each eye and point both ways, the likeliest first) */
+static qboolean AudSees( const audSpot_t *a, const audSpot_t *b ) {
+	int e, k;
+	audPairs++;
+	if ( !AudPvs( a, b ) ) return qfalse;
+	audPvsPairs++;
+	for ( e = 0; e < AUD_EYES; e++ ) {
+		for ( k = 0; k < AUD_POINTS; k++ ) {
+			if ( AudSegment( a, e, b, AUD_STANDING_BODY, k ) ) return qtrue;
+			if ( AudSegment( b, e, a, AUD_STANDING_BODY, k ) ) return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/* A viewer sees a crouched planter: the viewer's eyes to the planter's body */
 static qboolean AudSeesPlanter( const audSpot_t *viewer, const audSpot_t *planter ) {
-	int k;
+	int e, k;
 	audPairs++;
 	if ( !AudPvs( viewer, planter ) ) return qfalse;
 	audPvsPairs++;
-	for ( k = 0; k < 6; k++ ) if ( AudSegment( viewer, audPlant[k][0], planter, audPlant[k][1] ) ) return qtrue;
+	for ( e = 0; e < AUD_EYES; e++ ) {
+		for ( k = 0; k < AUD_POINTS; k++ ) if ( AudSegment( viewer, e, planter, AUD_CROUCHED_BODY, k ) ) return qtrue;
+	}
 	return qfalse;
 }
 
@@ -317,6 +416,7 @@ static void AudSprintDijkstra( const int *src, int numSrc, float *best ) {
 typedef struct {
 	const char *name;
 	int pool;
+	int starts;		/* its starts on the graph's floor */
 	float *run;		/* arrival running, every spot (navgraph's Dijkstra) */
 	float *sprint;	/* ... sprinting (AudSprintDijkstra) */
 } audTeam_t;
@@ -327,16 +427,23 @@ static audSpot_t *audNodes;		/* a spot per graph node */
 static char *audReached;		/* a side gets there */
 static int audCoarse;			/* pair work: every audCoarse-th cell each way */
 
+/* A side's arrival at a spot, running, or -1 */
+static float AudTime( int team, int node ) {
+	if ( team >= audNumTeams || node < 0 || audTeams[team].run[node] >= NAV_INF ) return -1;
+	return audTeams[team].run[node];
+}
+
 typedef struct {
 	vec3_t a, b;		/* the standing origins */
-	float ta, tb;		/* the two sides' times there (-1: none) */
+	float ta[AUD_MAX_TEAMS], tb[AUD_MAX_TEAMS];	/* each side's time at a and at b, running (-1: none) */
 	float len;
 } audLine_t;
 
 typedef struct { audLine_t *l; int num, max; } audLines_t;
 
-static void AudAddLine( audLines_t *ls, const audSpot_t *a, const audSpot_t *b, float ta, float tb ) {
+static void AudAddLine( audLines_t *ls, const audSpot_t *a, const audSpot_t *b ) {
 	audLine_t *l;
+	int t;
 	if ( ls->num == ls->max ) {
 		ls->max = ls->max ? ls->max * 2 : 64;
 		ls->l = realloc( ls->l, ls->max * sizeof( *ls->l ) );
@@ -344,8 +451,10 @@ static void AudAddLine( audLines_t *ls, const audSpot_t *a, const audSpot_t *b, 
 	l = &ls->l[ls->num++];
 	VectorCopy( a->at, l->a );
 	VectorCopy( b->at, l->b );
-	l->ta = ta;
-	l->tb = tb;
+	for ( t = 0; t < AUD_MAX_TEAMS; t++ ) {
+		l->ta[t] = AudTime( t, a->node );
+		l->tb[t] = AudTime( t, b->node );
+	}
 	l->len = Distance( a->at, b->at );
 }
 
@@ -362,7 +471,8 @@ static int QDECL AudLongestFirst( const void *x, const void *y ) {
 
 static int QDECL AudEarliestFirst( const void *x, const void *y ) {
 	const audLine_t *a = x, *b = y;
-	float ka = a->ta > a->tb ? a->ta : a->tb, kb = b->ta > b->tb ? b->ta : b->tb;
+	/* the later of the attackers' time at a and the defenders' at b */
+	float ka = a->ta[0] > a->tb[1] ? a->ta[0] : a->tb[1], kb = b->ta[0] > b->tb[1] ? b->ta[0] : b->tb[1];
 	if ( ka != kb ) return ka < kb ? -1 : 1;
 	return AudLongestFirst( x, y );
 }
@@ -421,7 +531,7 @@ static int AudGridCoarse( int n ) {
 
 /* --- first contact ------------------------------------------------------------- */
 
-typedef struct { int found; int a, b; float ta, tb; int pairs; } audContact_t;
+typedef struct { int found; int a, b; float ta, tb; double pairs; } audContact_t;
 
 static const float *audKey;
 static int QDECL AudByKey( const void *x, const void *y ) {
@@ -546,11 +656,6 @@ static int AudExposure( const audSet_t *viewers, const audSpot_t *planters, int 
 		if ( v < viewers->num ) seen++;
 	}
 	return seen;
-}
-
-static float AudTime( int team, int node ) {
-	if ( team >= audNumTeams || node < 0 || audTeams[team].run[node] >= NAV_INF ) return -1;
-	return audTeams[team].run[node];
 }
 
 /* --- jumps: perches, shortcuts, escapes --------------------------------------- */
@@ -686,7 +791,8 @@ static void AudOutside( void ) {
 		if ( !reached[c] || navNodes[n].at[2] > ref[c] ) ref[c] = navNodes[n].at[2];
 		reached[c] = 1;
 	}
-	/* each cell's level: the nearest reached floor's (breadth first) */
+	/* each cell's level: the nearest reached floor's, the lowest of those as
+	 * near (breadth first; seen is the distance in cells, plus one) */
 	for ( c = 0; c < numCells; c++ ) if ( reached[c] ) { seen[c] = 1; queue[tail++] = c; }
 	head = 0;
 	while ( head < tail ) {
@@ -695,8 +801,13 @@ static void AudOutside( void ) {
 			int x = cx + d4[k][0], y = cy + d4[k][1], m;
 			if ( x < 0 || y < 0 || x >= cellW || y >= cellH ) continue;
 			m = y * cellW + x;
-			if ( seen[m] ) continue;
-			seen[m] = 1;
+			if ( seen[m] ) {
+				/* the lowest of the reached floors as near: a ledge under a
+				 * roof's edge takes the ground's level, not the roof's */
+				if ( seen[m] == seen[cur] + 1 && ref[cur] < ref[m] ) ref[m] = ref[cur];
+				continue;
+			}
+			seen[m] = seen[cur] + 1;
 			ref[m] = ref[cur];
 			queue[tail++] = m;
 		}
@@ -835,10 +946,13 @@ static void AudLoad( const audState_t *s ) { ps = s->ps; move = s->move; pm = &m
 #define AUD_RUNOFF  (-1)    /* how: ran off the edge, no jump */
 #define AUD_STANDING 100    /* how: a standing jump from the spot */
 
+#define AUD_STRAFE_DEG 55.0f	/* air-strafed: the view held this far off the velocity (PM_AirMove's gain) */
+
 typedef struct {
 	int from, aim;		/* the take-off spot and the spot aimed at */
 	float yaw;
 	int msec, speed, how, steered;
+	int strafe;			/* air-strafed: the view AUD_STRAFE_DEG left (1) or right (-1) of the velocity, or 0 */
 	int startMs;		/* commands run before this branch's own, in ms */
 } audTry_t;
 
@@ -848,7 +962,7 @@ typedef struct {
 static const char *audFindNames[3] = { "perch", "shortcut", "escape" };
 
 typedef struct {
-	int kind, key, count, rateMask, speedMask, landNode, marker;
+	int kind, key, key2, count, rateMask, speedMask, landNode, marker;
 	audTry_t ex;		/* the example */
 	vec3_t from, land, lo, hi;
 	float saved;		/* a shortcut: the time saved (at least, when beyond the graph's look) */
@@ -869,22 +983,26 @@ static int AudRateIndex( int msec ) {
 }
 
 /* the example a finding shows: the longest command first (the commonest
- * frame rates), running before sprinting before standing, unsteered, the
- * press nearest the edge, then the take-off spot */
+ * frame rates), running before sprinting before standing, unsteered and not
+ * air-strafed, the press nearest the edge, then the take-off spot */
 static int AudBetter( const audTry_t *a, const audTry_t *b ) {
 	if ( a->msec != b->msec ) return a->msec > b->msec;
 	if ( a->speed != b->speed ) return a->speed < b->speed;
+	if ( !a->strafe != !b->strafe ) return !a->strafe;
 	if ( a->steered != b->steered ) return a->steered < b->steered;
 	if ( a->how != b->how ) return a->how < b->how;
 	if ( a->from != b->from ) return a->from < b->from;
 	return a->aim < b->aim;
 }
 
-static void AudRecord( int kind, int key, const audTry_t *t, const vec3_t land, int landNode, float saved, int atLeast,
-		const char *why ) {
+/* kind, and the key (key2 too) it is grouped by */
+static void AudRecord( int kind, int key, int key2, const audTry_t *t, const vec3_t land, int landNode, float saved,
+		int atLeast, const char *why ) {
 	audFind_t *f;
 	int i, k;
-	for ( i = 0; i < audNumFinds; i++ ) if ( audFinds[i].kind == kind && audFinds[i].key == key ) break;
+	for ( i = 0; i < audNumFinds; i++ ) {
+		if ( audFinds[i].kind == kind && audFinds[i].key == key && audFinds[i].key2 == key2 ) break;
+	}
 	if ( i == audNumFinds ) {
 		if ( audNumFinds == audMaxFinds ) {
 			audMaxFinds = audMaxFinds ? audMaxFinds * 2 : 32;
@@ -894,6 +1012,7 @@ static void AudRecord( int kind, int key, const audTry_t *t, const vec3_t land, 
 		memset( f, 0, sizeof( *f ) );
 		f->kind = kind;
 		f->key = key;
+		f->key2 = key2;
 		f->marker = -1;
 		VectorCopy( land, f->lo );
 		VectorCopy( land, f->hi );
@@ -976,38 +1095,107 @@ static int AudBlockKey( const vec3_t at ) {
 		1024 * FloorDiv( (int)floor( at[1] ), 128 ) + 512 + 512 * 1024;
 }
 
+/* A landing where the column grid has no spot (a stair's step too shallow
+ * for a box between the next step and a wall, a strip as wide as the box):
+ * the real Pmove walks from it AUD_WALK_WAYS ways for up to AUD_WALK_MS each,
+ * the box sliding along what it meets; it stands on reached floor when a walk
+ * comes onto a reached spot with no drop of more than a step on the way (so
+ * it walks back as well). The spot, and how long the walk took, or -1. One
+ * walk a column and height (audWalkMemo). */
+#define AUD_WALK_WAYS 8
+#define AUD_WALK_MS   3000
+typedef struct { long long key; int node; float ms; } audWalkMemo_t;
+static audWalkMemo_t *audWalkMemo;
+static int audWalkMemoSize, audWalkMemoUsed, audWalks;
+
+static audWalkMemo_t *AudWalkSlot( long long key ) {
+	unsigned h = (unsigned)( ( (unsigned long long)key * 0x9E3779B97F4A7C15ULL ) >> 40 ) & (unsigned)( audWalkMemoSize - 1 );
+	while ( audWalkMemo[h].key != -1 && audWalkMemo[h].key != key ) h = ( h + 1 ) & (unsigned)( audWalkMemoSize - 1 );
+	return &audWalkMemo[h];
+}
+
+static int AudWalkOut( const vec3_t at, float *walkMs ) {
+	int w, ms, node, col, i;
+	long long key;
+	audWalkMemo_t *m;
+	float groundZ;
+	col = ( FloorDiv( (int)floor( at[1] ), NAV_SUB ) - colY0 ) * colW + FloorDiv( (int)floor( at[0] ), NAV_SUB ) - colX0;
+	key = (long long)col * 262144 + (long long)( (int)floor( at[2] ) + 131072 );
+	if ( 2 * ( audWalkMemoUsed + 1 ) > audWalkMemoSize ) {	/* grow: at most half full */
+		audWalkMemo_t *old = audWalkMemo;
+		int oldSize = audWalkMemoSize;
+		audWalkMemoSize = audWalkMemoSize ? audWalkMemoSize * 2 : 1024;
+		audWalkMemo = malloc( audWalkMemoSize * sizeof( *audWalkMemo ) );
+		for ( i = 0; i < audWalkMemoSize; i++ ) audWalkMemo[i].key = -1;
+		for ( i = 0; i < oldSize; i++ ) if ( old[i].key != -1 ) *AudWalkSlot( old[i].key ) = old[i];
+		free( old );
+	}
+	m = AudWalkSlot( key );
+	if ( m->key == key ) { *walkMs = m->ms; return m->node; }
+	m->key = key;
+	m->node = -1;
+	m->ms = 0;
+	audWalkMemoUsed++;
+	audWalks++;
+	for ( w = 0; w < AUD_WALK_WAYS && m->node < 0; w++ ) {
+		float yaw = 360.0f * w / AUD_WALK_WAYS;
+		Reset( at );
+		ps.groundEntityNum = ENTITYNUM_WORLD;
+		groundZ = at[2];
+		for ( ms = MC_MSEC; ms <= AUD_WALK_MS; ms += MC_MSEC ) {
+			AudCmd( yaw, 127, 0, 0 );
+			AudStep( MC_MSEC );
+			if ( OnLadder() ) break;
+			if ( !Grounded() ) continue;
+			if ( groundZ - ps.origin[2] > STEPSIZE ) break;	/* it dropped */
+			groundZ = ps.origin[2];
+			node = AudLandingNode( ps.origin );
+			if ( node >= 0 && audReached[node] ) {
+				m->node = node;
+				m->ms = (float)ms;
+				break;
+			}
+		}
+	}
+	*walkMs = m->ms;
+	return m->node;
+}
+
 /* Where the run came down: classified and recorded */
 static void AudClassify( const audTry_t *t, const vec3_t at, int landMs ) {
 	int node = AudLandingNode( at ), key;
 	const char *why;
-	float graph, saved;
-	qboolean unreached = node < 0 || !audReached[node];
+	float graph, saved, walkMs = 0;
+	qboolean unreached;
 	audRuns++;
+	if ( node < 0 ) node = AudWalkOut( at, &walkMs );	/* floor the grid has no spot for */
+	unreached = node < 0 || !audReached[node];
 	/* the landing area: the floor's region, else its square */
 	key = node >= 0 && audRegion[node] >= 0 ? audRegion[node] : -1 - AudBlockKey( at );
 	why = AudEscape( at, unreached );
 	if ( why ) {
-		AudRecord( AUD_ESCAPE, key, t, at, node, 0, 0, why );
+		AudRecord( AUD_ESCAPE, key, 0, t, at, node, 0, 0, why );
 		return;
 	}
 	if ( unreached ) {
-		AudRecord( AUD_PERCH, key, t, at, node, 0, 0, NULL );
+		AudRecord( AUD_PERCH, key, 0, t, at, node, 0, 0, NULL );
 		return;
 	}
 	/* reached floor: much sooner than the graph's own way from the take-off? */
 	graph = t->speed == AUD_SPRINT ? audLocalSprint[node] : audLocal[node];
 	if ( graph >= NAV_INF ) graph = audLocalCut;
-	saved = graph - landMs;
+	saved = graph - landMs - walkMs;
 	if ( saved < AUD_SHORTCUT_MS ) return;
-	key = ( audLevel[node] >= 0 ? audLevel[node] : node ) * navGridNodes +
-		( audRegion[t->from] >= 0 ? audRegion[t->from] : t->from );
-	AudRecord( AUD_SHORTCUT, key, t, at, node, saved, graph >= audLocalCut, NULL );
+	/* grouped by the level floor it lands on and the region it leaves */
+	AudRecord( AUD_SHORTCUT, audLevel[node] >= 0 ? audLevel[node] : node, audRegion[t->from] >= 0 ? audRegion[t->from] :
+		t->from, t, at, node, saved, graph >= audLocalCut, NULL );
 }
 
 /* The rest of a run from the state it is in (its jump pressed, or running
- * off): forward held (at the aim while in the air when steered) until it
- * comes down, then back held, as a player stops on a perch, until it stands
- * still. qfalse: it never came down, grabbed a ladder, or fell back below
+ * off): forward held (at the aim while in the air when steered; air-strafed,
+ * with the view AUD_STRAFE_DEG off the velocity, PM_AirMove's Quake 2
+ * accelerate gaining speed, as a strafe jump does) until it comes down, then
+ * back held, as a player stops on a perch, until it stands still. qfalse: it never came down, grabbed a ladder, or fell back below
  * floor it meant to jump onto (upLimit). */
 static qboolean AudFly( const audTry_t *t, const float *steer, float upLimit, vec3_t at, int *landMs ) {
 	int ms = t->startMs, elapsed;
@@ -1015,7 +1203,9 @@ static qboolean AudFly( const audTry_t *t, const float *steer, float upLimit, ve
 	float yaw = t->yaw;
 	for ( elapsed = 0; elapsed < AUD_MAX_AIR_MS; elapsed += t->msec ) {
 		float y = yaw;
-		if ( steer && !Grounded() && ( steer[0] != ps.origin[0] || steer[1] != ps.origin[1] ) ) {
+		if ( t->strafe && !Grounded() && ( ps.velocity[0] != 0 || ps.velocity[1] != 0 ) ) {
+			y = (float)( atan2( ps.velocity[1], ps.velocity[0] ) * ( 180.0 / M_PI ) ) + t->strafe * AUD_STRAFE_DEG;
+		} else if ( steer && !Grounded() && ( steer[0] != ps.origin[0] || steer[1] != ps.origin[1] ) ) {
 			y = (float)( atan2( steer[1] - ps.origin[1], steer[0] - ps.origin[0] ) * ( 180.0 / M_PI ) );
 		}
 		AudCmd( y, 127, 0, 0 );
@@ -1055,15 +1245,21 @@ static void AudBranch( audTry_t *t, const float *steer, float upLimit ) {
  * (pressed on the run's first command, the meter full), pressed 0 to
  * AUD_EARLY commands before the edge (the last command on the floor) or the
  * face (the first command against it: a standing jump at the face), running
- * off with no jump, air-steered at the aim for the press at the edge and the
- * run off; and a standing jump from the spot */
+ * off with no jump; for the press at the edge and the run off, in the air
+ * held straight, steered at the aim, or air-strafed left or right (the view
+ * AUD_STRAFE_DEG off the velocity); and a standing jump from the spot */
+#define AUD_AIR_STRAIGHT 0
+#define AUD_AIR_STEERED  1
+#define AUD_AIR_LEFT     2
+#define AUD_AIR_RIGHT    3
+#define AUD_AIR_WAYS     4
 static void AudAim( int from, int aim ) {
 	const float *a = navNodes[from].at, *b = navNodes[aim].at;
 	float yaw = (float)( atan2( b[1] - a[1], b[0] - a[0] ) * ( 180.0 / M_PI ) );
 	float upLimit = b[2] - a[2] > STEPSIZE ? a[2] + STEPSIZE : -NAV_INF, maxDist = Horizontal( a, b ) + 2 * navGrid;
 	audState_t ring[AUD_EARLY + 2], after;
 	audTry_t t;
-	int r, sp, i, k, event, evCmd, p;
+	int r, sp, i, k, event, evCmd, p, air;
 	audAims++;
 	memset( &t, 0, sizeof( t ) );
 	t.from = from;
@@ -1095,28 +1291,31 @@ static void AudAim( int from, int aim ) {
 			if ( event == 1 ) {	/* ran off the edge: no jump */
 				t.how = AUD_RUNOFF;
 				t.startMs = ( evCmd + 1 ) * t.msec;
-				t.steered = 0;
-				AudBranch( &t, NULL, upLimit );
-				AudLoad( &after );
-				t.steered = 1;
-				AudBranch( &t, b, upLimit );
+				for ( air = 0; air < AUD_AIR_WAYS; air++ ) {
+					AudLoad( &after );
+					t.steered = air == AUD_AIR_STEERED;
+					t.strafe = air == AUD_AIR_LEFT ? 1 : air == AUD_AIR_RIGHT ? -1 : 0;
+					AudBranch( &t, t.steered ? b : NULL, upLimit );
+				}
 			}
 			for ( k = 0; k <= AUD_EARLY; k++ ) {
-				int steered;
 				p = event == 1 ? evCmd - k : evCmd + 1 - k;
 				if ( p < 0 || p < evCmd + 1 - ( AUD_EARLY + 1 ) ) continue;
-				for ( steered = 0; steered <= ( k == 0 ); steered++ ) {
+				/* the press at the edge every way in the air; the earlier ones held straight */
+				for ( air = 0; air < ( k == 0 ? AUD_AIR_WAYS : 1 ); air++ ) {
 					if ( p == evCmd + 1 ) AudLoad( &after );
 					else AudLoad( &ring[p % ( AUD_EARLY + 2 )] );
 					if ( !Grounded() ) break;
 					t.how = k;
-					t.steered = steered;
+					t.steered = air == AUD_AIR_STEERED;
+					t.strafe = air == AUD_AIR_LEFT ? 1 : air == AUD_AIR_RIGHT ? -1 : 0;
 					t.startMs = ( p + 1 ) * t.msec;
 					AudCmd( yaw, 127, 127, sp == AUD_SPRINT && p == 0 ? BUTTON_SPRINT : 0 );
 					AudStep( t.msec );
-					AudBranch( &t, steered ? b : NULL, upLimit );
+					AudBranch( &t, t.steered ? b : NULL, upLimit );
 				}
 			}
+			t.steered = t.strafe = 0;
 		}
 		/* standing still at the spot */
 		t.speed = AUD_STAND;
@@ -1310,18 +1509,19 @@ static void AudJumps( void ) {
 				cell = ( cy + dy ) * cellW + cx + dx;
 				for ( b = cellFirst[cell]; b < cellFirst[cell] + cellCount[cell]; b++ ) {
 					float dz = navNodes[b].at[2] - na->at[2], h, ox, oy;
-					qboolean up = dz > STEPSIZE;
+					qboolean up = dz > STEPSIZE, farUp;
 					if ( b == a || dz > audMaxRise || dz < -AUD_MAX_FALL ) continue;
 					h = Horizontal( na->at, navNodes[b].at );
 					if ( h > AudReach( dz ) || h < 1 ) continue;
-					if ( up && ( abs( dx ) > AUD_UP_CELLS || abs( dy ) > AUD_UP_CELLS ) ) continue;
+					farUp = up && ( abs( dx ) > AUD_UP_CELLS || abs( dy ) > AUD_UP_CELLS );
 					ox = navNodes[b].at[0] - na->at[0];
 					oy = navNodes[b].at[1] - na->at[1];
 					bin = AudBin( ox, oy );
-					if ( !up ) {
+					if ( !up || farUp ) {
+						/* across, down, or up across a gap: from an edge the graph does not walk on from */
 						if ( covered & ( 1 << NavOctant( ox, oy ) ) ) continue;
 						if ( probe[bin] < 0 ) probe[bin] = AudProbe( a, bin );
-						if ( !probe[bin] ) continue;
+						if ( !probe[bin] || ( farUp && probe[bin] != 1 ) ) continue;
 					}
 					if ( audReached[b] ) {
 						float graph;
@@ -1384,10 +1584,10 @@ static void AudJumps( void ) {
 /* --- the starts: a spawn sight line ------------------------------------------- */
 
 /* S&D: a line between an attackers' start and a defenders' start (where a
- * player stands after spawning there, NavStandPoint), either one's standing
- * or crouched eye to the other's standing head, chest or waist: an ERROR of
- * the audit's (not of check's: the map still plays; and the bundled S&D
- * starter, a tiny test map, has one). lines: also kept there (or NULL). */
+ * player stands after spawning there, NavStandPoint), either one's eyes to
+ * the other's standing body (AudSees): an ERROR of the audit's (not of
+ * check's: the map still plays; and the bundled S&D starter, a tiny test map,
+ * has some). lines: also kept there (or NULL). */
 static int AudStartSight( int gi, audLines_t *lines ) {
 	int bit = 1 << gi, i, j, *red = malloc( ( numEnts + 1 ) * sizeof( int ) ), numRed = 0, numBlue = 0, found = 0;
 	int *blue = malloc( ( numEnts + 1 ) * sizeof( int ) );
@@ -1400,7 +1600,7 @@ static int AudStartSight( int gi, audLines_t *lines ) {
 		int pool = Pool( &ents[i] );
 		if ( !( ents[i].present & bit ) || ( pool != POOL_RED && pool != POOL_BLUE ) || !PoolUsed( gi, pool ) ) continue;
 		if ( !NavStandPoint( &ents[i], at ) ) continue;	/* CheckSpawn says why */
-		AudSpotInit( &spot[i], at, -1 );
+		AudSpotInit( &spot[i], at, navNumNodes ? AudNodeAt( at ) : -1 );
 		if ( pool == POOL_RED ) red[numRed++] = i;
 		else blue[numBlue++] = i;
 	}
@@ -1408,12 +1608,13 @@ static int AudStartSight( int gi, audLines_t *lines ) {
 		for ( j = 0; j < numBlue; j++ ) {
 			if ( !AudSees( &spot[red[i]], &spot[blue[j]] ) ) continue;
 			found++;
-			if ( lines ) AudAddLine( lines, &spot[red[i]], &spot[blue[j]], 0, 0 );
+			if ( lines ) AudAddLine( lines, &spot[red[i]], &spot[blue[j]] );
 			Report( MC_ERROR, &ents[red[i]], bit, "a player spawned here and one spawned at the defenders' start entity %i "
 				"(%s away, standing at %s) can see each other: S&D spawns both sides at once, and every round after "
 				"the first starts live, with no countdown (SND_StartRound, g_snd.c:598-650), so they can shoot each "
-				"other on spawning (a standing or crouched eye to the other's head, chest or waist; what stops a "
-				"bullet, MASK_SHOT, stops a line) - block the line with a wall or cover; common/clip lets it through",
+				"other on spawning (a standing, crouched or prone eye to any of the points of the other's body box the "
+				"audit tries, its top to its knee and its edges; what stops a bullet, MASK_SHOT, stops a line) - "
+				"block the line with a wall or cover; common/clip lets it through",
 				ents[blue[j]].label, Num( (float)(int)Distance( spot[red[i]].at, spot[blue[j]].at ) ),
 				Feet( spot[blue[j]].at ) );
 		}
@@ -1449,8 +1650,8 @@ static void JsonLine( FILE *f, const audLine_t *l ) {
 	JsonVec( f, a );
 	fprintf( f, ",\"b\":" );
 	JsonVec( f, b );
-	fprintf( f, ",\"len\":%i,\"a_ms\":%i,\"b_ms\":%i", (int)( l->len + 0.5f ), l->ta < 0 ? -1 : Ms( l->ta ),
-		l->tb < 0 ? -1 : Ms( l->tb ) );
+	fprintf( f, ",\"len\":%i,\"a_ms\":[%i,%i],\"b_ms\":[%i,%i]", (int)( l->len + 0.5f ), l->ta[0] < 0 ? -1 : Ms( l->ta[0] ),
+		l->ta[1] < 0 ? -1 : Ms( l->ta[1] ), l->tb[0] < 0 ? -1 : Ms( l->tb[0] ), l->tb[1] < 0 ? -1 : Ms( l->tb[1] ) );
 	ma = AudNearestMarker( l->a, &d );
 	fprintf( f, ",\"a_marker\":" );
 	if ( ma >= 0 ) { JsonString( f, ents[navMarkers[ma].ent].targetname ); fprintf( f, ",\"a_marker_dist\":%i", (int)d ); }
@@ -1483,21 +1684,30 @@ static void JsonContact( FILE *f, const audContact_t *c ) {
 	JsonVec( f, a );
 	fprintf( f, ",\"attackers_ms\":%i,\"defenders\":", Ms( c->ta ) );
 	JsonVec( f, b );
-	fprintf( f, ",\"defenders_ms\":%i,\"len\":%i,\"pairs\":%i}", Ms( c->tb ), (int)( Distance( a, b ) + 0.5f ), c->pairs );
+	fprintf( f, ",\"defenders_ms\":%i,\"len\":%i,\"pairs\":%.0f}", Ms( c->tb ), (int)( Distance( a, b ) + 0.5f ), c->pairs );
 }
 
+static const char *AudAirText( const audTry_t *t ) {
+	static char buf[4][96];
+	static int n;
+	char *b = buf[n++ & 3];
+	if ( t->strafe ) Com_sprintf( b, 96, ", air-strafed (the view held %.0f degrees %s of the way it flies)", AUD_STRAFE_DEG,
+		t->strafe > 0 ? "left" : "right" );
+	else Com_sprintf( b, 96, "%s", t->steered ? ", steered in the air" : "" );
+	return b;
+}
+
+/* How the example jump was made (its command length is in AudRatesText) */
 static const char *AudHow( const audTry_t *t ) {
-	static char buf[4][160];
+	static char buf[4][256];
 	static int n;
 	char *b = buf[n++ & 3];
 	const char *speed = t->speed == AUD_SPRINT ? "sprinting" : t->speed == AUD_RUN ? "running" : "standing";
-	if ( t->how == AUD_STANDING ) Com_sprintf( b, 160, "a standing jump, forward held, at %i ms commands", t->msec );
-	else if ( t->how == AUD_RUNOFF ) Com_sprintf( b, 160, "%s off the edge with no jump%s, at %i ms commands", speed,
-		t->steered ? ", steered in the air" : "", t->msec );
-	else if ( t->how == 0 ) Com_sprintf( b, 160, "%s, jump pressed on the last command on the floor or the first against "
-		"the face%s, at %i ms commands", speed, t->steered ? ", steered in the air" : "", t->msec );
-	else Com_sprintf( b, 160, "%s, jump pressed %i command%s before the edge or face, at %i ms commands", speed, t->how,
-		t->how > 1 ? "s" : "", t->msec );
+	if ( t->how == AUD_STANDING ) Com_sprintf( b, 256, "a standing jump, forward held" );
+	else if ( t->how == AUD_RUNOFF ) Com_sprintf( b, 256, "%s off the edge with no jump%s", speed, AudAirText( t ) );
+	else if ( t->how == 0 ) Com_sprintf( b, 256, "%s, jump pressed on the last command on the floor or the first against "
+		"the face%s", speed, AudAirText( t ) );
+	else Com_sprintf( b, 256, "%s, jump pressed %i command%s before the edge or face", speed, t->how, t->how > 1 ? "s" : "" );
 	return b;
 }
 
@@ -1514,14 +1724,23 @@ static const char *AudRateList( int mask, qboolean in ) {
 	return b;
 }
 
+/* The example's command length, the others it works at and the ones it does not */
+static const char *AudRatesText( const audFind_t *f ) {
+	static char buf[2][256];
+	static int n;
+	char *b = buf[n++ & 1];
+	const char *also = AudRateList( f->rateMask & ~( 1 << AudRateIndex( f->ex.msec ) ), qtrue );
+	const char *not = AudRateList( f->rateMask, qfalse );
+	Com_sprintf( b, 256, "at %i ms commands%s%s%s%s", f->ex.msec, also[0] ? "; also at " : "", also, not[0] ? "; not at " : "",
+		not );
+	return b;
+}
+
 static void AudReportFinds( int bit ) {
 	int i;
 	for ( i = 0; i < audNumFinds; i++ ) {
 		audFind_t *f = &audFinds[i];
-		const char *not = AudRateList( f->rateMask, qfalse );
-		char rates[256];
-		Com_sprintf( rates, sizeof( rates ), "at %s ms commands%s%s", AudRateList( f->rateMask, qtrue ), not[0] ? "; not at " : "",
-			not[0] ? not : "" );
+		const char *rates = AudRatesText( f );
 		if ( f->kind == AUD_ESCAPE && f->walked ) {
 			Report( MC_ERROR, NULL, bit, "ESCAPE: players walk onto a sky brush: floor the graph reaches stands on "
 				"textures with surfaceparm sky at %s (%i spots, x %.0f to %.0f, y %.0f to %.0f) - nobody should get "
@@ -1542,8 +1761,8 @@ static void AudReportFinds( int bit ) {
 			Report( MC_WARN, NULL, bit, "PERCH: a jump lands on floor no side reaches in the graph (a cover top, a "
 				"parapet, a roof): at %s (%i runs; landings x %.0f to %.0f, y %.0f to %.0f), from the reached floor at "
 				"%s, %s (%s) - keep players off it with a common/clip cap, or mark it intended with an info_null "
-				"\"targetname\" \"perch_<label>\" within %.0f units of the landing", Feet( f->land ), f->count, f->lo[0],
-				f->hi[0], f->lo[1], f->hi[1], Feet( f->from ), AudHow( &f->ex ), rates, AUD_PERCH_MARK );
+				"\"targetname\" \"perch_<label>\" standing on it", Feet( f->land ), f->count, f->lo[0],
+				f->hi[0], f->lo[1], f->hi[1], Feet( f->from ), AudHow( &f->ex ), rates );
 		} else {
 			Report( MC_WARN, NULL, bit, "SHORTCUT: a jump from the reached floor at %s comes down at %s %s%.1f s sooner "
 				"than the graph's own best way there (%i runs), %s (%s) - if it is not meant, block it with common/clip; "
@@ -1570,10 +1789,10 @@ static void JsonFinds( FILE *f ) {
 		}
 		fprintf( f, ",\"from\":" );
 		JsonVec( f, from );
-		fprintf( f, ",\"lo\":[%s,%s],\"hi\":[%s,%s],\"msec\":%i,\"speed\":\"%s\",\"how\":%i,\"steered\":%s,\"how_text\":",
-			Num( x->lo[0] ), Num( x->lo[1] ), Num( x->hi[0] ), Num( x->hi[1] ), x->ex.msec,
+		fprintf( f, ",\"lo\":[%s,%s],\"hi\":[%s,%s],\"msec\":%i,\"speed\":\"%s\",\"how\":%i,\"steered\":%s,"
+			"\"strafe\":%i,\"how_text\":", Num( x->lo[0] ), Num( x->lo[1] ), Num( x->hi[0] ), Num( x->hi[1] ), x->ex.msec,
 			x->ex.speed == AUD_SPRINT ? "sprint" : x->ex.speed == AUD_RUN ? "run" : "standing", x->ex.how,
-			x->ex.steered ? "true" : "false" );
+			x->ex.steered ? "true" : "false", x->ex.strafe );
 		JsonString( f, AudHow( &x->ex ) );
 		fprintf( f, ",\"rates\":[%s]", AudRateList( x->rateMask, qtrue ) );
 		if ( x->kind == AUD_SHORTCUT ) fprintf( f, ",\"saved_ms\":%i,\"saved_at_least\":%s", Ms( x->saved ),
@@ -1587,7 +1806,10 @@ static void JsonFinds( FILE *f ) {
 	fprintf( f, "]" );
 }
 
-/* perch_<label> markers: a perch whose landings come this near one is intended */
+/* perch_<label> markers: a perch on the floor a marker stands on is intended
+ * (the same region of the floor: one cover top, not the crate beside it);
+ * where the marker or the perch has no spot of the grid, one whose landings
+ * come within AUD_PERCH_MARK of it (and AUD_PERCH_MARK_Z in height) */
 static void AudPerchMarkers( void ) {
 	int i, e;
 	for ( i = 0; i < audNumFinds; i++ ) {
@@ -1596,7 +1818,17 @@ static void AudPerchMarkers( void ) {
 		for ( e = 1; e < numEnts; e++ ) {
 			const float *o = ents[e].origin;
 			float dx, dy;
+			vec3_t at;
+			int node;
 			if ( Q_stricmpn( ents[e].targetname, "perch_", 6 ) || !ents[e].targetname[6] ) continue;
+			/* a marker on floor the grid has a spot for marks that floor (its region) only */
+			if ( f->landNode >= 0 && audRegion[f->landNode] >= 0 && NavMarkerPoint( &ents[e], at ) &&
+				( node = AudLandingNode( at ) ) >= 0 && audRegion[node] >= 0 ) {
+				if ( audRegion[node] != audRegion[f->landNode] ) continue;
+				f->marker = e;
+				break;
+			}
+			/* else: within AUD_PERCH_MARK of the landings */
 			dx = o[0] < f->lo[0] ? f->lo[0] - o[0] : o[0] > f->hi[0] ? o[0] - f->hi[0] : 0;
 			dy = o[1] < f->lo[1] ? f->lo[1] - o[1] : o[1] > f->hi[1] ? o[1] - f->hi[1] : 0;
 			if ( dx * dx + dy * dy > AUD_PERCH_MARK * AUD_PERCH_MARK ) continue;
@@ -1624,7 +1856,7 @@ static void AudSkyFloor( void ) {
 		Trace( &tr, navNodes[n].at, playerMins, playerMaxs, down, ENTITYNUM_NONE, MASK_PLAYERSOLID );
 		if ( tr.fraction == 1.0f || !( tr.surfaceFlags & SURF_SKY ) ) continue;
 		t.from = t.aim = n;
-		AudRecord( AUD_ESCAPE, -1 - AudBlockKey( navNodes[n].at ), &t, navNodes[n].at, n, 0, 0, "on top of a sky brush" );
+		AudRecord( AUD_ESCAPE, -1 - AudBlockKey( navNodes[n].at ), 0, &t, navNodes[n].at, n, 0, 0, "on top of a sky brush" );
 		audFinds[audNumFinds - 1].walked = 1;
 	}
 }
@@ -1680,6 +1912,7 @@ static void NavAudit( int gi, const char *file ) {
 				if ( navStarts[i].pool == audTeams[t].pool && ( ents[navStarts[i].ent].present & bit ) &&
 					navStarts[i].node >= 0 ) src[n++] = navStarts[i].node;
 			}
+			audTeams[t].starts = n;
 			audTeams[t].run = malloc( ( navNumNodes + 1 ) * sizeof( float ) );
 			audTeams[t].sprint = malloc( ( navNumNodes + 1 ) * sizeof( float ) );
 			NavDijkstra( src, n, qfalse, audTeams[t].run, via );
@@ -1693,6 +1926,16 @@ static void NavAudit( int gi, const char *file ) {
 	}
 	audNodes = malloc( ( navNumNodes + 1 ) * sizeof( audSpot_t ) );
 	for ( n = 0; n < navNumNodes; n++ ) AudSpotInit( &audNodes[n], navNodes[n].at, n );
+	/* an audit of nothing is no pass: a side with no start on the floor has
+	 * no times, so no sight line and no jump of it is looked at */
+	for ( t = 0; t < audNumTeams; t++ ) {
+		if ( audTeams[t].starts ) continue;
+		Report( MC_ERROR, NULL, bit, "nothing to audit for the %s: no %s start stands on the movement graph's floor, so "
+			"no floor is theirs and none of their sight lines%s or jumps is looked at - add the starts (check says what "
+			"is wrong with them)", audTeams[t].name, audTeams[t].pool == POOL_RED ? "team_CTF_redplayer" :
+			audTeams[t].pool == POOL_BLUE ? "team_CTF_blueplayer" : "info_player_deathmatch",
+			sd ? " (first contact, the start areas, the plant zones)" : "" );
+	}
 	audCoarse = AUD_COARSE / navGrid > 1 ? AUD_COARSE / navGrid : 1;
 	graphSeconds = (double)( clock() - t0 ) / CLOCKS_PER_SEC;
 
@@ -1728,7 +1971,7 @@ static void NavAudit( int gi, const char *file ) {
 					infoCount++;
 					if ( inner ) {
 						startCount++;
-						AudAddLine( &startLines, a, b, ta, tb );
+						AudAddLine( &startLines, a, b );
 					}
 				}
 			}
@@ -1739,7 +1982,7 @@ static void NavAudit( int gi, const char *file ) {
 					"within %.1f s of their starts and floor the defenders reach within %.1f s of theirs (running); "
 					"the earliest: the attackers at %s (%.1f s) and the defenders at %s (%.1f s), %s apart - block it, "
 					"so neither side is shot leaving its start", startCount, AUD_START_AREA_MS / 1000.0f,
-					AUD_START_AREA_MS / 1000.0f, Feet( l->a ), l->ta / 1000.0f, Feet( l->b ), l->tb / 1000.0f,
+					AUD_START_AREA_MS / 1000.0f, Feet( l->a ), l->ta[0] / 1000.0f, Feet( l->b ), l->tb[1] / 1000.0f,
 					Num( (float)(int)l->len ) );
 			}
 			Report( MC_OK, NULL, bit, "start areas: %i lines within %.1f s of both sides' starts (of %i pairs), %i within "
@@ -1755,14 +1998,20 @@ static void NavAudit( int gi, const char *file ) {
 			z->fromMarker = calloc( navNumMarkers + 1, sizeof( int ) );
 			numZones++;
 		}
+		if ( !numZones ) {
+			Report( MC_ERROR, NULL, bit, "nothing to audit at the sites: no peace_bombsite, so no plant zone's sight "
+				"lines are looked at (and S&D never starts a round here) - place sites A and B" );
+		} else if ( numZones == 1 ) {
+			Report( MC_WARN, NULL, bit, "only one peace_bombsite: site %c's plant zone is audited, and nothing is site to "
+				"site - place the other", 'A' + zones[0].site );
+		}
 		if ( numZones == 2 ) {
 			int p, q;
 			for ( p = 0; p < zones[0].numSpots; p++ ) {
 				for ( q = 0; q < zones[1].numSpots; q++ ) {
 					sitePairs++;
 					if ( AudSees( &zones[0].spots[p], &zones[1].spots[q] ) ) {
-						AudAddLine( &siteLines, &zones[0].spots[p], &zones[1].spots[q],
-							AudTime( 0, zones[0].spots[p].node ), AudTime( 1, zones[1].spots[q].node ) );
+						AudAddLine( &siteLines, &zones[0].spots[p], &zones[1].spots[q] );
 					}
 				}
 			}
@@ -1799,7 +2048,7 @@ static void NavAudit( int gi, const char *file ) {
 					if ( AudSeesPlanter( &audNodes[n], &z->spots[i] ) ) {
 						z->lines++;
 						seen++;
-						AudAddLine( &z->longest, &audNodes[n], &z->spots[i], AudTime( 0, n ), AudTime( 1, n ) );
+						AudAddLine( &z->longest, &audNodes[n], &z->spots[i] );
 					}
 				}
 				away = Distance( navNodes[n].at, ents[navSites[z->site].ent].origin );
@@ -1816,9 +2065,10 @@ static void NavAudit( int gi, const char *file ) {
 				float d;
 				int m = AudNearestMarker( navNodes[z->farNode].at, &d );
 				Report( MC_WARN, &ents[navSites[z->site].ent], bit, "site %c's plant zone is watched from afar: %i spots "
-					"of the %i-unit grid at least %.0f units from the site see a quarter or more of its %i crouched plant "
+					"of the %i-unit grid at least %.0f units from the site see %.0f%% or more of its %i crouched plant "
 					"spots; from %s (%s away%s%s) %i are in sight - a defender there holds the plant from far off: "
-					"screen the line", 'A' + z->site, z->farViewers, navGrid * audCoarse, AUD_FAR_WATCH, z->numSpots,
+					"screen the line", 'A' + z->site, z->farViewers, navGrid * audCoarse, AUD_FAR_WATCH,
+					AUD_WATCH_SHARE * 100.0f, z->numSpots,
 					Feet( navNodes[z->farNode].at ), Num( (float)(int)Distance( navNodes[z->farNode].at,
 					ents[navSites[z->site].ent].origin ) ), m >= 0 ? ", near " : "", m >= 0 ?
 					va( "%s", ents[navMarkers[m].ent].targetname ) : "", z->farSeen );
@@ -1844,8 +2094,7 @@ static void NavAudit( int gi, const char *file ) {
 					crossPairs++;
 					if ( !AudSees( &audNodes[att[p]], &audNodes[def[q]] ) ) continue;
 					crossCount++;
-					AudAddLine( &crossLines, &audNodes[att[p]], &audNodes[def[q]], audTeams[0].run[att[p]],
-						audTeams[1].run[def[q]] );
+					AudAddLine( &crossLines, &audNodes[att[p]], &audNodes[def[q]] );
 				}
 			}
 			AudPickLines( &crossLines, AudLongestFirst );
@@ -1866,10 +2115,10 @@ static void NavAudit( int gi, const char *file ) {
 	AudJumps();
 	AudPerchMarkers();
 	AudReportFinds( bit );
-	printf( "mapcheck: audit: graph %.1f s; sight %.1f s (%i pairs, %i through the PVS%s, %i traces); jumps %.1f s "
-		"(%i take-off spots, %i aims: %i up, %i across or down, %i shortcuts; %i runs, %i Pmove commands)\n", graphSeconds,
-		sightSeconds, audPairs, audPvsPairs, audCull ? "" : ": no PVS, every pair traced", audTraces, audJumpSeconds,
-		audTakeoffs, audAims, audAimsUp, audAimsAcross, audAimsShort, audRuns, audPmoves );
+	printf( "mapcheck: audit: graph %.1f s; sight %.1f s (%.0f pairs, %.0f through the PVS%s, %.0f traces); jumps %.1f s "
+		"(%i take-off spots, %i aims: %i up, %i across or down, %i shortcuts; %i runs, %i landings off the grid walked out; "
+		"%i Pmove commands)\n", graphSeconds, sightSeconds, audPairs, audPvsPairs, audCull ? "" : ": no PVS, every pair traced",
+		audTraces, audJumpSeconds, audTakeoffs, audAims, audAimsUp, audAimsAcross, audAimsShort, audRuns, audWalks, audPmoves );
 
 	/* --- the file --------------------------------------------------------------- */
 	f = fopen( file, "wb" );
@@ -1892,15 +2141,23 @@ static void NavAudit( int gi, const char *file ) {
 	JsonVec( f, maxs );
 	fprintf( f, "],\"teams\":[" );
 	for ( t = 0; t < audNumTeams; t++ ) fprintf( f, "%s\"%s\"", t ? "," : "", audTeams[t].name );
-	fprintf( f, "],\n\"points\":{" );
-	for ( k = 0; k < AUD_MAX_CL; k++ ) fprintf( f, "%s\"%s\":%s", k ? "," : "", audPointNames[k], Num( audH[k] ) );
-	fprintf( f, "},\n\"limits\":{\"start_area_ms\":%i,\"start_info_ms\":%i,\"long_line\":%s,\"shortcut_ms\":%i,"
+	fprintf( f, "],\n\"points\":{\"eyes\":{" );
+	for ( k = 0; k < AUD_EYES; k++ ) fprintf( f, "%s\"%s\":%s", k ? "," : "", audEyeNames[k], Num( audEye[k] ) );
+	for ( t = 0; t < 2; t++ ) {
+		fprintf( f, "},\"%s\":{", t == AUD_STANDING_BODY ? "standing" : "crouched" );
+		for ( k = 0; k < AUD_HEIGHTS; k++ ) fprintf( f, "%s\"%s\":%s", k ? "," : "", audPointNames[k], Num( audBodyH[t][k] ) );
+	}
+	fprintf( f, "},\"edge\":%s,\"edges_at\":[", Num( audSide ) );
+	for ( k = n = 0; k < AUD_POINTS; k++ ) {
+		if ( audPointSide[k] > 0 ) fprintf( f, "%s\"%s\"", n++ ? "," : "", audPointNames[audPointHeight[k]] );
+	}
+	fprintf( f, "]},\n\"limits\":{\"start_area_ms\":%i,\"start_info_ms\":%i,\"long_line\":%s,\"shortcut_ms\":%i,"
 		"\"perch_mark\":%s,\"plant_step\":%i,\"marker_near\":%s,\"far_watch\":%s,\"watch_share\":%s},\n",
-		AUD_START_AREA_MS, AUD_START_INFO_MS, Num( AUD_LONG_LINE ), (int)AUD_SHORTCUT_MS, Num( AUD_PERCH_MARK ),
-		AUD_PLANT_STEP, Num( AUD_MARKER_NEAR ), Num( AUD_FAR_WATCH ), Num( AUD_WATCH_SHARE ) );
-	fprintf( f, "\"cost\":{\"graph_s\":%.1f,\"sight_s\":%.1f,\"jumps_s\":%.1f,\"pairs\":%i,\"pvs_pairs\":%i,\"traces\":%i,"
-		"\"takeoffs\":%i,\"aims\":%i,\"runs\":%i,\"pmoves\":%i},\n", graphSeconds, sightSeconds, audJumpSeconds, audPairs,
-		audPvsPairs, audTraces, audTakeoffs, audAims, audRuns, audPmoves );
+		AUD_START_AREA_MS, AUD_START_INFO_MS, Num( AUD_LONG_LINE ), (int)AUD_SHORTCUT_MS,
+		Num( AUD_PERCH_MARK ), AUD_PLANT_STEP, Num( AUD_MARKER_NEAR ), Num( AUD_FAR_WATCH ), Num( AUD_WATCH_SHARE ) );
+	/* the work done, as counts (the seconds are on mapcheck's own line, so the file is the same every run) */
+	fprintf( f, "\"cost\":{\"pairs\":%.0f,\"pvs_pairs\":%.0f,\"traces\":%.0f,\"takeoffs\":%i,\"aims\":%i,\"runs\":%i,"
+		"\"pmoves\":%i},\n", audPairs, audPvsPairs, audTraces, audTakeoffs, audAims, audRuns, audPmoves );
 	fprintf( f, "\"first_contact\":{\"run\":" );
 	JsonContact( f, &contact[0] );
 	fprintf( f, ",\"sprint\":" );
@@ -1945,7 +2202,8 @@ static void NavAudit( int gi, const char *file ) {
 	JsonLines( f, "longest", &crossLines );
 	fprintf( f, "},\n\"jumps\":{\"rates\":[" );
 	for ( k = 0; k < audNumRates; k++ ) fprintf( f, "%s%i", k ? "," : "", audRates[k] );
-	fprintf( f, "],\"max_rise\":%s,\"outside_cells\":%i,\"rise\":[", Num( audMaxRise ), audOutsideCells );
+	fprintf( f, "],\"early\":%i,\"strafe_deg\":%s,\"graph_msec\":%i,\"max_rise\":%s,\"outside_cells\":%i,\"rise\":[",
+		AUD_EARLY, Num( AUD_STRAFE_DEG ), MC_MSEC, Num( audMaxRise ), audOutsideCells );
 	for ( k = 1; k <= AUD_RATE_MAX_MSEC; k++ ) fprintf( f, "%s%s", k > 1 ? "," : "", Num( (float)floor( audRise[k] * 100 + 0.5f ) / 100 ) );
 	fprintf( f, "],\"sprint_length\":[" );
 	for ( k = 1; k <= AUD_RATE_MAX_MSEC; k++ ) fprintf( f, "%s%s", k > 1 ? "," : "", Num( (float)floor( audSprintDist[k] + 0.5f ) ) );
@@ -2029,7 +2287,9 @@ static void NavAudit( int gi, const char *file ) {
 	for ( k = 0; k < numZones; k++ ) { free( zones[k].spots ); free( zones[k].fromMarker ); free( zones[k].longest.l ); }
 	free( spawnLines.l ); free( startLines.l ); free( siteLines.l ); free( crossLines.l ); free( set.s ); free( other.s );
 	free( src ); free( audReached ); free( audNodes ); free( audRegion ); free( audLevel ); free( audOutsideCell ); free( audFinds );
+	free( audWalkMemo );
 	audReached = NULL; audNodes = NULL; audRegion = NULL; audLevel = NULL; audOutsideCell = NULL; audFinds = NULL;
-	audNumFinds = audMaxFinds = 0;
+	audWalkMemo = NULL;
+	audNumFinds = audMaxFinds = audWalkMemoSize = audWalkMemoUsed = 0;
 	NavFree();
 }

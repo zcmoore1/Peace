@@ -154,8 +154,8 @@ jobs:
       # The S&D audit (a geometry and full-vis compile of its own): Kilnyard is
       # held to no finding at all, so a change that opens a sight line, a
       # perch, a shortcut or an escape on it fails here. The starter is not
-      # audited: it is the template a mapper copies, and two of its attackers'
-      # starts see a defenders' start (the audit's ERROR; mapping/README.md).
+      # audited: it is the template a mapper copies, and its attackers' starts
+      # see the defenders' starts (the audit's ERROR; mapping/README.md).
       - name: S&D audit of peace_sd_kilnyard
         run: |
           python3 mapping/tools/peacemap.py audit mapping/src/peace_sd_kilnyard.map --gametype sd --json "$RUNNER_TEMP/peace_sd_kilnyard-audit.json" | tee "$RUNNER_TEMP/peace_sd_kilnyard-audit.log"

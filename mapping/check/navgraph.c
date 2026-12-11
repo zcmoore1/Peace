@@ -90,7 +90,7 @@ typedef struct {
  * pressed it; a negative one: pressed on the last command on the floor (a
  * gap), as the replay does. faceMs: for a jump up a ledge, how long the edge's
  * run had left to the ledge's face when it pressed (NavFaceMs), -1 when it saw
- * none (the replay then presses where the edge's run did) */
+ * none or stood (the replay then presses where the edge's run did) */
 typedef struct { int from, to, next; float ms; int kind; float takeoff, faceMs; } navEdge_t;
 typedef struct { float z; int node; } navFloor_t;
 
@@ -500,13 +500,13 @@ typedef struct {
 	float faceMs;		/* ... and how long it had to the face in its way (navEdge_t) */
 } navSim_t;
 
-/* How long the box, at its speed along its way (dir when it stands), has to
- * run to the first thing in that way, raised a step less one (a ledge, not
- * a stair), in ms: -1 when nothing is within reachMs */
+/* How long the box, at its speed along the way it moves, has to run to the
+ * first thing in that way, raised a step less one (a ledge, not a stair), in
+ * ms: -1 when nothing is within reachMs, or when it stands (no way) */
 static float navApexMs;	/* a standing jump's highest point, ms after the press (NavJumpApex) */
 static vec3_t navFaceAt;	/* where NavFaceMs met the face */
 
-static float NavFaceMs( const vec3_t dir, float reachMs ) {
+static float NavFaceMs( float reachMs ) {
 	vec3_t v, from, end;
 	trace_t tr;
 	float speed = (float)sqrt( ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1] );
@@ -515,7 +515,6 @@ static float NavFaceMs( const vec3_t dir, float reachMs ) {
 	VectorCopy( ps.origin, from );
 	from[2] += STEPSIZE - 1;
 	VectorMA( from, speed * reachMs * 0.001f, v, end );
-	(void)dir;
 	Trace( &tr, from, playerMins, playerMaxs, end, ENTITYNUM_NONE, MASK_PLAYERSOLID );
 	if ( tr.startsolid || tr.allsolid || tr.fraction == 1.0f ) return -1;
 	VectorCopy( tr.endpos, navFaceAt );
@@ -590,7 +589,7 @@ static void NavSim( const vec3_t a, const vec3_t b, int how, navSim_t *r ) {
 			up = 127;
 			pressed = qtrue;
 			r->takeoff = jump == NAV_JUMP_EDGE ? -1 : Horizontal( ps.origin, b );
-			r->faceMs = jump == NAV_JUMP_EDGE ? -1 : NavFaceMs( dir, 1000 );
+			r->faceMs = jump == NAV_JUMP_EDGE ? -1 : NavFaceMs( 1000 );
 		}
 		NavSteer( b, 0, up );
 		NavStep();
@@ -1795,7 +1794,7 @@ static void NavReplay( const int *path, const int *edges, int len, int site, qbo
 			else if ( rise >= BG_JUMP_HEIGHT - NAV_LEDGE_NEAR_MAX && je->faceMs >= 0 && aligned &&
 				near <= speed * navApexMs * 0.001f + navGrid + 2 * PLAYER_WIDTH ) {
 				/* when the face ahead is the one before the jump's waypoint */
-				float face = NavFaceMs( to, navApexMs + MC_MSEC );
+				float face = NavFaceMs( navApexMs + MC_MSEC );
 				if ( face >= 0 && face <= navApexMs + MC_MSEC * 0.5f && NavFaceNear( jwp ) ) up = 127;
 				else if ( face < 0 && jcur == cur && near <= je->takeoff + 2 ) up = 127;
 			} else if ( jcur == cur && near <= je->takeoff + 2 && aligned ) up = 127;

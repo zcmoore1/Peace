@@ -328,6 +328,7 @@ PMOVE = "code/game/bg_pmove.c"
 SNDDOC = "dev/SEARCH_AND_DESTROY.md"
 NAV = "mapping/check/navgraph.c"
 AUDIT = "mapping/check/audit.c"
+MAPCHECK = "mapping/check/mapcheck.c"
 
 
 def num(rel, name):
@@ -358,7 +359,8 @@ def metrics():
         aud_plant=num(AUDIT, "AUD_PLANT_STEP"), aud_far=num(AUDIT, "AUD_FAR_WATCH"),
         aud_share=num(AUDIT, "AUD_WATCH_SHARE"), aud_short=num(AUDIT, "AUD_SHORTCUT_MS"),
         aud_mark=num(AUDIT, "AUD_PERCH_MARK"), aud_mark_z=num(AUDIT, "AUD_PERCH_MARK_Z"),
-        aud_early=num(AUDIT, "AUD_EARLY"),
+        aud_early=num(AUDIT, "AUD_EARLY"), aud_strafe=num(AUDIT, "AUD_STRAFE_DEG"),
+        mc_msec=num(MAPCHECK, "MC_MSEC"),
         ladder_reach=num(BG, "BG_LADDER_REACH"), ladder_speed=num(BG, "BG_LADDER_SPEED"),
         ladder_nz=V(PMOVE, r"fabs\(\s*trace\.plane\.normal\[2\]\s*\)\s*<\s*([0-9.]+)f"),
         sites=num(BG, "SND_MAX_SITES"),
@@ -1010,9 +1012,10 @@ def build(m):
                "Timing marker: an info_null with a targetname timing_<label> (for example timing_mid), resting "
                "on the floor or just above it, is a place the S&D timings report each side's arrival at (the floor "
                "a standing player fits on within %d units below it). Give each marker its own label." % m["nav_marker"],
-               "Perch marker: an info_null with a targetname perch_<label> marks a perch the S&D audit finds as "
-               "intended: a landing on floor no side reaches within %g units of it (and %g in height) is then listed, "
-               "not warned about." % (m["aud_mark"], m["aud_mark_z"])]))
+               "Perch marker: an info_null with a targetname perch_<label> standing on a cover top, a ledge or a "
+               "roof marks the perch the S&D audit finds there as intended: a landing on that floor is then listed, "
+               "not warned about (where the checker's grid has no spot for the marker's floor or the landing's, one "
+               "within %g units of the landing and %g in height)." % (m["aud_mark"], m["aud_mark_z"])]))
     C.append(EClass(
         "info_notnull", "point", "0 0.5 0", status="stock", box="-4 -4 -4 4 4 4",
         text="A point the game keeps, for entities that aim at it (%s). Same as target_position." % R(MISC, r"^void SP_info_notnull"),
@@ -1472,18 +1475,21 @@ def guide_html(m, classes):
              "markers with one name are a warning.</li>\n"
              "<li><b>Limits.</b> Times are for a class speed of 1.0; the rifle and shotgun classes (0.95) take "
              "about 5%% longer on the ground. Crouch-only and prone-only gaps, water, moving brushes and other "
-             "players are not part of it. Every jump is tried at run speed: a sprint jump goes farther (off a "
-             "roof 160 high, about 300 units, onto a lower roof or ledge), so look along raised edges near "
-             "other raised floor and cover yourself, and block what should not be reached with "
-             "<code>common/clip</code>. One-way floor of fewer than %d spots is not reported.</li>\n</ul>\n"
+             "players are not part of it. Every jump is tried at run speed and %d ms commands: a sprint jump goes "
+             "farther, a shorter command jumps higher and air-strafing carries a jump farther again, so the graph "
+             "has none of them. The S&amp;D audit (below) tries them all and reports the perches and shortcuts they "
+             "reach; block what should not be reached with <code>common/clip</code>. One-way floor of fewer than "
+             "%d spots is not reported.</li>\n</ul>\n"
              % (m["nav_grid"], m["nav_sub"], 2 * m["half"] + m["nav_sub"], m["speed"], m["nav_gap"],
-                R(NAV, r"^static void NavSim\("), m["nav_trap"]))
+                R(NAV, r"^static void NavSim\("), m["mc_msec"], m["nav_trap"]))
 
     p.append("<h2>S&amp;D audit</h2>\n<p>What the map shows and lets a player do that a review would find "
              "by hand, from the same graph and the real movement. A line is clear when a bullet passes "
-             "(<code>MASK_SHOT</code>: <code>common/clip</code> lets it through); a spot sees another when its "
-             "standing (%g) or crouched (%g) eye sees the other's head, chest or waist (of a crouched body for "
-             "planters). <span class=\"ref\">%s</span></p>\n<ul>\n"
+             "(<code>MASK_SHOT</code>: <code>common/clip</code> lets it through), traced from the eye that looks; "
+             "a spot sees another when its standing (%g), crouched (%g) or prone (%g) eye sees a point of the "
+             "other's body: the box a bullet hits, %g tall standing (%g crouched, for planters), at its top, eye, "
+             "chest, waist and knee and at its edges as seen (its corners, seen along a diagonal) at the top, the "
+             "chest and the knee. <span class=\"ref\">%s</span></p>\n<ul>\n"
              "<li><b>First contact</b>: the earliest moment a spot the attackers can have reached sees one the "
              "defenders can have, running and sprinting (the meter: full at the start, a sprint pressed again as "
              "soon as it allows), with both spots.</li>\n"
@@ -1491,23 +1497,26 @@ def guide_html(m, classes):
              "start see each other (rounds after the first start live); a warning where floor either side reaches "
              "within %.1f s of its starts sees the other's (within %.1f s, counted).</li>\n"
              "<li><b>Sites</b>: a warning where the two plant zones see each other, or where floor %g or more from "
-             "a site sees a quarter of its crouched plant spots; and how many of them each start area, each "
-             "timing marker and the other site see.</li>\n"
+             "a site sees %g%% or more of its crouched plant spots (one every %d units in its radius); and how many "
+             "of them each start area, each timing marker and the other site see.</li>\n"
              "<li><b>Cross-front lines</b>: lines %g or longer between floor the attackers reach first and floor "
              "the defenders do, every %d units, the longest with the markers near their ends.</li>\n"
              "<li><b>Perches, shortcuts, escapes</b>: from the reached floor at every edge and in front of every "
              "rise, real jumps at 3 to 33 ms commands (a 3 ms command jumps highest), running and sprinting, "
-             "pressed up to %d commands before the edge, running off, steered or not, and standing. A landing on "
-             "floor no side reaches is a perch (warning; an <code>info_null</code> "
-             "<code>perch_&lt;label&gt;</code> marks one intended), on reached floor %.1f s or more sooner than the "
+             "pressed up to %d commands before the edge, and running off; in the air held straight, steered at the "
+             "target or air-strafed (the view %g degrees off the way it flies, which gains speed); and standing. A "
+             "landing on floor no side reaches is a perch (warning; an <code>info_null</code> "
+             "<code>perch_&lt;label&gt;</code> standing on it marks it intended), on reached floor %.1f s or more "
+             "sooner than the "
              "graph's way there a shortcut (warning), and out of the play space or on top of the sky an escape "
              "(<b>error</b>). Perches are found only from where the search jumps (the reached floor): one reached "
              "only from another perch is not.</li>\n"
              "<li><b>Picture</b>: <code>&lt;map&gt;_audit.png</code> beside the BSP, north up, the lines and "
              "landings drawn over the floor.</li>\n</ul>\n"
-             % (m["eye_stand"], m["eye_crouch"], R(AUDIT, r"^static void NavAudit\("),
-                m["aud_start"] / 1000.0, m["aud_info"] / 1000.0, m["aud_far"], m["aud_long"], m["aud_coarse"],
-                m["aud_early"], m["aud_short"] / 1000.0))
+             % (m["eye_stand"], m["eye_crouch"], m["eye_prone"], m["stand"], m["crouch"],
+                R(AUDIT, r"^static void NavAudit\("), m["aud_start"] / 1000.0, m["aud_info"] / 1000.0, m["aud_far"],
+                m["aud_share"] * 100, m["aud_plant"], m["aud_long"], m["aud_coarse"], m["aud_early"], m["aud_strafe"],
+                m["aud_short"] / 1000.0))
 
     p.append("<h2>Checks</h2>\n<p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>\n<ul>\n"
              "<li><b>Compile</b>: BSP only (fast, finds leaks), quick, or final.</li>\n"

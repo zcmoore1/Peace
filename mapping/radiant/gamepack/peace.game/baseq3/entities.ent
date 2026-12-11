@@ -305,7 +305,7 @@ COMPILER: A point that only q3map2 and tools use, for example a spotlight's targ
 --- notes ---
 Ladder check: an info_null with a targetname starting check_ladder, set just above the floor in front of a ladder with angle facing it, makes the checker walk into the ladder and climb it.
 Timing marker: an info_null with a targetname timing_&lt;label&gt; (for example timing_mid), resting on the floor or just above it, is a place the S&amp;D timings report each side's arrival at (the floor a standing player fits on within 128 units below it). Give each marker its own label.
-Perch marker: an info_null with a targetname perch_&lt;label&gt; marks a perch the S&amp;D audit finds as intended: a landing on floor no side reaches within 128 units of it (and 96 in height) is then listed, not warned about.
+Perch marker: an info_null with a targetname perch_&lt;label&gt; standing on a cover top, a ledge or a roof marks the perch the S&amp;D audit finds there as intended: a landing on that floor is then listed, not warned about (where the checker's grid has no spot for the marker's floor or the landing's, one within 128 units of the landing and 96 in height).
 </point>
 
 <point name="info_player_deathmatch" color="1 0 1" box="-15 -15 -24 15 15 46">

@@ -16,7 +16,12 @@
  * Protocol 95 is a reload that took its gun's action delay (PWF_RELOAD_TOOK_DELAY, the sixth
  * weapFlags bit: MW2 nets the delay itself, weapState[0].weaponDelay, netfield 0x7422F0), and
  * the reload clock an owed reload's delayed action paid on (reloadSettleClock, 16 bits), from
- * which MW2 re-arms that delay for the first round. */
+ * which MW2 re-arms that delay for the first round.
+ * Protocol 96 is MW2's lunge: the command's charge yaw (a 16-bit angle) and distance (8 bits),
+ * on the wire only with BUTTON_MELEE (MSG_WriteDeltaUsercmdKey 0x60E7CA), the reader keeping
+ * the last command's otherwise (0x491F00, 0x49232C); the playerstate's yaw (a float), distance
+ * and time (8 bits each; MW2's netfields 0x742900, 0x742910, 0x7428D0); and weaponDraw's fourth
+ * kind, the charging knife (WDRAW_MELEE_CHARGE, MW2's weapAnim 9). */
 #include "../../code/qcommon/q_shared.h"
 #include "../../code/qcommon/qcommon.h"
 #include "../../code/game/bg_public.h"
@@ -125,6 +130,94 @@ static void TestStanceUsercmd(void) {
   CHECK((decoded.buttons&BUTTON_STANCE_MASK)==(to.buttons&BUTTON_STANCE_MASK));
  }
 }
+/* MW2's lunge on the wire. The command: with BUTTON_MELEE its charge yaw (16 bits) and
+ * distance (8 bits) arrive, every value, each from every other, whatever else the command
+ * carries; without it, the reader keeps the last command's whatever the writer had (MW2's
+ * reader starts from a copy of the last command and reads them only with the melee bit,
+ * 0x491F0F-0x491F18, 0x49232C), in the branch that reads the command and in the one that
+ * finds nothing changed; a command that differs only in them, without the bit, is still sent
+ * as changed and still keeps the last command's. The playerstate: the yaw a full float, the
+ * distance every byte and the time every ms a lunge has (to BG_MELEE_CHARGE_DELAY), each
+ * from every other and alone in a delta. */
+static usercmd_t CmdTrip(int key, usercmd_t *from, usercmd_t *to, int *changed) {
+ byte data[MAX_MSGLEN]; msg_t msg; usercmd_t decoded;
+ MSG_Init(&msg,data,sizeof(data)); MSG_WriteDeltaUsercmdKey(&msg,key,from,to);
+ CHECK(!msg.overflowed); MSG_BeginReading(&msg);
+ /* the bit after the time (1 + 8 bits for a short step) says whether anything changed */
+ if(changed) { msg_t peek=msg; MSG_ReadBits(&peek,1); MSG_ReadBits(&peek,8); *changed=MSG_ReadBits(&peek,1); }
+ memset(&decoded,0x5a,sizeof(decoded));
+ MSG_ReadDeltaUsercmdKey(&msg,key,from,&decoded);
+ return decoded;
+}
+static void TestMeleeChargeWire(void) {
+ static const int yaws[]={0,1,182,0x7fff,0x8000,0xc000,0xfffe,0xffff};
+ static const int dists[]={0,1,BG_MELEE_RANGE,BG_MELEE_RANGE+1,98,146,BG_MELEE_CHARGE_DIST_MAX};
+ usercmd_t from,to,decoded; playerState_t pfrom,pto,pdecoded; int i,j,k,key,changed;
+ CHECK(BG_MELEE_CHARGE_DIST_MAX==255 && BUTTON_MELEE==(1<<15));
+ for(key=0;key<2;key++) for(i=0;i<ARRAY_LEN(yaws);i++) for(j=0;j<ARRAY_LEN(dists);j++) for(k=0;k<4;k++) {
+  memset(&from,0,sizeof(from)); from.serverTime=1000;
+  from.meleeChargeYaw=yaws[ARRAY_LEN(yaws)-1-i]; from.meleeChargeDist=(byte)dists[ARRAY_LEN(dists)-1-j];
+  to=from; to.serverTime=1008;
+  to.meleeChargeYaw=yaws[i]; to.meleeChargeDist=(byte)dists[j];
+  to.buttons=(k&1 ? BUTTON_MELEE : 0)|(k&2 ? BUTTON_ATTACK|BUTTON_SPRINT : 0);
+  to.forwardmove=(k&2) ? 127 : 0;
+  decoded=CmdTrip(key*0x5678,&from,&to,NULL);
+  CHECK(decoded.buttons==to.buttons && decoded.forwardmove==to.forwardmove);
+  if(k&1) CHECK(decoded.meleeChargeYaw==yaws[i] && decoded.meleeChargeDist==dists[j]);
+  else CHECK(decoded.meleeChargeYaw==from.meleeChargeYaw && decoded.meleeChargeDist==from.meleeChargeDist);
+  /* the melee bit already down on the last command and on this one: still read */
+  from.buttons=to.buttons|BUTTON_MELEE; to.buttons|=BUTTON_MELEE;
+  decoded=CmdTrip(key*0x5678,&from,&to,NULL);
+  CHECK(decoded.meleeChargeYaw==yaws[i] && decoded.meleeChargeDist==dists[j]);
+ }
+ /* nothing changed: the no-change branch, which keeps the last command's */
+ memset(&from,0,sizeof(from)); from.serverTime=1000; from.buttons=BUTTON_MELEE;
+ from.meleeChargeYaw=0x4321; from.meleeChargeDist=97; to=from; to.serverTime=1008;
+ decoded=CmdTrip(0,&from,&to,&changed);
+ CHECK(!changed && decoded.meleeChargeYaw==0x4321 && decoded.meleeChargeDist==97 && decoded.buttons==BUTTON_MELEE);
+ /* only the lunge differs, without the bit: sent as changed, read as the last command's */
+ from.buttons=to.buttons=0; to.meleeChargeYaw=0x1234; to.meleeChargeDist=12;
+ decoded=CmdTrip(0,&from,&to,&changed);
+ CHECK(changed && decoded.meleeChargeYaw==0x4321 && decoded.meleeChargeDist==97);
+ /* ... and with it, read */
+ to.buttons=BUTTON_MELEE; decoded=CmdTrip(0,&from,&to,&changed);
+ CHECK(changed && decoded.meleeChargeYaw==0x1234 && decoded.meleeChargeDist==12);
+ /* a chain as the server reads a packet: the press's lunge carried by the commands after it */
+ {
+  usercmd_t sent[4], got[4], null; int n;
+  memset(sent,0,sizeof(sent)); memset(&null,0,sizeof(null));
+  for(n=0;n<4;n++) sent[n].serverTime=1000+8*n;
+  sent[0].buttons=BUTTON_MELEE; sent[0].meleeChargeYaw=0x2000; sent[0].meleeChargeDist=80;
+  sent[1].buttons=BUTTON_MELEE;	/* held: the client sends no lunge, read as none */
+  sent[3].buttons=BUTTON_MELEE; sent[3].meleeChargeYaw=0x0100; sent[3].meleeChargeDist=5;
+  for(n=0;n<4;n++) got[n]=CmdTrip(0x77,n ? &sent[n-1] : &null,&sent[n],NULL);
+  CHECK(got[0].meleeChargeYaw==0x2000 && got[0].meleeChargeDist==80);
+  CHECK(got[1].meleeChargeYaw==0 && got[1].meleeChargeDist==0);
+  CHECK(got[3].meleeChargeYaw==0x0100 && got[3].meleeChargeDist==5);
+ }
+ /* the playerstate's three fields */
+ CHECK(BG_MELEE_CHARGE_DELAY>=BG_MELEE_DELAY && BG_MELEE_CHARGE_DELAY<256);
+ {
+  static const float pyaws[]={0.0f,0.0054931640625f,45.0f,179.99451f,359.99451f,-1.5f};
+  for(i=0;i<ARRAY_LEN(pyaws);i++) for(j=0;j<ARRAY_LEN(pyaws);j++) {
+   memset(&pfrom,0,sizeof(pfrom)); pto=pfrom; pfrom.meleeChargeYaw=pyaws[i]; pto.meleeChargeYaw=pyaws[j];
+   pdecoded=RoundTrip(&pfrom,&pto); CHECK(pdecoded.meleeChargeYaw==pyaws[j] && !memcmp(&pdecoded,&pto,sizeof(pto)));
+  }
+  for(i=0;i<=BG_MELEE_CHARGE_DIST_MAX;i++) {
+   memset(&pfrom,0,sizeof(pfrom)); pto=pfrom; pto.meleeChargeDist=i;
+   pdecoded=RoundTrip(&pfrom,&pto); CHECK(pdecoded.meleeChargeDist==i && !memcmp(&pdecoded,&pto,sizeof(pto)));
+   pfrom.meleeChargeDist=BG_MELEE_CHARGE_DIST_MAX-i; pdecoded=RoundTrip(&pfrom,&pto); CHECK(pdecoded.meleeChargeDist==i);
+  }
+  for(i=0;i<=BG_MELEE_CHARGE_DELAY;i++) for(j=0;j<=BG_MELEE_CHARGE_DELAY;j+=7) {
+   memset(&pfrom,0,sizeof(pfrom)); pto=pfrom; pfrom.meleeChargeTime=j; pto.meleeChargeTime=i;
+   pto.meleeChargeDist=i ? 1+i : 0;
+   pdecoded=RoundTrip(&pfrom,&pto); CHECK(pdecoded.meleeChargeTime==i && !memcmp(&pdecoded,&pto,sizeof(pto)));
+  }
+  /* eight bits and no more */
+  memset(&pfrom,0,sizeof(pfrom)); pto=pfrom; pto.meleeChargeTime=256; pto.meleeChargeDist=256;
+  pdecoded=RoundTrip(&pfrom,&pto); CHECK(pdecoded.meleeChargeTime==0 && pdecoded.meleeChargeDist==0);
+ }
+}
 /* An ET_PLAYER entity (BG_PlayerStateToEntityState and ...ExtraPolate) carries MW2's stance
  * (EF_CROUCHING, EF_PRONE from the flags, never from ps.eFlags), the eye unsnapped in
  * origin2[2], and while prone the body's yaw and pitch in origin2[0..1]; all of it survives
@@ -229,7 +322,7 @@ int main(void) {
   * Tactical Insertion types, the top one included, each from every other.
   * Protocol 85 adds grenadeTimeLeft; protocol 87 adds moveClass, 88 stance,
   * and 89 the underbarrel inventory fields. */
- CHECK(CURSOR_HINT_COUNT==6 && PS_CURSOR_HINT_BITS==3 && CURSOR_HINT_INSERTION_ENEMY==5 && PROTOCOL_VERSION==95);
+ CHECK(CURSOR_HINT_COUNT==6 && PS_CURSOR_HINT_BITS==3 && CURSOR_HINT_INSERTION_ENEMY==5 && PROTOCOL_VERSION==96);
  /* MW2's shot count in its three bits: every value it takes (to BG_SHOT_COUNT_MAX, MW2's cap
   * of 4) and the rest of the field, each from every other and alone in a delta; and the three
   * low weapFlags bits used by the trigger and reload. */
@@ -293,7 +386,12 @@ int main(void) {
   from.jumpLand=i+1; decoded=RoundTrip(&from,&to);
   CHECK(decoded.jumpLand==i);
  }
- CHECK(WDRAW_NORMAL==0 && WDRAW_FIRST==1 && WDRAW_ALT==2);
+ CHECK(WDRAW_NORMAL==0 && WDRAW_FIRST==1 && WDRAW_ALT==2 && WDRAW_MELEE_CHARGE==3);
+ /* weaponDraw's two bits hold all four kinds, each from every other */
+ for(i=0;i<4;i++) for(j=0;j<4;j++) {
+  memset(&from,0,sizeof(from)); to=from; from.weaponDraw=i; to.weaponDraw=j;
+  decoded=RoundTrip(&from,&to); CHECK(decoded.weaponDraw==j && !memcmp(&decoded,&to,sizeof(to)));
+ }
  /* moveClass is MW2's nine weapon classes in PS_MOVECLASS_BITS (4): every one,
   * the last included, from every other, and alone in a delta. */
  CHECK(MOVECLASS_COUNT==9 && MOVECLASS_COUNT<=(1<<PS_MOVECLASS_BITS));
@@ -326,5 +424,6 @@ int main(void) {
  TestStanceWire();
  TestStanceUsercmd();
  TestStanceEntity();
+ TestMeleeChargeWire();
  printf("PASS: %d action wire checks\n",checks); return 0;
 }

@@ -607,6 +607,12 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 	int			i;
 	char		*killerName, *obit;
 
+	// MW2's player_die stops a lunge across the ground before anything else
+	// (0x42BC9A-0x42BCA6); its move runs out on the corpse (PM_MeleeChargeMove).
+	if ( BG_MeleeCharging( &self->client->ps ) ) {
+		self->client->ps.velocity[0] = 0;
+		self->client->ps.velocity[1] = 0;
+	}
 	if ( self->client->ps.pm_type == PM_DEAD ) {
 		return;
 	}

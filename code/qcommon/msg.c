@@ -656,7 +656,9 @@ void MSG_WriteDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *
 		from->rightmove == to->rightmove &&
 		from->upmove == to->upmove &&
 		from->buttons == to->buttons &&
-		from->weapon == to->weapon) {
+		from->weapon == to->weapon &&
+		from->meleeChargeYaw == to->meleeChargeYaw &&
+		from->meleeChargeDist == to->meleeChargeDist) {
 			MSG_WriteBits( msg, 0, 1 );				// no change
 			oldsize += 7;
 			return;
@@ -671,6 +673,13 @@ void MSG_WriteDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *
 	MSG_WriteDeltaKey( msg, key, from->upmove, to->upmove, 8 );
 	MSG_WriteDeltaKey( msg, key, from->buttons, to->buttons, 32 );
 	MSG_WriteDeltaKey( msg, key, from->weapon, to->weapon, 8 );
+	// MW2's lunge (MSG_WriteDeltaUsercmdKey 0x60E7CA-0x60E87C): only a command
+	// with the melee bit carries it, the yaw as a 16-bit angle and the
+	// distance as 8 bits, each sent if it differs from the last command's.
+	if ( to->buttons & BUTTON_MELEE ) {
+		MSG_WriteDeltaKey( msg, key, from->meleeChargeYaw, to->meleeChargeYaw, 16 );
+		MSG_WriteDeltaKey( msg, key, from->meleeChargeDist, to->meleeChargeDist, 8 );
+	}
 }
 
 
@@ -701,6 +710,16 @@ void MSG_ReadDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *t
 			to->upmove = -127;
 		to->buttons = MSG_ReadDeltaKey( msg, key, from->buttons, 32);
 		to->weapon = MSG_ReadDeltaKey( msg, key, from->weapon, 8);
+		// MW2's reader (0x491F00) starts from the last command and reads the
+		// lunge only with the melee bit (0x49232C-0x49238F): a command without
+		// it carries the last command's, which Pmove never reads.
+		if ( to->buttons & BUTTON_MELEE ) {
+			to->meleeChargeYaw = MSG_ReadDeltaKey( msg, key, from->meleeChargeYaw, 16 );
+			to->meleeChargeDist = MSG_ReadDeltaKey( msg, key, from->meleeChargeDist, 8 );
+		} else {
+			to->meleeChargeYaw = from->meleeChargeYaw;
+			to->meleeChargeDist = from->meleeChargeDist;
+		}
 	} else {
 		to->angles[0] = from->angles[0];
 		to->angles[1] = from->angles[1];
@@ -710,6 +729,8 @@ void MSG_ReadDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *t
 		to->upmove = from->upmove;
 		to->buttons = from->buttons;
 		to->weapon = from->weapon;
+		to->meleeChargeYaw = from->meleeChargeYaw;
+		to->meleeChargeDist = from->meleeChargeDist;
 	}
 }
 
@@ -1169,6 +1190,10 @@ netField_t	playerStateFields[] =
 { PSF(cursorHintEntIndex), GENTITYNUM_BITS },
 { PSF(cursorHint), PS_CURSOR_HINT_BITS },
 { PSF(grenadeTimeLeft), -16 },
+// MW2's lunge (netfields 0x742900, 0x742910, 0x7428D0): rare, so late
+{ PSF(meleeChargeYaw), 0 },
+{ PSF(meleeChargeDist), 8 },
+{ PSF(meleeChargeTime), 8 },	// ms left of the move, at most BG_MELEE_CHARGE_DELAY
 { PSF(viewangles[2]), 0 },
 { PSF(grapplePoint[0]), 0 },
 { PSF(grapplePoint[1]), 0 },

@@ -200,7 +200,7 @@ static const struct { int weapon, holdFireTime, speed, speedUp, fuse, cooks, can
 #define VICTIM 1
 #define CMD_MSEC 8	/* a 125fps client, one command a server frame */
 static float viewPitch;
-static int forwardMove, cmdWeapon, boomTime[MAX_GENTITIES];
+static int forwardMove, cmdWeapon, boomTime[MAX_GENTITIES], chargeYaw, chargeDist;
 static playerState_t *ps;
 static int Button(int weapon) { return weapon==WP_FLASH ? BUTTON_TACTICAL : BUTTON_LETHAL; }
 static void Link(gentity_t *e) {
@@ -251,6 +251,7 @@ static void CommandMsec(int buttons,int msec) {
  memset(&nextCmd,0,sizeof(nextCmd));
  nextCmd.serverTime=level.time; nextCmd.buttons=buttons; nextCmd.weapon=cmdWeapon;
  nextCmd.angles[PITCH]=ANGLE2SHORT(viewPitch); nextCmd.forwardmove=forwardMove;
+ nextCmd.meleeChargeYaw=chargeYaw; nextCmd.meleeChargeDist=(byte)chargeDist;
  ClientThink(THROWER);
 }
 static void Command(int buttons) { CommandMsec(buttons,CMD_MSEC); }
@@ -560,6 +561,23 @@ static void Kill(void) {
  G_Damage(&g_entities[THROWER],&g_entities[VICTIM],&g_entities[VICTIM],NULL,NULL,1000,0,MOD_MACHINEGUN);
  CHECK(g_entities[THROWER].health<=0 && ps->pm_type==PM_DEAD);
 }
+/* MW2's player_die stops a lunge across the ground before anything else
+ * (0x42BC9A-0x42BCA6): killed in it, the player's velocity across the ground
+ * is 0 with the lunge still set, and its move runs out on the corpse, which
+ * goes nowhere. */
+static void TestLungeDeath(void) {
+ int t; float x, y;
+ Reset(FRAG); Frames(0,200);
+ chargeYaw=0x2000; chargeDist=146; Frame(BUTTON_MELEE); chargeYaw=chargeDist=0;
+ CHECK(ps->weapon==WP_KNIFE && ps->meleeChargeDist==146 && ps->meleeChargeTime==0);
+ Frame(0);
+ CHECK(BG_MeleeCharging(ps) && ps->velocity[0]>0 && ps->velocity[1]>0);
+ Kill();
+ CHECK(ps->velocity[0]==0 && ps->velocity[1]==0 && BG_MeleeCharging(ps));
+ x=ps->origin[0]; y=ps->origin[1];
+ for(t=CMD_MSEC;t<BG_MELEE_CHARGE_DELAY;t+=CMD_MSEC) Frame(0);
+ CHECK(!BG_MeleeCharging(ps) && ps->origin[0]==x && ps->origin[1]==y);
+}
 /* MW2's death drop (player_die 42bd08 -> 5df920): whatever is in hand with a
  * fuse - from HOLD to the throw - is fired where its holder dies, from 40
  * above MW2's feet (BG_OFFHAND_DEATH_HEIGHT above Peace's origin) at up to 160
@@ -801,6 +819,7 @@ static void TestProne(void) {
 
 int main(void) {
  TestData(); TestThrow(); TestCook(); TestChoppedCookOut(); TestDeathDrop(); TestReleaseOnFatalFall();
+ TestLungeDeath();
  TestProne();
  TestEventRing();
  printf("PASS: %d offhand server checks\n",checks); return 0;

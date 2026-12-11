@@ -1386,6 +1386,170 @@ static void PM_DeadMove( void ) {
 
 
 /*
+==============
+PM_ClearMeleeCharge
+
+MW2's clear of the lunge (PMF_MELEE_CHARGE off, the yaw, distance and time
+zeroed: 0x470F0C-0x470F25, 0x572750-0x57276A, 0x572951-0x572973). The flag is
+the distance (BG_MeleeCharging).
+==============
+*/
+static void PM_ClearMeleeCharge( void ) {
+	pm->ps->meleeChargeYaw = 0;
+	pm->ps->meleeChargeDist = 0;
+	pm->ps->meleeChargeTime = 0;
+}
+
+/*
+==============
+PM_SetMeleeCharge
+
+MW2's PM_SetMeleeCharge (0x470ED0), which its melee check calls once every
+knife gate has passed, just before MeleeInit (0x577779): the lunge the
+command asks for (its yaw and distance, which the client's auto melee chose)
+is taken, unless a lunge is already set, the command asks for none, the
+player is not PM_NORMAL, is on a ladder (MW2's PMF_LADDER, 0x470EF9; Peace's
+knife never starts on one anyway, and Peace has no mantle or turret), or is
+in the air: no ground entity and no ground plane (0x571720), so ground too
+steep to walk on, or a player underfoot, is ground here (PM_GroundTrace sets
+the plane for both). Nothing else is asked: no stance, sprint, aim or perk.
+Its time is 0 until the next Pmove step starts it (PM_MeleeChargeStart).
+The yaw is MW2's wire value (a 16-bit angle, as its server reads it,
+0x49235F-0x49237D), so the client predicts the server's.
+==============
+*/
+static void PM_SetMeleeCharge( void ) {
+	if ( BG_MeleeCharging( pm->ps ) || !pm->cmd.meleeChargeDist || pm->ps->pm_type != PM_NORMAL ||
+	     ( pm->ps->stats[STAT_LADDER] & LADDER_ATTACHED ) ||
+	     ( pm->ps->groundEntityNum == ENTITYNUM_NONE && !pml.groundPlane ) ) {
+		PM_ClearMeleeCharge();
+		return;
+	}
+	pm->ps->meleeChargeYaw = SHORT2ANGLE( pm->cmd.meleeChargeYaw & 0xFFFF );
+	pm->ps->meleeChargeDist = pm->cmd.meleeChargeDist;
+	pm->ps->meleeChargeTime = 0;
+}
+
+/*
+==============
+PM_MeleeChargeForward
+
+MW2's YawVectors (0x426010), forward only: the yaw times the float pi/180
+(the double at 0x6E6360 is that float widened, and the product of two floats
+is exact, so it is a float product), its cosine and sine kept as floats.
+==============
+*/
+static void PM_MeleeChargeForward( float yaw, vec3_t forward ) {
+	float angle = yaw * (float)( M_PI / 180.0 );
+
+	forward[0] = cos( angle );
+	forward[1] = sin( angle );
+	forward[2] = 0;
+}
+
+/*
+==============
+PM_MeleeChargeStart
+
+MW2's PM_MeleeChargeStart (0x572740), every Pmove step before the move. With
+no lunge set it zeroes the fields. A lunge whose time is still 0 (set by the
+knife's press on the step before) starts: its time T is the knife's delay in
+seconds, meleeChargeDelay further than player_meleeRange, else meleeDelay
+(0x572786-0x5727CB: the int times the float 0.001 widened, stored as a
+float), and the velocity across the ground becomes the yaw's direction times
+2 dist / T (0x5727EE-0x572826: a deceleration to 0 over T covers dist), up
+and down kept. Its time is T in ms (0x572829-0x572838), so its moves and the
+knife's delay are one count: the last move falls on the hit's command. MW2's
+x87 runs at 53 bits (BG_AdsLerp), so the sums and quotients it keeps on its
+stack are doubles here and only its stores are floats (q3lcc's double is a
+float).
+==============
+*/
+static void PM_MeleeChargeStart( void ) {
+	float	dist, T, speed;
+	vec3_t	forward;
+
+	if ( !BG_MeleeCharging( pm->ps ) ) {
+		PM_ClearMeleeCharge();
+		return;
+	}
+	if ( pm->ps->meleeChargeTime ) {
+		return;
+	}
+	dist = (float)pm->ps->meleeChargeDist;
+	T = (float)( (double)( dist > BG_MELEE_RANGE ? BG_MELEE_CHARGE_DELAY : BG_MELEE_DELAY ) *
+		(double)0.001f );
+	if ( T <= 0 ) {		// no data gives one (bgMeleeChargeTimeFitsWire); MW2 clears it
+		PM_ClearMeleeCharge();
+		return;
+	}
+	speed = (float)( 2.0 * ( (double)dist / (double)T ) );
+	PM_MeleeChargeForward( pm->ps->meleeChargeYaw, forward );
+	pm->ps->velocity[0] = forward[0] * speed;
+	pm->ps->velocity[1] = forward[1] * speed;
+	pm->ps->meleeChargeTime = (int)( (double)T * 1000.0 );
+}
+
+/*
+==============
+PM_MeleeChargeMove
+
+MW2's PM_MeleeChargeMove (0x572850): the lunge's move, in place of the walk
+and the air move (no friction, no push, no gravity, no jump). The speed (the
+velocity's length, Vec3NormalizeTo 0x402570) falls by its whole over the time
+left (0x572888-0x5728AC, held at 0), the move is made at the step's mean
+speed along the velocity laid on the ground (PM_ProjectVelocity, 0x5728EE),
+with no gravity (0x572915) and only if it goes somewhere across the ground,
+and the velocity left is the direction before the move times the new speed
+(0x57291F-0x57293C): a wall or a body changes where the player is, never the
+lunge. Its time counts down by the step (0x57293F), and at 0 the velocity
+across the ground is zeroed and the lunge cleared (0x572951-0x572973). A jump
+down on this step is spent, as in the air (PM_AirMove): MW2's Jump_Check reads
+the last command, and only the walk asks it.
+==============
+*/
+static void PM_MeleeChargeMove( void ) {
+	vec3_t	dir;
+	float	lengthSq, speed, newSpeed, inverse, moveSpeed;
+
+	if ( pm->cmd.upmove >= 10 ) {
+		pm->ps->pm_flags |= PMF_JUMP_HELD;
+	}
+
+	// Vec3NormalizeTo (0x402570): the squares summed at 53 bits, the length a float
+	lengthSq = (float)( ( (double)pm->ps->velocity[0] * pm->ps->velocity[0] +
+		(double)pm->ps->velocity[1] * pm->ps->velocity[1] ) +
+		(double)pm->ps->velocity[2] * pm->ps->velocity[2] );
+	speed = sqrt( lengthSq );
+	inverse = 1.0f / ( speed > 0 ? speed : 1.0f );
+	VectorScale( pm->ps->velocity, inverse, dir );
+
+	newSpeed = speed;
+	if ( speed > 0 ) {
+		newSpeed = (float)( (double)speed - (double)speed /
+			( (double)pm->ps->meleeChargeTime * (double)0.001f ) * (double)pml.frametime );
+		if ( newSpeed < 0 ) {
+			newSpeed = 0;
+		}
+		moveSpeed = (float)( ( (double)speed + (double)newSpeed ) * 0.5 );
+		VectorScale( dir, moveSpeed, pm->ps->velocity );
+	}
+	PM_ProjectVelocity( pm->ps->velocity, pml.groundTrace.plane.normal, pm->ps->velocity );
+	if ( pm->ps->velocity[0] || pm->ps->velocity[1] ) {
+		PM_StepSlideMove( qfalse );
+	}
+	VectorScale( dir, newSpeed, pm->ps->velocity );
+
+	pm->ps->meleeChargeTime -= pml.msec;
+	if ( pm->ps->meleeChargeTime <= 0 ) {
+		pm->ps->velocity[0] = 0;
+		pm->ps->velocity[1] = 0;
+		PM_ClearMeleeCharge();
+	}
+	PM_SetMovementDir();
+}
+
+/*
 ===============
 PM_NoclipMove
 ===============
@@ -3930,6 +4094,42 @@ int BG_WeaponFirstRaiseTime(int weapon) {
 
 /*
 ==============
+BG_MeleeDelay, BG_MeleeTime
+
+MW2's MeleeInit (0x5774E0) gives the knife one of two pairs of times: a
+charge's meleeChargeDelay and meleeChargeTime when it is charging further than
+player_meleeRange (0x577503-0x577519, 0x577528-0x57753C), else meleeDelay and
+meleeTime (0x577581-0x577599). The kind is the knife's weaponDraw
+(WDRAW_MELEE_CHARGE, MW2's weapAnim 9), written as it is drawn
+(BG_BeginWeaponDraw) and kept to its end. ONE rule: pmove's draw and fire
+times, and cgame's clip fits, read it.
+==============
+*/
+int BG_MeleeDelay( const playerState_t *ps ) {
+	return ps->weaponDraw == WDRAW_MELEE_CHARGE ? BG_MELEE_CHARGE_DELAY : BG_MELEE_DELAY;
+}
+
+int BG_MeleeTime( const playerState_t *ps ) {
+	return ps->weaponDraw == WDRAW_MELEE_CHARGE ? BG_MELEE_CHARGE_TIME : BG_MELEE_TIME;
+}
+
+/*
+==============
+BG_MeleeCharging
+
+MW2's PMF_MELEE_CHARGE. Every write of that flag writes meleeChargeDist with
+it (PM_SetMeleeCharge 0x470F0E/0x470F31, PM_MeleeChargeStart 0x572752-0x572757
+and 0x5727DE, PM_MeleeChargeMove 0x57295A), and it is set only with a
+distance that is not 0, so it is on exactly when the distance is: Peace keeps
+no flag (pm_flags is full).
+==============
+*/
+qboolean BG_MeleeCharging( const playerState_t *ps ) {
+	return ps->meleeChargeDist != 0;
+}
+
+/*
+==============
 BG_WeaponDrawTime
 
 How long the gun coming up takes: ONE rule, read by pmove when it stamps the
@@ -3943,6 +4143,7 @@ MW2's RAISING_ALTSWITCH: the gun's altRaiseTime, before any other kind
 ==============
 */
 int BG_WeaponDrawTime(const playerState_t *ps) {
+	if ( ps->weaponDraw == WDRAW_MELEE_CHARGE ) return BG_MeleeDelay( ps );
 	if ( ps->weaponDraw == WDRAW_ALT ) return BG_WeaponAltRaiseTime( ps->weapon );
 	if ( ps->weaponDraw == WDRAW_FIRST ) return BG_WeaponFirstRaiseTime( ps->weapon );
 	if ( ( ps->weaponAction & WA_TYPE_MASK ) && ( ps->weaponAction & WA_FIRED ) &&
@@ -4050,6 +4251,13 @@ void BG_BeginWeaponDraw(playerState_t *ps) {
 	// Deployment is consumed when it STARTS, not when its animation ends.
 	// Holster/YY/sprint may interrupt it without replaying it on every return.
 	if (ps->weaponDraw) ps->slotFlags[slot] &= ~BG_GUN_FIRST_DRAW;
+	// MW2's MeleeInit: the knife charging further than player_meleeRange is
+	// the charge's knife (0x577503-0x577519), with its own times
+	// (BG_MeleeDelay). Nearer, it is the plain knife, which still lunges
+	// (PM_SetMeleeCharge kept the distance, 0x577581: MeleeInit clears nothing).
+	if ( BG_QuickActionInPlace( ps->weapon ) && ps->meleeChargeDist > BG_MELEE_RANGE ) {
+		ps->weaponDraw = WDRAW_MELEE_CHARGE;
+	}
 	ps->weaponstate = WEAPON_RAISING;
 	ps->weaponTime = BG_WeaponDrawTime(ps);
 	ps->weaponAnimTime = -1;
@@ -5599,8 +5807,12 @@ static void PM_UpdateWeaponAction( void ) {
 			if ( (pressed & 2) && pm->ps->ammo[BG_LethalWeapon(pm->ps)] > 0 ) nextAction = WA_LETHAL;
 			else if ( (pressed & 4) && pm->ps->ammo[WP_FLASH] > 0 ) nextAction = WA_TACTICAL;
 			else if ( (pressed & 1) && !(action & WA_TYPE_MASK) && !swapping && !boltOpen && !pml.delayedAction &&
-				!( (pm->ps->pm_flags & PMF_ADS) && BG_WeaponScopeOverlay( pm->ps->weapon ) ) )
+				!( (pm->ps->pm_flags & PMF_ADS) && BG_WeaponScopeOverlay( pm->ps->weapon ) ) ) {
 				nextAction = WA_MELEE;
+				// every knife gate passed: MW2 takes the command's lunge
+				// here, just before MeleeInit (0x577779, 0x577787)
+				PM_SetMeleeCharge();
+			}
 			if (nextAction) {
 				int nextWeapon = PM_QuickActionWeapon( nextAction );
 				// MW2's OffHandInit out of a melee state stamps the gun's whole
@@ -5918,6 +6130,7 @@ static void PM_FinishWeaponChange( void ) {
 	// it, and no slot's first deployment is spent on it.
 	if ( weapon == WP_NONE ) {
 		pm->ps->weaponstate    = WEAPON_READY;
+		pm->ps->weaponDraw     = WDRAW_NORMAL;	// no draw: the knife's kind ends here too
 		pm->ps->weaponTime     = 0;
 		pm->ps->weaponAnimTime = -1;
 		pm->ps->pm_flags      &= ~PMF_PENDING_MAG;
@@ -6204,6 +6417,7 @@ static void PM_WeaponTimeAdjust( int oldTime ) {
 			// The knife's end: MW2 makes the gun under it READY there, with
 			// none of MeleeEnd's quick raise.
 			pm->ps->weapon = gun;
+			pm->ps->weaponDraw = WDRAW_NORMAL;	// no draw: the knife's kind ends with it
 			pm->ps->weaponAnimTime = -1;
 			pm->ps->pm_flags &= ~PMF_PENDING_MAG;
 			pm->ps->weaponAction &= ~( WA_TYPE_MASK | WA_FIRED | WA_RETURNING | WA_RECOVERING );
@@ -7256,17 +7470,17 @@ static void PM_Weapon( void ) {
 	// MW2's fire and melee hit stop a prone crawl (0x576F8B, 0x5774CF)
 	PM_SetProneMoveOverride();
 
-	// One hold: every piece of equipment recovers alike (the knife has its own
-	// meleeTime instead, BG_QuickActionInPlace).
-	if ( BG_IsActionWeapon( pm->ps->weapon ) && !BG_QuickActionInPlace( pm->ps->weapon ) ) {
+	// One hold: every piece of equipment recovers alike. The knife has its own
+	// time instead: MW2's meleeTime (or meleeChargeTime) runs from the press,
+	// of which its draw, meleeDelay (or meleeChargeDelay), is gone.
+	if ( BG_QuickActionInPlace( pm->ps->weapon ) ) {
+		addTime = BG_MeleeTime( pm->ps ) - BG_MeleeDelay( pm->ps );
+	} else if ( BG_IsActionWeapon( pm->ps->weapon ) ) {
 		addTime = BG_QUICK_ACTION_HOLD;
 	} else switch( pm->ps->weapon ) {
 	default:
 	case WP_GAUNTLET:
 		addTime = 400;
-		break;
-	case WP_KNIFE:
-		addTime = BG_MELEE_TIME - BG_MELEE_DELAY;	// MW2's meleeTime runs from the press
 		break;
 	case WP_LIGHTNING:
 		addTime = 50;
@@ -7517,6 +7731,18 @@ void PmoveSingle (pmove_t *pmove) {
 	pm->watertype = 0;
 	pm->waterlevel = 0;
 
+	// MW2's lunge drives the player full forward (PmoveSingle 0x5743FC-0x574409,
+	// before the freeze's mask, which then zeroes it): written into the command
+	// itself, as MW2 writes it and as the freeze, the talk and death overwrite
+	// it here, so a chopped command's later Pmove steps keep it. An overwrite,
+	// not a scale: replayed or chopped, it cannot compound. The lunge's move
+	// reads only the velocity (PM_MeleeChargeMove); the forced forward is what
+	// a ladder grabbed in it climbs with, and what the legs and the bob see.
+	if ( BG_MeleeCharging( pm->ps ) ) {
+		pm->cmd.forwardmove = 127;
+		pm->cmd.rightmove = 0;
+	}
+
 	// MW2's PMF_FROZEN (PmoveSingle 57440d-57445d): the command keeps only its
 	// stance buttons, which PM_CheckDuck then does not read, and its moves and
 	// the player's velocity are zeroed. Everything else runs on: the eye, the
@@ -7722,6 +7948,11 @@ void PmoveSingle (pmove_t *pmove) {
 
 	PM_DropTimers();
 
+	// MW2's PM_MeleeChargeStart (0x574AFE), then its move order (0x574B06-
+	// 0x574B45): the ladder, then the lunge, then the walk and the air. A
+	// ladder grabbed in a lunge takes the move and holds the lunge's time.
+	PM_MeleeChargeStart();
+
 #ifdef MISSIONPACK
 	if ( pm->ps->powerups[PW_INVULNERABILITY] ) {
 		PM_InvulnerabilityMove();
@@ -7729,6 +7960,8 @@ void PmoveSingle (pmove_t *pmove) {
 #endif
 	if ( pm->ps->stats[STAT_LADDER] & LADDER_ATTACHED ) {
 		PM_LadderMove();
+	} else if ( BG_MeleeCharging( pm->ps ) ) {
+		PM_MeleeChargeMove();
 	} else if ( pm->ps->powerups[PW_FLIGHT] ) {
 		// flight powerup doesn't allow jump and has different friction
 		PM_FlyMove();

@@ -48,6 +48,13 @@ Both go in `out\build\x64-Debug\Debug\baseq3\`:
 - `dev/peace-autoexec.cfg` → rename to `autoexec.cfg`
 - `dev/peace-gamepad.cfg` → copy as-is, keep the name (autoexec execs it by name)
 
+`assets/baseq3/peace-macros.cfg` is already there after a build (`exec
+peace-macros`): the public MW2 trick binds under Peace's button names, each in
+a variable of its own name, the classes they need (`vstr class_<name>`, then
+respawn) and `com_maxfps 57`, the rate they count frames at. A line goes
+under the class it needs. The macro tests read that file: change a line or a
+class there and in `dev/tests/macro_player.h` together (`dev/MACROS.md`).
+
 The stance binds are MW2's (owner's decision). PC (MW2's
 `default_mp_controls.cfg`): SPACE `+gostand` (stands up; jumps only when
 standing), CTRL `toggleprone`, `c` `togglecrouch` (a toggle now, not a held
@@ -1990,7 +1997,7 @@ reload's re-armed first round at two frame rates (`spasreloadnac`,
 `spasnac125`), on the third pass's shell with every segment counted afresh
 (`3spasnac`) and on a magazine's round (`interreloadnac`, `intermararnac`);
 after a shot fired by hand and Y, Y, which works the action again from its
-start, the bolt NAC on its close note (`intertittynac`, the SPAS's line,
+start, the bolt NAC on its close note (`intertittynac`, `spastittynac`,
 `intertittynaceq`, `spastittynaceq`), the M NAC (`spasmnac`: X on the command
 before the close note's, Y on the moved round's, the client's shot on the
 action's end) and the skree (`interskree`, `spassnacyy`); the Moni
@@ -2005,7 +2012,15 @@ holds the player to the real `cmd.c`, `cl_keys.c`, `cl_input.c` and
 every wait count and form, a wait left at a line's end, a line bound to the
 key itself, and the Y press (in the next command only, kept across a second
 draw, never console text). The binds whose numbers MW2's code does not give
-are listed in `dev/MACROS.md` and not followed.
+are listed in `dev/MACROS.md` and not followed. Both tests read the shipped
+`assets/baseq3/peace-macros.cfg`: `macro_test.c` requires every line it plays
+to be the file's own text under the bind's name, the file's frame rate to be
+the one played, and (in baseq3's numbering, which the class strings carry) the
+class each line is played with to be the class the file lists it under, every
+class in the file used; `macro_client_test.c` runs the file through the real
+console (`set`, `bind`, the buffer's quotes and comments), each class variable
+through `vstr` into `peace_loadout`, and each key the file binds, whose frames
+have to be the player's.
 
 `dev/tests/sf_test.c` (in `run-masterkey`) runs the SPAS's pump, the
 M300's bolt and the G19's SF side by side through the real

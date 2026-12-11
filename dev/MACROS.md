@@ -13,9 +13,29 @@ names a bind or a trick.
 
 ## Using them
 
+`exec peace-macros` (`assets/baseq3/peace-macros.cfg`, in the build's `baseq3`
+after a build) does all of this: it sets `com_maxfps 57`, puts every line below
+in a variable of its own name, defines the classes they need and binds three
+keys (F5 `Tacflip`, F6 `shotroll`, F7 `glide`). Then:
+
+```
+vstr class_m300mm     the class a line is listed under in the file
+kill                  a class applies on your next spawn
+bind F8 "vstr internac"
+```
+
+The classes are `class_spasmm` and `class_spas` (the SPAS in hand, the M300
+behind it, with and without Muscle Memory), `class_m300mm` and `class_m300`
+(the other way round), `class_zoomload` (the M300 with the throwing knife),
+`class_moni` (the M16 and its Masterkey) and `class_tacflip` (the G19 with the
+Tactical Knife). The frame rate is a saved setting: `com_maxfps 85` is Peace's
+default. The tests read that file, so what it holds is what they play.
+
+By hand:
+
 - `com_maxfps 57`. The lines count frames, so each is right at one frame rate:
   57 (17ms frames), except `spasnac125` (125, 8ms frames). Peace's default is
-  85.
+  85. Keep vsync off (`r_swapInterval 0`), or the frames are the display's.
 - Put a line in a variable and bind the variable, as the public configs do:
 
   ```
@@ -88,7 +108,7 @@ there.
 | Bind | Text (Peace's names) | Needs | What lands |
 |---|---|---|---|
 | `intertittynac` | `weapnext;wait 10;weapnext;wait 72;weapnext;wait 3` | M300 | Y on the bolt's close: instant swap, the bolt owed (the bolt NAC) |
-| (unnamed, after `spasmaranac`) | `weapnext;wait 10;weapnext;+ads;wait 55;weapnext;wait 3;-ads` | SPAS | the same on the pump's close, aimed |
+| `spastittynac` (Peace's name: the configs' line after `spasmaranac` has none) | `weapnext;wait 10;weapnext;+ads;wait 55;weapnext;wait 3;-ads` | SPAS | the same on the pump's close, aimed |
 | `intertittynaceq` | `weapnext;wait 10;weapnext;wait 74;+tactical;-tactical` | M300, a flash | the flash on the bolt's close: in hand at once |
 | `spastittynaceq` | `weapnext;wait 10;weapnext;+ads;wait 56;-ads;+tactical;-tactical` | SPAS, a flash | the same on the pump's close |
 | `spasmnac` | `+ads;weapnext;wait 5;weapnext;wait 53;+usereload;wait 1;+attack;wait 10;weapnext;-attack;-usereload;-ads` | SPAS, MM | X the command before the pump's close: the reload takes the pump's delay, and Y on its moved shell is instant, the pump paid (the M NAC). The trigger, down with X, fires a shot on your screen that the server never fires, wherever your client did not yet have X's bit |
@@ -193,6 +213,10 @@ None of them is followed.
   the real `cmd.c`, `cl_keys.c`, `cl_input.c` and `cl_cgame.c`, frame for
   frame: every line typed and through `bind` and `vstr`, every wait count, a
   line bound to the key itself, and the Y press's one command.
+- Both read `assets/baseq3/peace-macros.cfg`: every line played is the file's
+  own text, each is played with the class the file lists it under, and the
+  file goes through the real console, its class variables and its keys
+  included.
 - `dev/tests/weapon_pose_test.c`: the picture on `shotroll`'s own commands (the
   SPAS goes round the long way, in view on every frame) and on `Tacflip`'s
   (`TestGunTracks`, `TestKnifeTracks`).

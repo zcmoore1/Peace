@@ -212,7 +212,7 @@ static const macroLine_t macroLines[L_COUNT] = {
 	{ "intertittynac",
 		"weapnext;wait 10;weapnext;wait 72;weapnext;wait 3",
 		"weapnext;wait 10;weapnext;wait 72;weapnext;wait 3" },
-	{ "the SPAS's titty nac",	/* its name is missing from the configs: the line after spasmaranac's */
+	{ "spastittynac",	/* Peace's name for it: its own is missing from the configs (the line after spasmaranac's) */
 		"weapnext;wait 10;weapnext;+speed_throw;wait 55;weapnext;wait 3;-speed_throw",
 		"weapnext;wait 10;weapnext;+ads;wait 55;weapnext;wait 3;-ads" },
 	{ "intertittynaceq",

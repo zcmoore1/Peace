@@ -32,6 +32,8 @@ void CL_CreateNewCommands( void );
 void CL_SetUserCmdValue( int userCmdValue, float sensitivityScale, float aimFraction );	/* cl_cgame.c's */
 void Cmd_Wait_f( void );
 void Cmd_Vstr_f( void );
+void Cvar_Set_f( void );
+void Key_Bind_f( void );
 extern kbutton_t in_left, in_right, in_forward, in_back, in_lookup, in_lookdown, in_moveleft, in_moveright,
 	in_strafe, in_speed, in_up, in_down, in_jump, in_buttons[32];
 extern int cmd_wait;
@@ -304,11 +306,99 @@ static void TestSwapPress( void ) {
 	where = "";
 }
 
+/* ---- 5. the shipped config ----
+ * assets/baseq3/peace-macros.cfg through the real console, as exec runs a file:
+ * its text put in the buffer and executed, with the real set and bind and the
+ * buffer's own reading of quotes, semicolons and comments. After it the frame
+ * rate is the one the lines count in; every public line is whole in a variable
+ * of its own name; nothing in the file was a command the client does not have;
+ * each class variable, run through vstr, leaves its loadout in peace_loadout;
+ * and each key the file binds plays its line, frame for frame the player's. */
+#define CFG_PATH	"assets/baseq3/peace-macros.cfg"
+#define CFG_KEYS	16
+static int echoes;
+static void Echo_f( void ) { echoes++; }
+static void TestShippedConfig( void ) {
+	static const char set[] = "set peace_loadout ";
+	static char text[32768];
+	char bindings[CFG_KEYS][64], *at;
+	int keys[CFG_KEYS], nKeys = 0, n, i, key, classes = 0;
+	FILE *f = fopen( CFG_PATH, "rb" );
+	where = "the shipped config";
+	CHECK( f != NULL );
+	n = (int)fread( text, 1, sizeof( text ) - 1, f );
+	fclose( f );
+	CHECK( n > 0 && n < (int)sizeof( text ) - 1 );
+	text[n] = 0;
+	Reset();
+	echoes = 0;
+	Cbuf_AddText( text );	/* Cmd_Exec_f */
+	Cbuf_AddText( "\n" );
+	Cbuf_Execute();
+	CHECK( !unknownCommands && !cmd_wait && echoes > 0 && nY == 0 );
+	CHECK( Cvar_VariableIntegerValue( "com_maxfps" ) == MACRO_MAXFPS );
+	for ( i = 0; i < L_COUNT; i++ ) {
+		where = macroLines[i].name;
+		CHECK( !strcmp( Cvar_VariableString( macroLines[i].name ), macroLines[i].peace ) );
+	}
+	where = "the shipped config";
+	/* its classes */
+	for ( at = text; ( at = strstr( at, "set class_" ) ) != NULL; ) {
+		char name[64], run[80];
+		const char *value;
+		for ( i = 0, at += 4; i < (int)sizeof( name ) - 1 && *at && *at != ' '; i++ ) name[i] = *at++;
+		name[i] = 0;
+		value = Cvar_VariableString( name );
+		CHECK( !strncmp( value, set, sizeof( set ) - 1 ) && value[sizeof( set ) - 1] );
+		Cvar_Set( "peace_loadout", "" );
+		Com_sprintf( run, sizeof( run ), "vstr %s", name );
+		Begin(); Run( run ); End();
+		CHECK( !strcmp( Cvar_VariableString( "peace_loadout" ), value + sizeof( set ) - 1 ) && !unknownCommands );
+		classes++;
+	}
+	CHECK( classes > 0 );
+	/* its keys */
+	for ( key = 0; key < MAX_KEYS; key++ ) {
+		const char *b = Key_GetBinding( key );
+		if ( !b || !b[0] ) continue;
+		CHECK( nKeys < CFG_KEYS && strlen( b ) < sizeof( bindings[0] ) );
+		keys[nKeys] = key;
+		strcpy( bindings[nKeys++], b );
+	}
+	CHECK( nKeys > 0 );
+	for ( n = 0; n < nKeys; n++ ) {
+		macro_t m;
+		int k, tail = 4, line;
+		where = "the shipped config";
+		CHECK( !strncmp( bindings[n], "vstr ", 5 ) );
+		for ( line = 0; line < L_COUNT; line++ ) if ( !Q_stricmp( bindings[n] + 5, macroLines[line].name ) ) break;
+		CHECK( line < L_COUNT );
+		where = macroLines[line].name;
+		Reset();
+		Key_SetBinding( keys[n], bindings[n] );
+		Macro_Begin( &m, macroLines[line].mw2, NULL );
+		for ( k = 0; !Macro_Over( &m ) || tail-- > 0; k++ ) {
+			CHECK( k < 400 );
+			Begin();
+			if ( k == 0 ) Press( keys[n], 5 );
+			if ( k == 3 ) Release( keys[n], 9 );
+			End();
+			Same( &m );
+		}
+		CHECK( !unknownCommands && m.nTok > 0 );
+		Key_SetBinding( keys[n], "" );
+	}
+	where = "";
+}
+
 int main( void ) {
 	extern cvar_t *cl_run, *cl_yawspeed, *cl_pitchspeed, *cl_anglespeedkey;
 	Cbuf_Init();
 	Cmd_AddCommand( "vstr", Cmd_Vstr_f );	/* Cmd_Init's two, as it adds them; the rest of it reads files */
 	Cmd_AddCommand( "wait", Cmd_Wait_f );
+	Cmd_AddCommand( "echo", Echo_f );	/* Cmd_Init's echo prints; here it is counted */
+	Cmd_AddCommand( "set", Cvar_Set_f );	/* Cvar_Init's */
+	Cmd_AddCommand( "bind", Key_Bind_f );	/* CL_InitKeyCommands' */
 	cl_run = Cvar_Get( "cl_run", "1", 0 );	/* cl_main.c's, which CL_KeyMove and CL_AdjustAngles read */
 	cl_yawspeed = cl_pitchspeed = cl_anglespeedkey = &zero;
 	CL_InitInput();
@@ -317,6 +407,7 @@ int main( void ) {
 	TestWaits();
 	TestDirectBind();
 	TestSwapPress();
+	TestShippedConfig();
 	printf( "PASS: the bind player against the real client (%d checks, %d ms frames)\n", checks, MACRO_MSEC );
 	return 0;
 }

@@ -87,6 +87,77 @@ static class_t Class(int slot0, int slot1, int perk) {
 	return c;
 }
 
+/* The gun behind the class's own, as the shipped config's classes pair them. */
+static int Behind(int gun) { return gun == WP_SHOTGUN ? WP_M40A3 : WP_SHOTGUN; }
+
+/* ---- the shipped config ----
+ * assets/baseq3/peace-macros.cfg is these lines ready to exec: each one under
+ * Peace's button names in a variable of the bind's own name, the frame rate
+ * they are written for, and the classes they need ("set class_<name>", whose
+ * text sets that loadout). A line is listed under the class it needs; one
+ * listed before the first class is one any class plays. The lines the tests
+ * play are checked against the config's own text, and the class each is played
+ * with against the class the config lists it under (the class strings carry
+ * baseq3's weapon numbers, so that half is checked in that numbering only). */
+#define CFG_PATH	"assets/baseq3/peace-macros.cfg"
+#define CFG_SETS	64
+typedef struct { char name[32], value[MAX_CVAR_VALUE_STRING]; int group, played; } cfgSet_t;
+static cfgSet_t cfgSets[CFG_SETS];
+static int nCfgSets;
+static int IsClassSet(const cfgSet_t *s) { return !strncmp(s->name, "class_", 6); }
+static int ConfigSet(const char *name) {
+	int i;
+	for (i = 0; i < nCfgSets; i++) if (!Q_stricmp(cfgSets[i].name, name)) return i;
+	return -1;
+}
+/* Its "set <name> <value>" lines, in order. */
+static void ReadConfig(void) {
+	FILE *f = fopen(CFG_PATH, "r");
+	char line[1024];
+	int group = -1;
+	where = "the shipped config";
+	CHECK(f != NULL);
+	while (fgets(line, sizeof(line), f)) {
+		char *name = line + strspn(line, " \t"), *value, *end;
+		cfgSet_t *s;
+		if (strncmp(name, "set ", 4)) continue;
+		name += 4;
+		value = strchr(name, ' ');
+		CHECK(value != NULL);
+		*value++ = 0;
+		if (*value == '"') { end = strchr(++value, '"'); CHECK(end != NULL); }
+		else end = value + strcspn(value, "\r\n");
+		*end = 0;
+		CHECK(nCfgSets < CFG_SETS);
+		s = &cfgSets[nCfgSets];
+		CHECK(strlen(name) < sizeof(s->name) && strlen(value) < sizeof(s->value));
+		strcpy(s->name, name); strcpy(s->value, value);
+		s->played = 0;
+		if (IsClassSet(s)) { group = nCfgSets; s->group = -1; }
+		else s->group = group;
+		nCfgSets++;
+	}
+	fclose(f);
+	where = "";
+}
+#ifndef MISSIONPACK
+/* The class a line is played with is the class the config lists it under. */
+static void ShippedClass(const bg_class_t *cl) {
+	static const char set[] = "set peace_loadout ";
+	int i = ConfigSet(where), k;
+	const cfgSet_t *g;
+	bg_class_t shipped;
+	if (i < 0 || cfgSets[i].group < 0) return;	/* not a line's play, or a line any class plays */
+	g = &cfgSets[cfgSets[i].group];
+	CHECK(!strncmp(g->value, set, sizeof(set) - 1) && BG_ParseClass(g->value + sizeof(set) - 1, &shipped));
+	for (k = 0; k < SLOT_COUNT; k++) CHECK(shipped.slot[k] == cl->slot[k] && shipped.attachments[k] == cl->attachments[k]);
+	for (k = 0; k < BG_PERK_SLOTS; k++) CHECK(shipped.perk[k] == cl->perk[k]);
+	CHECK(shipped.lethal == cl->lethal && shipped.lethalCount == cl->lethalCount);
+	CHECK(shipped.tactical == cl->tactical && shipped.tacticalCount == cl->tacticalCount);
+	cfgSets[i].played = cfgSets[cfgSets[i].group].played = 1;
+}
+#endif
+
 /* Slot 0's gun in hand and ready, drawn before, standing on the floor. */
 static void Setup(const class_t *c) {
 	bg_class_t cl = *BG_Class(0);
@@ -102,6 +173,9 @@ static void Setup(const class_t *c) {
 	cl.tactical = WP_FLASH; cl.tacticalCount = BG_ClassEquipmentCount(WP_FLASH);
 	cl.perk[0] = c->perk; cl.perk[1] = cl.perk[2] = PERK_NONE;
 	CHECK(BG_ValidateClass(&cl));
+#ifndef MISSIONPACK
+	ShippedClass(&cl);
+#endif
 	BG_ApplyClass(ps, &cl);
 	BG_SpawnStance(ps);
 	ps->stats[STAT_HEALTH] = 100;
@@ -417,7 +491,7 @@ static int AfterNote(int seq, int ammo) {
 static int PlayNac(const nac_t *t) {
 	int reload = Macro_BitIndex(BUTTON_RELOAD);
 	msec = 1000 / t->maxfps;
-	nacClass = Class(t->gun, WP_M16, t->perk);
+	nacClass = Class(t->gun, Behind(t->gun), t->perk);
 	nacClass.roundDown = t->roundDown;
 	Use(&nacClass);
 	Play(&nacClass, macroLines[t->line].mw2, 0, Frames(BG_WeaponDropTime(held)) + 8);
@@ -552,7 +626,7 @@ static void TestTitty(void) {
 	for (i = 0; i < (int)ARRAY_LEN(titties); i++) {
 		const titty_t *t = &titties[i];
 		const char *text = macroLines[t->line].mw2;
-		class_t c = Class(t->gun, WP_M16, PERK_NONE);
+		class_t c = Class(t->gun, Behind(t->gun), PERK_NONE);
 		int tactical = Macro_BitIndex(BUTTON_TACTICAL);
 		where = macroLines[t->line].name;
 		Use(&c);
@@ -601,7 +675,7 @@ static void TestTitty(void) {
  * the first command the action lets it (its end, E). */
 static void TestMNac(void) {
 	const char *text = macroLines[L_SPASMNAC].mw2;
-	class_t c = Class(WP_SHOTGUN, WP_M16, PERK_MUSCLE_MEMORY);
+	class_t c = Class(WP_SHOTGUN, Behind(WP_SHOTGUN), PERK_MUSCLE_MEMORY);
 	int k, d, y1s[8], n;
 	where = macroLines[L_SPASMNAC].name;
 	Use(&c);
@@ -654,7 +728,7 @@ static void TestSkree(void) {
 	int i, k, y1s[8], n;
 	for (i = 0; i < (int)ARRAY_LEN(skrees); i++) {
 		const skree_t *t = &skrees[i];
-		class_t c = Class(t->gun, WP_M16, PERK_NONE);
+		class_t c = Class(t->gun, Behind(t->gun), PERK_NONE);
 		where = macroLines[t->line].name;
 		Use(&c);
 		CHECK(HasAction());
@@ -771,7 +845,7 @@ static void TestFakeShot(void) {
  * aim button, down all the while, aims on the server and not on that client.
  * X held a frame longer is in r's command: a real reload on both. */
 static void TestZoomload(void) {
-	class_t c = Class(WP_M40A3, WP_M16, PERK_NONE);
+	class_t c = Class(WP_M40A3, Behind(WP_M40A3), PERK_NONE);
 	int p, y, r, xd, xu, ad, au, n, k, swaps, full, wait;
 	c.lethal = WP_THROWING_KNIFE; c.roundDown = 1;
 	where = macroLines[L_ZOOMLOADTK].name;
@@ -879,7 +953,7 @@ static void TestSprintBinds(void) {
 	 * holster begins in the sprint. */
 	for (press = 0; press < 2; press++) {
 		where = macroLines[L_TACFLIP].name;
-		c = Class(WP_G19, WP_M16, PERK_NONE);
+		c = Class(WP_G19, Behind(WP_G19), PERK_NONE);
 		c.attachment = BG_ATTACHMENT_TACTICAL_KNIFE;
 		Use(&c);
 		Plain();
@@ -900,9 +974,38 @@ static void TestSprintBinds(void) {
 	where = "";
 }
 
+/* ---- 7. the shipped config ----
+ * It has the frame rate the lines count in, every line the tests play, under
+ * its own name and as it is played, and nothing else but the classes; and (in
+ * baseq3's numbering) every class in it is one a line was played with, every
+ * line listed under a class was played with that class. */
+static void TestShippedConfig(void) {
+	int i, k;
+	where = "the shipped config";
+	cls = NULL;	/* the last play's class is gone */
+	i = ConfigSet("com_maxfps");
+	CHECK(i >= 0 && atoi(cfgSets[i].value) == MACRO_MAXFPS && cfgSets[i].group < 0);
+	for (i = 0; i < L_COUNT; i++) {
+		k = ConfigSet(macroLines[i].name);
+		CHECK(k >= 0 && !strcmp(cfgSets[k].value, macroLines[i].peace));
+	}
+	for (i = 0; i < nCfgSets; i++) {
+		const cfgSet_t *s = &cfgSets[i];
+		int line = 0;
+		for (k = 0; k < L_COUNT; k++) if (!Q_stricmp(s->name, macroLines[k].name)) line++;
+		CHECK(ConfigSet(s->name) == i);	/* set once */
+		CHECK(line == 1 || IsClassSet(s) || !strcmp(s->name, "com_maxfps"));
+#ifndef MISSIONPACK
+		if (IsClassSet(s) || (line && s->group >= 0)) CHECK(s->played);
+#endif
+	}
+	where = "";
+}
+
 int main(void) {
 	Plain();
 	cls = NULL;
+	ReadConfig();
 	TestPlayer();
 	TestNames();
 	TestNacs();
@@ -914,6 +1017,7 @@ int main(void) {
 	TestFakeShot();
 	TestZoomload();
 	TestSprintBinds();
+	TestShippedConfig();
 	printf("PASS: %d macro checks (the public binds through the real selection, Pmove and use step, %d ms commands, spasnac125 at %d)\n",
 		checks, MACRO_MSEC, 1000 / 125);
 	return 0;

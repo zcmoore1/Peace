@@ -24,6 +24,10 @@ cl %flags% /Feout\build\masterkey-tests\mnac.exe dev\tests\mnac_test.c code\cgam
 if errorlevel 1 goto fail
 out\build\masterkey-tests\mnac.exe
 if errorlevel 1 goto fail
+cl %flags% /Feout\build\masterkey-tests\macro.exe dev\tests\macro_test.c code\cgame\cg_playerstate.c dev\tests\pickup_pmove_driver.c %game% %common% /link /OPT:REF
+if errorlevel 1 goto fail
+out\build\masterkey-tests\macro.exe
+if errorlevel 1 goto fail
 cl %flags% /Feout\build\masterkey-tests\empty-switch.exe dev\tests\empty_switch_test.c code\cgame\cg_event.c code\cgame\cg_playerstate.c dev\tests\pickup_pmove_driver.c %game% %common% /link /OPT:REF
 if errorlevel 1 goto fail
 out\build\masterkey-tests\empty-switch.exe

@@ -16,3 +16,12 @@ ${CC:-cc} -std=gnu99 -O0 -g -ffunction-sections -fdata-sections ${STANCEINPUT_TE
  code/qcommon/cmd.c code/qcommon/cvar.c code/qcommon/q_shared.c code/qcommon/q_math.c $client \
  -Wl,--gc-sections -lm -o out/tests/stance-input-test
 out/tests/stance-input-test
+# The bind player the macro test plays the public binds with (macro_player.h),
+# held to the same real client: cmd.c's buffer, wait and vstr, cl_keys.c's
+# binds, cl_input.c's buttons and command builder, and cl_cgame.c's hand-over
+# of cgame's selection and Y press.
+${CC:-cc} -std=gnu99 -O0 -g -ffunction-sections -fdata-sections ${STANCEINPUT_TEST_FLAGS:-} \
+ dev/tests/macro_client_test.c code/client/cl_input.c code/client/cl_keys.c code/client/cl_gamepadaim.c code/client/cl_cgame.c \
+ code/qcommon/cmd.c code/qcommon/cvar.c code/qcommon/q_shared.c code/qcommon/q_math.c $client \
+ -Wl,--gc-sections -lm -o out/tests/macro-client-test
+out/tests/macro-client-test

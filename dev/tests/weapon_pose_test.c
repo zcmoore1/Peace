@@ -2,6 +2,7 @@
  * Ownership follows action categories, not weapon IDs or named glitches. */
 #include "../../code/cgame/cg_anim.c"
 #include "../../code/game/bg_g19_data.h"	/* the knife model's joints, for TestKnifeTracks */
+#include "macro_player.h"	/* the public bind for the roll, for TestGunTracks */
 cg_t cg;
 static int checks;
 static FILE *input;
@@ -3042,7 +3043,27 @@ static qboolean GunInView(const modelPose_t *pose) {
  }
  return qfalse;
 }
-enum { GUN_STICK_UP, GUN_PRESS_AGAIN, GUN_SPRINT_ON, GUN_NO_SPRINT, GUN_Y_FIRST, GUN_AT_REST, GUN_CARRY, GUN_WAYS };
+enum { GUN_STICK_UP, GUN_PRESS_AGAIN, GUN_SPRINT_ON, GUN_NO_SPRINT, GUN_Y_FIRST, GUN_AT_REST, GUN_CARRY, GUN_WAYS, GUN_MACRO };
+/* The public bind for the roll (macro_player.h's shotroll, written for MW2 at
+ * com_maxfps 57), as commands counted from the raise's first: the command its
+ * sprint is first in, the one its Y is first seen on, and the one its Y back
+ * is, which is the command its stick and its sprint are let go on. Its first Y
+ * is the NAC that brings the SPAS up (macro_test.c). */
+static int gunMacroSprint,gunMacroY,gunMacroBack;
+static void GunMacro(void) {
+ macro_t m;
+ int b,f,raise,sprint=Macro_BitIndex(BUTTON_SPRINT);
+ Macro_Begin(&m,macroLines[L_SHOTROLL].mw2,NULL);
+ while(!Macro_Over(&m)) Macro_Frame(&m,&b,&f);
+ CHECK(!m.unknown && m.nY==3);
+ raise=m.yFrame[0]+1;	/* a weapnext's selection is first in the next frame's command */
+ gunMacroSprint=m.downFrame[sprint]-raise;
+ gunMacroY=m.yFrame[1]+1-raise;
+ gunMacroBack=m.yFrame[2]+1-raise;
+ CHECK(m.forwardDown>=raise && m.forwardDown<m.downFrame[sprint]);
+ CHECK(gunMacroSprint>0 && gunMacroY>gunMacroSprint && gunMacroBack>gunMacroY);
+ CHECK(m.forwardUp-raise==gunMacroBack && m.upFrame[sprint]-raise==gunMacroBack);
+}
 typedef struct {
  int clip;		/* the clip the forced idle took */
  qboolean round;	/* the gun passed half a turn from rest: it went the long way */
@@ -3080,7 +3101,8 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
    CHECK(flowPs.weaponstate==WEAPON_SPRINTING);
   }
  } else {
-  for(t=0;t<10000 && flowPs.weaponTime>BG_WeaponDrawTime(&flowPs)*(6-sixth)/6;t+=gunMsec) GunStep();
+  if(way==GUN_MACRO) for(k=1;k<gunMacroSprint;k++) GunStep();	/* the bind's own commands, from the raise's first */
+  else for(t=0;t<10000 && flowPs.weaponTime>BG_WeaponDrawTime(&flowPs)*(6-sixth)/6;t+=gunMsec) GunStep();
   CHECK(flowPs.weaponstate==WEAPON_RAISING && move->clip==draw && move->fit==MOVE_FIT_FORWARD);
   if(way!=GUN_NO_SPRINT && way!=GUN_Y_FIRST) {
    /* sprint: the flag goes on and the gun comes on up */
@@ -3088,6 +3110,7 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
    CHECK((flowPs.pm_flags&PMF_SPRINTING) && flowPs.weaponstate==WEAPON_RAISING);
    CHECK(cg_retainedActive && retained->clip==draw);
   }
+  if(way==GUN_MACRO) for(k=gunMacroSprint+1;k<gunMacroY;k++) GunStep();
  }
  /* Y */
  FlowSlot(SLOT_PRIMARY); GunStep();
@@ -3120,9 +3143,10 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
    flow.cmd.buttons=0; GunStep(); CHECK(flowPs.pm_flags&PMF_SPRINTING);
    flow.cmd.buttons=BUTTON_SPRINT; GunStep(); flow.cmd.buttons=0;
   } else if(way==GUN_SPRINT_ON) GunStep();
+  else if(way==GUN_MACRO) { for(k=gunMacroY+1;k<gunMacroBack;k++) GunStep(); }	/* the sprint runs on to the Y back */
   else { flow.cmd.buttons=0; flow.cmd.forwardmove=0; GunStep(); }
   CHECK(flowPs.weaponstate==WEAPON_DROPPING && CG_WeapAnim_HoldsDrop());
-  CHECK(!(flowPs.pm_flags&PMF_SPRINTING)==(way!=GUN_SPRINT_ON));
+  CHECK(!(flowPs.pm_flags&PMF_SPRINTING)==(way!=GUN_SPRINT_ON && way!=GUN_MACRO));
  }
  for(t=0;t<wait;t+=gunMsec) GunStep();
  CHECK(flowPs.weaponstate==WEAPON_DROPPING);
@@ -3136,9 +3160,11 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
  side=QuatDot4(q,rest);
  out->apart=JointTurn(q,rest);
  GunBarrel(rest,home);
- /* Y back: ready at once */
+ /* Y back: ready at once (the bind lets go of the stick and the sprint on this very command) */
+ if(way==GUN_MACRO) { flow.cmd.buttons=0; flow.cmd.forwardmove=0; }
  FlowSlot(SLOT_SECONDARY); GunStep();
  CHECK(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
+ if(way==GUN_MACRO) CHECK(!(flowPs.pm_flags&PMF_SPRINTING));
  CHECK(!CG_WeapAnim_HoldsDrop() && move->fit==MOVE_FIT_FORCED_IDLE && move->clip==shown);
  out->clip=move->clip;
  span=CG_WeapAnim_ClockSpan(def,move->clip);
@@ -3299,6 +3325,18 @@ static void TestGunTracks(void) {
   GunYY(GUN_STICK_UP,qfalse,1,0,-1,&turn);
   def->tracks=qtrue;
   CHECK(turn.clip==WANIM_RAISE && !turn.round && turn.far<=reach+2);
+ }
+ /* The public bind's own buttons, at the 17ms of the 57 a second it was written
+  * for: its sprint a moment into the raise, its Y in that sprint, and its Y
+  * back on the command it lets go of the stick. The sprint ends on that command
+  * and the holster is taken back on it, and the gun goes round. */
+ gunMsec=MACRO_MSEC;
+ GunMacro();
+ for(first=0;first<2;first++) {
+  GunYY(GUN_MACRO,first,0,0,-1,&turn);
+  CHECK(turn.clip==(first ? WANIM_FIRST_RAISE : WANIM_RAISE));
+  CHECK(turn.round && turn.far>reach+2 && turn.turned>360-turn.apart-1);
+  GunPrint("the public bind:",first,&turn);
  }
  nativePose=qfalse;
 }

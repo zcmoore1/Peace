@@ -209,7 +209,12 @@ begins, and the gun is ready a frame after that. MW2's client does all of
 that the same way (`dev/MW2_VIEWMODEL_ANIM.md`), so the macro's `wait 5` at
 the 57 frames a second it is written for is the gun ready 53ms into the
 sprint; `wait 12` is that at `com_maxfps 125` (56ms), which these numbers are
-for. With a 57 frame cap, use the macro's own `wait 5`.
+for. With a 57 frame cap, use the macro's own `wait 5`. (Bound to the key
+itself, as here, the stick's first frame is a part of one, so the sprint
+usually begins on the holster's own command; the flip is the same. Put the
+line in a variable and bind `vstr` to press it as the public configs do.
+`dev/MACROS.md` has the public binds, what each needs and how a bind's text
+becomes commands.)
 
 From `wait 4` to about `wait 74` the blade flips. With `wait 2` the sprint
 has ended on the command the gun starts down, and from `wait 76` the sprint's

@@ -1974,6 +1974,39 @@ round in the first segment is written from the table and was checked on the
 SPAS's pre-MW2 tables, which no shipped gun has any more; so was an owed
 reload's round no later than its settle, on a start shell moved to 400ms.
 
+`dev/tests/macro_test.c` (in `run-masterkey`) plays the public MW2 binds
+(players' IW4x macros, written for `com_maxfps 57`; `dev/MACROS.md`) through
+the real selection (`cg_weapons.c`), the real `Pmove` and the server's use
+step at their own 17ms commands (`spasnac125` at 125's 8), with
+`macro_player.h`'s bind player: a bind's text becomes commands as MW2's
+client and ioquake3's make them (the buffer run twice a frame, `wait` counted
+a run each, the key read by the frame's first run, a Y's selection and its
+cancel of equipment in the next frame's command). The binds are not a source
+for what MW2 does; each has to land on the command the tables give for its
+trick, a frame either side a whole drop: the NACs on the reload's settle
+(`spasnac`, `spasmaranac`, `spasnacm`, `internac`, `internacm`, and
+`spasnaceq`'s flash in hand at once on it); the reload NACs on an owed
+reload's re-armed first round at two frame rates (`spasreloadnac`,
+`spasnac125`), on the third pass's shell with every segment counted afresh
+(`3spasnac`) and on a magazine's round (`interreloadnac`, `intermararnac`);
+after a shot fired by hand and Y, Y, which works the action again from its
+start, the bolt NAC on its close note (`intertittynac`, the SPAS's line,
+`intertittynaceq`, `spastittynaceq`), the M NAC (`spasmnac`: X on the command
+before the close note's, Y on the moved round's, the client's shot on the
+action's end) and the skree (`interskree`, `spassnacyy`); the Moni
+(`moninac`); the fake shot (`fakeshot`, `fake`); the zoomload (`zoomloadtk`:
+the Y's cancel in one command, X let go on the command the rifle is back, a
+client that has the bit reloading where the server aims); and what the sprint
+binds leave the gun doing (`shotroll`, `glide`, `Tacflip`, typed and with the
+stick's first frame a part of one). `TestKeyRun` shows that no other reading
+of the buffer lands them all. `macro_client_test.c` (in `run-stanceinput`)
+holds the player to the real `cmd.c`, `cl_keys.c`, `cl_input.c` and
+`cl_cgame.c` frame for frame: every line typed and through `bind` and `vstr`,
+every wait count and form, a wait left at a line's end, a line bound to the
+key itself, and the Y press (in the next command only, kept across a second
+draw, never console text). The binds whose numbers MW2's code does not give
+are listed in `dev/MACROS.md` and not followed.
+
 `dev/tests/sf_test.c` (in `run-masterkey`) runs the SPAS's pump, the
 M300's bolt and the G19's SF side by side through the real
 `Pmove`, the client's selection and the server's use step at 8, 16 and 33ms
@@ -2153,7 +2186,10 @@ the first Y, from rest, out of the carry, and for a model that does not say
 `tracks`; a shot before the half turn (the turn not made) and after it (what
 is left not made), the fire clip alone once the crossfade is over; and some
 of the gun's line, from its joint to the muzzle, inside the narrowest view
-on every frame. `POSE_GUN_TURNS=1` prints the turns it measured. Every rule
+on every frame; and the public roll bind's own commands (`shotroll` through
+`macro_player.h`, at its 17ms: the sprint two commands into the raise, Y
+eleven in, Y back five later as the stick is let go), the gun round the long
+way and in view. `POSE_GUN_TURNS=1` prints the turns it measured. Every rule
 in both was mutation-checked. `dev/tests/spas_asset_test.py` (stdlib Python,
 in the workflow) checks the shipped IQM: winding, the clip table, the tracks
 and the far side as above, the draw ending in idle's hold, the first raise
@@ -2749,6 +2785,19 @@ and one was on the one before (`PM_OffhandHeld`, weaponAction's held bits), so
 a release and Y on one command, or Y (or a re-press) on the first command
 after a queued tap's pull, throws and the Y is eaten. weapnext keeps the slot either way (MW2's
 59d5f0-59d622 sets only the cancel bit). No per-weapon or glitch branch.
+The cancel travels MW2's way: `CG_NextWeapon_f` asks for it only when the
+predicted state shows cancelable equipment still to be thrown
+(`cg.weaponSwapPress`), the draw hands it to the client beside the selection
+(`CG_UserCmdValue`: `USERCMD_VALUE_SWAP_PRESS` in `trap_SetUserCmdValue`'s
+value; MW2's CL_SetExtraButtons, 0x4EB3BD), and `CL_FinishMove` puts
+`BUTTON_WEAPON_SWAP` in the next command it builds, once
+(`cl.cgameExtraButtons`; MW2's 0x5A677D-0x5A6785). So Pmove first sees it on
+the command it would first see a Y's selection, the one after the frame its
+key ran in, and no other Y carries the bit. Never send it as console text
+again: a `wait` in the bind that pressed Y held it back behind the rest of
+the line, so the public zoomload bind's cancel never reached its knife in
+time. Client and cgame are rebuilt together for it; no import, protocol or
+GAME_VERSION changed.
 Post-release Y queues a normal slot swap behind throw and original-gun recovery,
 as every quick action now does.
 Never treat an emitted throw as a cancellable equip or reset queued selection

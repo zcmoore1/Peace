@@ -48,8 +48,13 @@ This queue is no longer a Semtex exception: every knife and grenade defers a Y
 the same way (MW2's CheckForChangeWeapon refuses its melee and offhand states),
 and YY cannot cancel the gun's quick raise after a cancel or a throw.
 
-`cmd.weapon` is still the desired slot. A separate swap-intent button allows
-pre-throw cancel without changing selection. A return-acknowledgement bit handles
+`cmd.weapon` is still the desired slot. The cancel is its own button in the
+command (`BUTTON_WEAPON_SWAP`), so it changes no selection. cgame asks for it
+only when its Y finds cancelable equipment still to be thrown in the predicted
+state, and hands it to the client with the selection at the draw
+(`CG_UserCmdValue`; MW2's extra buttons, 0x4EB3BD, 0x5A677D-0x5A6785): Pmove
+first sees it on the command it would first see a selection, and a `wait` in
+the bind that pressed Y cannot hold it back. A return-acknowledgement bit handles
 stale slot requests. `WA_RECOVERING` pins the physical weapon through post-throw
 recovery without overwriting the requested selection - only when the Semtex
 left a gun: from an empty hand the hand is back the command it empties, as with

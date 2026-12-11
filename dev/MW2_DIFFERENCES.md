@@ -6,17 +6,17 @@ This is a snapshot: work after `3a99c10` may close items. In that case update th
 
 ## Summary
 
-237 differences are listed. 98 now match MW2. 139 are open.
+238 differences are listed. 99 now match MW2. 139 are open.
 
 | Kind | Open | Unsettled (in open) | Now matches MW2 |
 |---|---:|---:|---:|
-| Not modelled: MW2 does it, Peace does not | 56 | 0 | 73 |
+| Not modelled: MW2 does it, Peace does not | 56 | 0 | 74 |
 | Placeholder: Peace's values or art, not MW2's | 40 | 0 | 14 |
 | Peace-only: Peace has it, MW2 does not | 17 | 0 | 1 |
 | Owner choice: a deliberate departure | 14 | 2 | 4 |
 | Unverified: MW2's side not fully read | 12 | 12 | 3 |
 | Bug | 0 | 0 | 3 |
-| **Total** | **139** | **14** | **98** |
+| **Total** | **139** | **14** | **99** |
 
 "Unsettled" means MW2's behaviour, or whether Peace matches it, has not been traced to the end. Those items are marked *(unsettled)*.
 
@@ -24,7 +24,7 @@ This is a snapshot: work after `3a99c10` may close items. In that case update th
 |---|---:|---:|
 | Movement and camera | 11 | 24 |
 | Weapons and gunplay | 46 | 34 |
-| Equipment | 18 | 16 |
+| Equipment | 18 | 17 |
 | Use and pickups | 8 | 2 |
 | Netcode and killcam | 9 | 11 |
 | Presentation, art and input | 20 | 3 |
@@ -376,6 +376,7 @@ a placeholder, `pm_adsScale`'s comment, and an old FAKE_RELOAD.md difference.
 
 ### Recently made to match MW2
 
+- **The Y that cancels equipment, in the command** (`dev/MACROS.md`). MW2's weapnext, finding cancelable equipment still to be thrown, sets one bit in cgame's extra buttons (0x59D5F0-0x59D622); the frame's draw hands it to the client beside the selection (0x4EB3B0-0x4EB3C2), and `CL_FinishMove` puts it in the next command it builds (0x5A677D-0x5A6785). Peace sent the press as console text (`_peaceWeaponSwap`), on every Y: pressed by hand it was in that frame's own command, a frame before MW2's, and pressed by a bind it waited behind the rest of the line's waits, so the public zoomload bind never cancelled its knife. It now travels as MW2's, and only that Y carries it. Peace: `code/cgame/cg_weapons.c` (`CG_NextWeapon_f`, `CG_UserCmdValue`), `code/client/cl_cgame.c`, `cl_input.c`; `dev/tests/macro_client_test.c` (`TestSwapPress`), `macro_test.c` (`TestZoomload`).
 - **A player's own damage** (wf21). MW2 deals a player's own blast to him whole: its damage callback sends self-inflicted damage down the enemy's path, and CoD4's `G_Damage` has no scale for it (IW4's own was not disassembled). Peace kept Quake 3's half, so a frag at one's own feet or a rocket into the floor did half, and the planter beside his own bomb took half its blast. It is whole now. MW2: _damage.gsc:1112-1113. Peace: `code/game/g_combat.c` (`G_Damage`); `dev/tests/snd_roundend_test.c` (`OwnDamage`).
 - **Counts** (`b2a44a6`, `86f1580`). Fixed by weapon data: frag, Semtex, throwing knife and TI 1 each, flash 2. Validation refuses others and old saved counts convert. Peace: `code/game/bg_loadout.c:307-314, 326-328`.
 - **Quick drop and quick raise** (`93d606f`, `3a58cca`, `be4eb1a`). The gun goes away on quickDropTime 250ms (100 with no gun) and returns on quickRaiseTime (750 rifles, shotguns, launchers; 250 pistols and the Intervention); a grenade pressed during a holster keeps that drop. Before, frag/flash used the gun's holster and recovery used the normal draw. Peace: `code/game/bg_pmove.c:2189-2223, 2311-2333`.

@@ -1,0 +1,198 @@
+# The public MW2 binds in Peace
+
+Players wrote trick binds for MW2 (IW4x): one line of console text a trick, the
+buttons timed with `wait`. They are not a source for what MW2 does; MW2's code
+is. But a line that lands in MW2 says which command its Y has to be first seen
+on, to the command, so the lines are a check from outside on Peace's tables and
+on the order of `PM_Weapon`.
+
+The lines below are played through the real client, selection, `Pmove` and use
+step by the tests, and each lands on the command the game's own tables give
+for its trick. A frame either side of it is a whole drop. Nothing in the game
+names a bind or a trick.
+
+## Using them
+
+- `com_maxfps 57`. The lines count frames, so each is right at one frame rate:
+  57 (17ms frames), except `spasnac125` (125, 8ms frames). Peace's default is
+  85.
+- Put a line in a variable and bind the variable, as the public configs do:
+
+  ```
+  set spasnac "+attack;-attack;wait 3;+reload;-reload;wait 26;weapnext"
+  bind F5 "vstr spasnac"
+  ```
+
+  A line bound straight to the key is not the same thing: see "A line bound
+  to the key itself" below.
+- MW2's button names are not Peace's. The text is otherwise the same.
+
+  | MW2 | Peace |
+  |---|---|
+  | `+speed_throw` | `+ads` |
+  | `+breath_sprint` | `+sprint` |
+  | `+frag` | `+lethal` |
+  | `+smoke` | `+tactical` |
+  | `+activate` | `+use` |
+  | `+actionslot 3` | `weapalt` |
+
+  `+attack`, `+usereload`, `+reload`, `+melee`, `+forward`, `+gostand`,
+  `+stance`, `weapnext` and `wait` are the same in both.
+- X is `+usereload` (the gamepad's X); R is `+reload`. The fake tricks need X
+  (`dev/FAKE_RELOAD.md`).
+
+## The lines
+
+Counted in commands at 17ms, the key's frame being command 0. A Y typed in
+frame f is first seen by Pmove on command f + 1; X typed in frame f starts a
+reload on command f + 1 (the server sets its bit after the command), `+reload`
+on command f. "MM" is a class with Muscle Memory, whose reload times are half.
+Every number comes from the weapon tables; the test works each out from them.
+
+### Shoot, reload, swap (the NACs)
+
+Pressed with the gun at rest and a round in it. The bind fires, and the reload
+it starts out of the shot owes the pump or bolt.
+
+| Bind | Text (Peace's names) | Needs | What lands |
+|---|---|---|---|
+| `spasnac` | `+attack;-attack;wait 3;+reload;-reload;wait 26;weapnext` | SPAS, MM | Y on the reload's settle (the pump's 449ms halved: command 15): instant swap, the pump owed |
+| `spasmaranac` | `+attack;-attack;wait 3;+reload;-reload;wait 52;weapnext` | SPAS, no MM | the same without the perk (449ms in: command 28) |
+| `spasnacm` | `+attack;-attack;+usereload;-usereload;wait 55;weapnext` | SPAS, no MM | the same with X (command 28) |
+| `spasnaceq` | `+attack;-attack;wait 10;+usereload;-usereload;wait 30;+tactical;-tactical` | SPAS, MM, a flash | the flash pressed on the settle's command (20) is in hand at once, its drop spent |
+| `spasreloadnac` | `+attack;-attack;+usereload;-usereload;wait 38;weapnext` | SPAS, MM | Y on the start's own shell, re-armed from the settle (command 20): instant, the pump paid, the shell lost |
+| `spasnac125` | `+attack;-attack;wait 5;+usereload;-usereload;wait 78;weapnext` | SPAS, MM, `com_maxfps 125` | the same trick at 8ms: the settle's 29 commands and the re-armed shell's 10 (command 42) |
+| `3spasnac` | `+attack;-attack;+usereload;-usereload;wait 180;weapnext` | SPAS, MM, room for four shells after the shot | Y on the third pass's shell (command 91): instant, three shells in, the fourth lost |
+| `internac` | `+attack;-attack;+usereload;-usereload;wait 37;weapnext` | M300, MM | Y on the settle (the bolt's 600ms halved: command 19): instant, the bolt owed |
+| `internacm` | `+attack;-attack;+usereload;-usereload;wait 72;weapnext` | M300, no MM | the same without the perk (600ms in: command 37) |
+| `interreloadnac` | `+usereload;-usereload;wait 106;weapnext` | M300, MM, a magazine that is not full | Y on the magazine's command (54): instant, nothing loaded |
+| `intermararnac` | `+usereload;-usereload;wait 212;weapnext` | M300, no MM, a magazine that is not full | the same without the perk (command 107) |
+
+Two of these say something about the rules that the others do not. An owed
+reload's first round is re-armed from its settle, the round's time less the
+action's delay (MW2's 0x57691C-0x57697B): `spasreloadnac` and `spasnac125` land
+a command later than a round left on the reload's own clock would be, at two
+frame rates. And each reload segment starts afresh on the command the one
+before it ended: `3spasnac`'s 30 + 20 + 20 + 20 commands are one more than the
+reload's times end to end.
+
+### After a shot: Y, Y, then the trick
+
+Fire by hand, then press the bind once the shot is over and before the pump or
+bolt closes (the SPAS's shot is 469ms and its pump closes 449ms into its
+action; the M300's are 50 and 600). The bind's first Y puts the gun down with
+its action owed and the second takes that back: the gun is ready on that
+command and works the whole action again from its start. The bind counts from
+there.
+
+| Bind | Text (Peace's names) | Needs | What lands |
+|---|---|---|---|
+| `intertittynac` | `weapnext;wait 10;weapnext;wait 72;weapnext;wait 3` | M300 | Y on the bolt's close: instant swap, the bolt owed (the bolt NAC) |
+| (unnamed, after `spasmaranac`) | `weapnext;wait 10;weapnext;+ads;wait 55;weapnext;wait 3;-ads` | SPAS | the same on the pump's close, aimed |
+| `intertittynaceq` | `weapnext;wait 10;weapnext;wait 74;+tactical;-tactical` | M300, a flash | the flash on the bolt's close: in hand at once |
+| `spastittynaceq` | `weapnext;wait 10;weapnext;+ads;wait 56;-ads;+tactical;-tactical` | SPAS, a flash | the same on the pump's close |
+| `spasmnac` | `+ads;weapnext;wait 5;weapnext;wait 53;+usereload;wait 1;+attack;wait 10;weapnext;-attack;-usereload;-ads` | SPAS, MM | X the command before the pump's close: the reload takes the pump's delay, and Y on its moved shell is instant, the pump paid (the M NAC). The trigger, down with X, fires a shot on your screen that the server never fires, wherever your client did not yet have X's bit |
+| `interskree` | `weapnext;wait 5;weapnext;+ads;wait 69;weapnext;+usereload;weapnext;-usereload;wait 2;weapnext;wait 10;weapnext;-ads` | M300 | X two commands before the bolt's close and Y on it: the server's whole holster, the bolt owed; your screen shows the NAC first (the skree) |
+| `spassnacyy` | `weapnext;wait 5;weapnext;wait 52;+usereload;-usereload;wait 2;weapnext` | SPAS | the skree on the pump |
+
+### The rest
+
+| Bind | Text (Peace's names) | Needs | What lands |
+|---|---|---|---|
+| `moninac` | `+attack;-attack;wait 10;weapnext;wait 10;weapnext;wait 10;+usereload;-usereload` | the Masterkey in hand, another gun | the swap waits for the shot; X's reload settles the pump on its first command and the swap is instant there, the pump owed (the Moni) |
+| `fakeshot` | `+usereload;wait 1;-usereload;wait 2;+attack;-attack` | a magazine that is not full | the server reloads and fires nothing; your screen fires (the fake bullet) |
+| `fake` | `+usereload;wait 2;+attack;wait 1;-attack;-usereload;wait 20;weapnext;wait 20;weapnext` | a magazine that is not full | the same, then Y, Y takes the reload back: nothing loaded, nothing fired |
+| `zoomloadtk` | `-ads;+lethal;wait 2;weapnext;wait 7;-lethal;+ads;wait 20;+usereload;wait 5;-usereload;wait 33;-ads` | M300, the throwing knife as lethal, a magazine that is not full | Y cancels the knife; X is let go on the command the rifle is back: the server never reloads and aims, your screen plays the reload (the zoomload) |
+| `shotroll` | `+attack;-attack;wait 2;+usereload;-usereload;wait 37;weapnext;wait 4;+forward;wait 2;+sprint;wait 15;weapnext;wait 10;weapnext;wait 2;-forward;-sprint` | M300 in hand, SPAS, MM | a NAC to the SPAS, a sprint two commands into its raise, Y eleven in, Y back five later as the stick is let go: the SPAS is ready on that command and its picture goes the long way round (the barrel roll) |
+| `glide` | `+forward;wait 2;+sprint;wait 10;weapnext;wait 5;weapnext;wait 2;-forward;-sprint` | any gun | a holster begun in a sprint and taken back as the sprint ends: ready on that command (the glide) |
+| `Tacflip` | `+forward;+sprint;weapnext;wait 5;-forward;-sprint;weapnext` | G19 with the Tactical Knife | the same out of the sprint's entry: the blade goes round (the tac flip) |
+
+`fakeshot`'s text is its start; the configs' copies are cut short after it.
+
+## How a bind's text becomes commands
+
+MW2 and ioquake3 do this the same way, and ioquake3's is Peace's.
+
+- The frame runs the command buffer twice before it builds the frame's command
+  (MW2 0x47DF95, 0x47DFD5; `Com_Frame`'s two `Cbuf_Execute`), and the key is
+  read by the first.
+- `wait N` (MW2 0x4969F0, `Cmd_Wait_f`) sets a counter; the executor (MW2
+  0x6096B0, `Cbuf_Execute`) takes one off it each run and runs nothing more
+  that run, and only while text is waiting behind it. So text behind waits
+  that add up to S runs in buffer run S counted from the key's, which is in
+  frame S / 2. `wait` is `wait 1`.
+- A `+button` is in the command of the frame it ran in, also when its `-button`
+  ran in the same frame.
+- `weapnext` changes cgame's selection, which the frame's draw hands to the
+  client for the next frame's command (MW2 0x4EB3B0, 0x5A66E0;
+  `trap_SetUserCmdValue`, `CL_FinishMove`). A Y that cancels equipment goes the
+  same way, as one bit beside the selection (MW2 0x59D5F0-0x59D622,
+  0x4EB3B5-0x4EB3C2, 0x5A677D-0x5A6785; `CG_UserCmdValue`,
+  `USERCMD_VALUE_SWAP_PRESS`, `cl.cgameExtraButtons`). It is not console text,
+  so a wait in the bind that pressed it cannot hold it back.
+- A frame is `1000 / com_maxfps` whole milliseconds: 17 at 57, 8 at 125.
+
+Only this reading lands the lines. Were the key read by the frame's second
+run, the binds whose only wait is odd would be a frame late; a run early, and
+those whose only wait is even would be a frame early (`TestKeyRun`).
+
+### What follows from it
+
+- A wait left over at a line's end stays in the counter and holds back the
+  next text by its runs (`intertittynac` ends with `wait 3`: whatever is
+  pressed next comes a frame late).
+- Text from any key pressed while a line is waiting queues behind that line's
+  wait.
+- A press let go in its own frame still counts; a line's `+attack;-attack` is a
+  shot.
+
+### A line bound to the key itself
+
+`bind F5 "+forward;+sprint;weapnext;wait 5;-forward;-sprint;weapnext"` is not
+the `vstr` form:
+
+- A `+forward` typed (or from `vstr`) is a whole frame's push at once. Bound to
+  the key it carries the key's time, so its first frame is a part of a frame,
+  usually under the sprint's least (`BG_SPRINT_FORWARD_MINIMUM`): the sprint
+  starts a command later. Tacflip still begins its holster in the sprint either
+  way.
+- Letting the key go runs the line's `-` commands, but they queue behind the
+  line's wait, so they change nothing while it waits.
+
+## Not decoded
+
+Left out of the tests because MW2's code as read does not give their numbers.
+None of them is followed.
+
+- `spasmnac2` (`+attack;-attack;wait 2;weapnext;wait 5;weapnext;wait 53;...`):
+  its M NAC lands only if the pump starts over at its second Y, two frames into
+  the bind's own shot. MW2's change check refuses a gun whose shot has time
+  left (0x578C31), so from rest that Y, Y does nothing. Question for the owner:
+  does Y, Y right after a SPAS shot restart the pump in MW2?
+- `spaslognac`, `spaslogsnac`: aimed, they put Y on the command after the one
+  the tables give for the pump's close out of a plain shot (shot + 57 against
+  56). What "log" is, is not known.
+- `spasskree` (`wait 49`): a command early by the tables; `spasskree2`'s
+  `wait 51` fits but ends in a killstreak.
+- `spasmnaceq`, `spasmnacstreak`: the M NAC's numbers with the last wait a run
+  shorter, which puts the frag or the streak a command before the moved shell.
+- `spasmnacslow`, `spasmnacaimyy`, `wildscope`, `instaglide`, `instaglide2`:
+  not played yet.
+- Everything for a gun or an action Peace does not have: the killstreak lines
+  (`+actionslot 4`), the Model 1887, the R870, the FAMAS, the pistols.
+
+## Tests
+
+- `dev/tests/macro_player.h`: the bind player (the rules above) and the lines,
+  under MW2's names and Peace's.
+- `dev/tests/macro_test.c` (in `run-masterkey`): every line through the real
+  selection (`cg_weapons.c`), the real `Pmove` and the server's use step. Each
+  lands on its command; a frame either side is a whole drop; the client's half
+  of the fake tricks is a replay from a state before or after X's command.
+- `dev/tests/macro_client_test.c` (in `run-stanceinput`): the player held to
+  the real `cmd.c`, `cl_keys.c`, `cl_input.c` and `cl_cgame.c`, frame for
+  frame: every line typed and through `bind` and `vstr`, every wait count, a
+  line bound to the key itself, and the Y press's one command.
+- `dev/tests/weapon_pose_test.c`: the picture on `shotroll`'s own commands (the
+  SPAS goes round the long way, in view on every frame) and on `Tacflip`'s
+  (`TestGunTracks`, `TestKnifeTracks`).

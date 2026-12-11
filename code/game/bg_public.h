@@ -1366,6 +1366,19 @@ qboolean	BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 #define DF_FIXED_FOV			16
 #define	DF_NO_FOOTSTEPS			32
 
+// MW2's clipshot (its infoParms table, 0x79D4F4: contents 0x2000), on entities
+// only: no Peace brush carries it (Quake 3 leaves the bit unused and q3map has
+// no such parm). MW2's script models have it: SP_script_model (0x4591F3)
+// writes clipshot | clipmissile, so shots, missiles and the knife hit them and
+// players pass. Peace's Tactical Insertion stands in for MW2's, a script model.
+#define	CONTENTS_CLIPSHOT		0x2000
+typedef char bgClipShotIsFree[( CONTENTS_CLIPSHOT & ( CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME |
+	CONTENTS_WATER | CONTENTS_FOG | CONTENTS_NOTTEAM1 | CONTENTS_NOTTEAM2 | CONTENTS_NOBOTCLIP |
+	CONTENTS_AREAPORTAL | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_TELEPORTER |
+	CONTENTS_JUMPPAD | CONTENTS_CLUSTERPORTAL | CONTENTS_DONOTENTER | CONTENTS_BOTCLIP | CONTENTS_MOVER |
+	CONTENTS_ORIGIN | CONTENTS_BODY | CONTENTS_CORPSE | CONTENTS_DETAIL | CONTENTS_STRUCTURAL |
+	CONTENTS_TRANSLUCENT | CONTENTS_TRIGGER | CONTENTS_NODROP ) ) ? -1 : 1];
+
 // content masks
 #define	MASK_ALL				(-1)
 #define	MASK_SOLID				(CONTENTS_SOLID)
@@ -1373,7 +1386,10 @@ qboolean	BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 #define	MASK_DEADSOLID			(CONTENTS_SOLID|CONTENTS_PLAYERCLIP)
 #define	MASK_WATER				(CONTENTS_WATER|CONTENTS_LAVA|CONTENTS_SLIME)
 #define	MASK_OPAQUE				(CONTENTS_SOLID|CONTENTS_SLIME|CONTENTS_LAVA)
-#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE)
+#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE|CONTENTS_CLIPSHOT)
+// MW2's knife (MeleeTrace's mask 0x2806091, 0x5FCA01): the world, live players
+// and clipshot, but never a corpse (0x4000000) and never water.
+#define	MASK_MELEE				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CLIPSHOT)
 
 
 //
@@ -1448,15 +1464,17 @@ float	BG_AngleDelta( float angle1, float angle2 );	// angle1 - angle2, in -180..
 
 /*
 MW2 hits the posed skeleton (0x746A08, 0x4C8190); Peace approximates it with
-bullet-only hit volumes (owner's decision D7, dev/STANCE.md). Bullets and
-pellets alone use them - the server's damage traces (G_ShotTrace, for
-Bullet_Fire and ShotgunPellet) and every client's drawn bullets and pellets
-(CG_ShotTrace) through this one function, fed on both sides from the
-target's entityState_t and the move box its trace tests (the server:
-r.currentOrigin, r.mins, r.maxs; cgame: the origin and decoded box it traces
-the entity at, or the viewed player's ps through
-BG_PlayerStateToEntityState). The railgun, the lightning gun, knives, melee,
-the throwing knife and explosions keep the move box.
+hit volumes (owner's decision D7, dev/STANCE.md). Bullets, pellets and the
+melee knife's rays alone use them (MW2's knife traces the same posed hit
+model as its bullets, G_LocationalTrace 0x406440; owner's decision) - the
+server's damage traces (G_ShotTrace, for Bullet_Fire and ShotgunPellet, and
+the knife's G_MeleeTrace, both through G_TraceVolumes) and every client's
+drawn bullets and pellets (CG_ShotTrace) through this one function, fed on
+both sides from the target's entityState_t and the move box its trace tests
+(the server: r.currentOrigin, r.mins, r.maxs; cgame: the origin and decoded
+box it traces the entity at, or the viewed player's ps through
+BG_PlayerStateToEntityState). The railgun, the lightning gun, the throwing
+knife and explosions keep the move box.
   vols[0]           HITVOL_BOX, always: the move box, axis aligned. A caller
                     whose engine trace already tests the box skips it.
   HITVOL_OVER_BOX   alive and the eye (es->origin2[2]) above the box top

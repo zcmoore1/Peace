@@ -6,8 +6,10 @@
  * is above their box on a downward leg; a shot past every volume is a miss;
  * a shot from inside a volume that leaves it is a miss, as from the engine's
  * box (two players prone in a file); G_ShotTrace and the shared function
- * agree on any ray, over the box and on the body; the railgun and the knife
- * keep the box (bullets and pellets only). And SetClientViewAngle's prone
+ * agree on any ray, over the box and on the body; the railgun keeps the box,
+ * and the knife's rays reach the prone legs as a bullet does (owner's
+ * decision: MW2's knife traces the posed model as its bullets do; its whole
+ * trace is knife_server_test.c's). And SetClientViewAngle's prone
  * clamps. Every wait is for a state (an eye at rest, a leg running, a gun
  * ready), never a written time. The world is a floor at z = 0 plus the linked
  * entities, as offhand_server_test.c's. */
@@ -321,7 +323,9 @@ static void TestHitVolumes(void) {
   CHECK(cl[SHOOTER].ps.ammo[WP_RAILGUN]==4);
   CHECK(Ent(TARGET)->health==100);
  }
- /* the knife keeps the box: from behind the feet, down into the legs */
+ /* the knife's rays reach the legs too (MW2's knife traces the posed model
+  * as its bullets do; owner's decision): from behind the feet, down into
+  * them, where none of its nine rays meets the box */
  Reset(); cmds[TARGET].buttons=BUTTON_PRONE; Rest(BG_EYE_STAND,BG_EYE_PRONE);
  Place(SHOOTER,200-BG_PRONE_FEET_DIST-30,0);
  Aim(SHOOTER,0,45); Frame(); Ready(SHOOTER);
@@ -329,12 +333,26 @@ static void TestHitVolumes(void) {
  { vec3_t a,b,fwd; AngleVectors(cl[SHOOTER].ps.viewangles,fwd,NULL,NULL);
    BG_ShotMuzzle(Ent(SHOOTER)->s.pos.trBase,cl[SHOOTER].ps.viewheight,fwd,a); VectorMA(a,64,fwd,b);
    CHECK(Shot(a,b)==TARGET); }	/* a bullet there hits the legs... */
+ { /* MW2's melee rays (0x73DB00): none meets the box, one at least the body */
+   static const float rays[9][2]={{0,0},{0.5f,0},{-0.5f,0},{0,0.5f},{0,-0.5f},{1,1},{-1,1},{1,-1},{-1,-1}};
+   vec3_t eye,f,r,u,s0,e0; trace_t tr; int i,body=0,v,n;
+   n=Volumes(TARGET,vols); v=VolumeOf(vols,n,HITVOL_PRONE_BODY); CHECK(v>0);
+   VectorCopy(cl[SHOOTER].ps.origin,eye); eye[2]+=cl[SHOOTER].ps.viewheight;
+   AngleVectors(cl[SHOOTER].ps.viewangles,f,r,u);
+   for(i=0;i<9;i++) {
+    float fr; vec3_t nrm;
+    VectorMA(eye,-BG_MELEE_TRACE_BACK,f,s0);
+    VectorMA(eye,BG_MELEE_RANGE,f,e0); VectorMA(e0,rays[i][0]*BG_MELEE_WIDTH,r,e0); VectorMA(e0,rays[i][1]*BG_MELEE_HEIGHT,u,e0);
+    trap_Trace(&tr,s0,NULL,NULL,e0,SHOOTER,MASK_MELEE); CHECK(tr.entityNum!=TARGET);
+    body+=BG_HitVolumeTrace(&vols[v],s0,e0,&fr,nrm) && fr<tr.fraction;
+   }
+   CHECK(body>0); }
  { int knifed=0;
    cmds[SHOOTER].buttons=BUTTON_MELEE;
    for(t=0;t<BG_MELEE_DELAY+2*CMD_MSEC;t+=CMD_MSEC) { Frame(); knifed|=(cl[SHOOTER].ps.weaponAction&WA_TYPE_MASK)==WA_MELEE; }
-   cmds[SHOOTER].buttons=0; Frames(BG_MELEE_TIME);
+   cmds[SHOOTER].buttons=0;
    CHECK(knifed); }	/* the knife came out and swung... */
- CHECK(Ent(TARGET)->health==100);	/* ...and does not hit the legs */
+ CHECK(Ent(TARGET)->health<=0 && cl[TARGET].ps.pm_type==PM_DEAD);	/* ...and hit the legs */
 
  /* a leg down: while the eye is over the new box, over the box is hit */
  Reset();

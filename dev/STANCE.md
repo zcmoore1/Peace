@@ -96,8 +96,9 @@ damage traces and every client's drawn bullets both use it, fed from the target'
 `BG_HitVolumeTrace` is the ray test. A shot that starts inside a volume and leaves it is no hit
 there, as the engine's own box passes one (`CM_TraceThroughBrush`: startsolid, the fraction
 kept), so a muzzle over another prone player's legs fires over them or away from them freely;
-only a segment that never leaves is a hit, at 0. Only bullets and pellets test the volumes: the
-railgun, the lightning gun, knives, melee, the throwing knife and explosions keep the move box.
+only a segment that never leaves is a hit, at 0. Only bullets, pellets and the melee knife's nine
+rays test the volumes (MW2's knife traces the same posed model as its bullets; owner's decision):
+the railgun, the lightning gun, the throwing knife and explosions keep the move box.
 This is Peace's approximation of MW2's skeleton, a placeholder (`dev/MW2_DIFFERENCES.md`, "Prone
 and leg hit volumes"). The full contract is in `bg_public.h`.
 

@@ -676,11 +676,13 @@ read it in a session, never commit it.
   `dev/tests/run-bullets.sh`.
 - **What a bullet hits is Peace's approximation of MW2's skeleton (owner's
   decision; a placeholder, not a match).** MW2 hits the posed skeleton,
-  never its move box. Peace's bullets and pellets hit the move box plus two
-  bullet-only volumes from `BG_PlayerHitVolumes`, the one function the
-  server's damage trace (`G_ShotTrace`, for `Bullet_Fire` and
-  `ShotgunPellet`) and cgame's drawn bullets and pellets (`CG_ShotTrace`)
-  both call, on the target's entity and the box their own trace tests: over
+  never its move box. Peace's bullets, pellets and the melee knife's nine
+  rays (MW2's knife traces the same posed model as its bullets, owner's
+  decision) hit the move box plus two volumes from `BG_PlayerHitVolumes`, the
+  one function the server's damage traces (`G_TraceVolumes`: `G_ShotTrace`
+  for `Bullet_Fire` and `ShotgunPellet`, `G_MeleeTrace` for the knife) and
+  cgame's drawn bullets and pellets (`CG_ShotTrace`) all call, on the
+  target's entity and the box their own trace tests: over
   the box while the eye is above it (a downward stance leg, 110ms of stand to
   crouch and 106ms of crouch to prone, in whole commands: whoever can fire over
   cover can be shot over it), up to the eye plus `BG_HIT_HEAD_ALLOWANCE`; and, prone, the
@@ -689,8 +691,8 @@ read it in a session, never commit it.
   by the body's yaw and pitch on the entity). The nearest entry wins; a
   shot that starts inside a volume and leaves it passes, as the engine's
   own box passes one (startsolid, the fraction kept); a corpse is its box.
-  Everything else keeps the move box: the railgun, the lightning gun,
-  knives, melee, the throwing knife, explosions, collision.
+  Everything else keeps the move box: the railgun, the lightning gun, the
+  throwing knife, explosions, collision.
   Everything the volumes read is on the entity (`EF_DEAD`, `EF_PRONE`,
   `origin2`), so both sides agree whenever they see the same entity. Never
   let one side test a volume the other does not, and never add a volume

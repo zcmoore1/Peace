@@ -156,22 +156,24 @@ void SnapVectorTowards( vec3_t v, vec3_t to ) {
 
 /*
 ======================
-G_ShotTrace
+G_TraceVolumes
 
-A bullet's or a pellet's trace for its damage (Bullet_Fire, ShotgunPellet):
-the world and every entity's box (trap_Trace), then the bullet-only hit
-volumes MW2's skeleton is approximated by (BG_PlayerHitVolumes, owner's
-decision: bullets and pellets only): a player whose eye is still above their
-box on a downward stance leg, and a prone body lying behind its origin. The
-nearest entry wins, so a shot that reaches one of those volumes before
-anything else hits that player there. Each target's volumes come from its
-entity, as every client's drawn bullet reads them (CG_ShotTrace), around the
-box the engine traced: r.currentOrigin, r.mins and r.maxs. The railgun, the
-lightning gun, knives, melee, missiles and explosions never come here and
-keep the box.
+A ray against mask for damage: the world and every entity's box
+(trap_Trace), then the hit volumes MW2's skeleton is approximated by
+(BG_PlayerHitVolumes, owner's decision: bullets, pellets and the melee
+knife's rays, as MW2 traces its posed hit model for both): a player whose eye
+is still above their box on a downward stance leg, and a prone body lying
+behind its origin. The nearest entry wins, so a ray that reaches one of
+those volumes before anything else hits that player there. Each target's
+volumes come from its entity, as every client's drawn bullet reads them
+(CG_ShotTrace), around the box the engine traced: r.currentOrigin, r.mins
+and r.maxs; a player is a target only while the mask takes it (a corpse is
+CONTENTS_CORPSE, which the knife's mask has not). The railgun, the lightning
+gun, the throwing knife, missiles and explosions never come here and keep
+the box.
 ======================
 */
-void G_ShotTrace( trace_t *tr, const vec3_t start, const vec3_t end, int passent ) {
+static void G_TraceVolumes( trace_t *tr, const vec3_t start, const vec3_t end, int passent, int mask ) {
 	bgHitVolume_t	vols[BG_MAX_HIT_VOLUMES];
 	gentity_t		*target;
 	vec3_t			normal, hitNormal;
@@ -179,12 +181,12 @@ void G_ShotTrace( trace_t *tr, const vec3_t start, const vec3_t end, int passent
 	int				i, n, v, hit = -1;
 
 	VectorClear( hitNormal );	// set with hit; cleared so no compiler sees it unset
-	trap_Trace( tr, start, NULL, NULL, end, passent, MASK_SHOT );
+	trap_Trace( tr, start, NULL, NULL, end, passent, mask );
 	best = tr->fraction;
 	for ( i = 0; i < level.maxclients; i++ ) {
 		target = &g_entities[i];
 		if ( i == passent || !target->inuse || !target->r.linked || target->s.eType != ET_PLAYER ||
-		     !( target->r.contents & MASK_SHOT ) ) {
+		     !( target->r.contents & mask ) ) {
 			continue;
 		}
 		n = BG_PlayerHitVolumes( &target->s, target->r.currentOrigin, target->r.mins, target->r.maxs, vols );
@@ -211,6 +213,18 @@ void G_ShotTrace( trace_t *tr, const vec3_t start, const vec3_t end, int passent
 	tr->surfaceFlags = 0;
 	tr->contents = CONTENTS_BODY;
 	tr->entityNum = hit;
+}
+
+/*
+======================
+G_ShotTrace
+
+A bullet's or a pellet's trace for its damage (Bullet_Fire, ShotgunPellet):
+G_TraceVolumes against MASK_SHOT.
+======================
+*/
+void G_ShotTrace( trace_t *tr, const vec3_t start, const vec3_t end, int passent ) {
+	G_TraceVolumes( tr, start, end, passent, MASK_SHOT );
 }
 
 #ifdef MISSIONPACK
@@ -832,17 +846,87 @@ void CalcMuzzlePointOrigin ( gentity_t *ent, vec3_t origin, vec3_t localForward,
 MELEE / EQUIPMENT
 ======================================================================
 */
-#define	KNIFE_RANGE		64
-#define	KNIFE_DAMAGE	135		// MW2's meleeDamage for every MP gun (weapons/mp/*_mp)
+/*
+MW2's melee rays (MeleeTrace's table at 0x73DB00), in MW2's order: the centre,
+the cross, the corners. Each is where its ray ends on the square
+BG_MELEE_RANGE ahead of the eye, as fractions of BG_MELEE_WIDTH along the
+view's right and of BG_MELEE_HEIGHT along its up. Floats alone: a word table.
+*/
+static const float meleeRays[9][2] = {
+	{ 0.0f, 0.0f }, { 0.5f, 0.0f }, { -0.5f, 0.0f }, { 0.0f, 0.5f }, { 0.0f, -0.5f },
+	{ 1.0f, 1.0f }, { -1.0f, 1.0f }, { 1.0f, -1.0f }, { -1.0f, -1.0f }
+};
 
+/*
+===============
+G_MeleeTrace
+
+MW2's MeleeTrace (0x5FC8A0) for a player's knife (FireWeaponMelee 0x4F2470 ->
+Weapon_Melee 0x5019F0, with player_meleeRange, player_meleeWidth and
+player_meleeHeight): nine point rays (MW2's count whenever the width or the
+height is over 0, 0x5FC8AB-0x5FC8E0), all from BG_MELEE_TRACE_BACK behind the
+eye along the view (a client's start, 0x5FC8F8-0x5FC922), each to its point
+of the square BG_MELEE_RANGE ahead of the eye (0x5FC950-0x5FC9F6). Each ray is traced against MASK_MELEE, no
+corpse (0x5FC9FC-0x5FCA16), and, as MW2 traces its posed hit model for the
+knife as for its bullets (G_LocationalTrace 0x406440), against the hit
+volumes too (G_TraceVolumes, owner's decision). A ray that reaches its end,
+or ends on a noimpact surface, has missed (0x5FCABD-0x5FCAD1). The first ray
+in that order to hit a player is the hit at once, however near anything an
+earlier ray hit (0x5FCB00-0x5FCB3C, 0x5FCC81-0x5FCCDC); anything else is kept
+while it is no farther than the best so far, so a later ray wins a tie
+(0x5FCBE3-0x5FCC21). No angle, team or sight test. Returns whether anything
+was hit (0x5FCC62-0x5FCC80).
+===============
+*/
+static qboolean G_MeleeTrace( gentity_t *ent, const vec3_t eye, trace_t *best ) {
+	trace_t	tr;
+	vec3_t	start, end;
+	int		i;
+
+	memset( best, 0, sizeof( *best ) );
+	best->fraction = 1.0f;
+	best->entityNum = ENTITYNUM_NONE;
+	VectorMA( eye, -BG_MELEE_TRACE_BACK, forward, start );
+	for ( i = 0; i < ARRAY_LEN( meleeRays ); i++ ) {
+		VectorMA( eye, BG_MELEE_RANGE, forward, end );
+		VectorMA( end, meleeRays[i][0] * BG_MELEE_WIDTH, right, end );
+		VectorMA( end, meleeRays[i][1] * BG_MELEE_HEIGHT, up, end );
+		G_TraceVolumes( &tr, start, end, ent->s.number, MASK_MELEE );
+		if ( tr.fraction == 1.0f || ( tr.surfaceFlags & SURF_NOIMPACT ) ) {
+			continue;
+		}
+		if ( g_entities[tr.entityNum].client ) {
+			*best = tr;
+			return qtrue;
+		}
+		if ( tr.fraction <= best->fraction ) {
+			*best = tr;
+		}
+	}
+	return best->fraction < 1.0f;
+}
+
+/*
+===============
+Weapon_Knife
+
+MW2's MeleeHit (0x5FCCF0) on the knife's hit: what G_MeleeTrace finds from
+the eye (MW2's G_GetPlayerViewOrigin, 0x4B6D00; its view bob and clamp are
+not ported) along the view. Nothing that cannot take damage is damaged
+(0x5FCE03-0x5FCE16); the rest takes meleeDamage + rand() % 5
+(0x5FCE37-0x5FCE48), flat, toward forward + (0, 0, 0.25), not normalised
+(0x5FCE1C-0x5FCE33). Peace's MOD_GAUNTLET and its blood temp entity stand in
+for MW2's MOD_MELEE and its melee events.
+===============
+*/
 void Weapon_Knife( gentity_t *ent ) {
 	trace_t		tr;
-	vec3_t		end;
+	vec3_t		eye, dir;
 	gentity_t	*tent, *traceEnt;
 
-	VectorMA( muzzle, KNIFE_RANGE, forward, end );
-	trap_Trace( &tr, muzzle, NULL, NULL, end, ent->s.number, MASK_SHOT );
-	if ( tr.surfaceFlags & SURF_NOIMPACT ) {
+	VectorCopy( ent->client->ps.origin, eye );
+	eye[2] += ent->client->ps.viewheight;
+	if ( !G_MeleeTrace( ent, eye, &tr ) ) {
 		return;
 	}
 
@@ -858,8 +942,10 @@ void Weapon_Knife( gentity_t *ent ) {
 		tent->s.weapon         = ent->s.weapon;
 	}
 
-	G_Damage( traceEnt, ent, ent, forward, tr.endpos,
-		KNIFE_DAMAGE * s_quadFactor, 0, MOD_GAUNTLET );
+	VectorCopy( forward, dir );
+	dir[2] += 0.25f;
+	G_Damage( traceEnt, ent, ent, dir, tr.endpos,
+		( BG_MELEE_DAMAGE + rand() % BG_MELEE_DAMAGE_RANDOM ) * s_quadFactor, 0, MOD_GAUNTLET );
 }
 
 /*

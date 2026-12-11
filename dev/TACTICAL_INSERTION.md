@@ -121,10 +121,16 @@ the TI from the throw's `grenade_fire`. Peace plants on the TI's
    `pers.enterTime`, so a new connection in the slot is not the owner),
    `s.clientNum` = owner and `s.generic1` = the owner's team (picture only),
    and `timestamp`, which names it to a use hold. It is a small box (16 x 16 x
-   8) of `CONTENTS_CORPSE`: in `MASK_SHOT`, so shots, missiles and splash hit
-   it, but not in `MASK_PLAYERSOLID`, so it never blocks movement (and
-   `s.solid` 0, so prediction agrees). `r.ownerNum` is no one, so no trace
-   passes it for its owner. `G_RunMissile` leaves it alone.
+   8) of `CONTENTS_CLIPSHOT`, MW2's clipshot: MW2's glowstick is a script
+   model, and `SP_script_model` (iw4x 0x4591F3) gives every script model
+   clipshot | clipmissile. It is in `MASK_SHOT`, so shots, missiles and
+   splash hit it, and in the knife's `MASK_MELEE` (which passes corpses, as
+   MW2's does), but not in `MASK_PLAYERSOLID`, so it never blocks movement
+   (and `s.solid` 0, so prediction agrees). Whether MW2's knife reaches it
+   also rests on its model's collision contents, which are not read
+   (`dev/MW2_DIFFERENCES.md`, "The knife against a Tactical Insertion").
+   `r.ownerNum` is no one, so no trace passes it for its owner.
+   `G_RunMissile` leaves it alone.
 
 ## Use (`g_items.c`, `g_insertion.c`)
 

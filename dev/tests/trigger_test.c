@@ -35,7 +35,7 @@ vmCvar_t cg_debugEvents, cg_footsteps, cg_nopredict, cg_synchronousClients;
 vmCvar_t cg_cameraOrbit, cg_singlePlayerActive;
 #endif
 static snapshot_t snapshot;
-static int checks, swapQueued, msec, cmdValue;
+static int checks, msec, cmdValue;
 static char weaponArgument[16];
 static pmove_t move;
 static bg_activate_t use;
@@ -46,10 +46,7 @@ static int raised[EV_STANCE_INVALID + 1], shots, noAmmoEvents;
 void QDECL Com_Printf(const char *fmt, ...) { (void)fmt; }
 void QDECL Com_Error(int code, const char *fmt, ...) { (void)code; (void)fmt; abort(); }
 void trap_SnapVector(float *v) { int i; for (i=0;i<3;i++) v[i]=rintf(v[i]); }
-void trap_SendConsoleCommand(const char *text) {
-	if (strcmp(text, "_peaceWeaponSwap\n")) abort();
-	swapQueued = 1;
-}
+void trap_SendConsoleCommand(const char *text) { (void)text; abort(); }	/* the selection sends no console text */
 const char *CG_Argv(int arg) { (void)arg; return weaponArgument; }
 int PickupNoteTime(int weapon, int seq, int kind);
 qboolean CG_Killcam_Active(void) { return cg.snap && (cg.snap->snapFlags & SNAPFLAG_REPLAY); }
@@ -154,8 +151,8 @@ static void SetupClass(int primary, int secondary, int activeSlot, qboolean alte
 	move.ps = PS; move.trace = FloorTrace; move.pointcontents = NoContents;
 	move.tracemask = MASK_PLAYERSOLID;
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
-	swapQueued = 0; noAmmoEvents = 0; shots = 0;
+	cmdValue = CG_UserCmdValue();
+	noAmmoEvents = 0; shots = 0;
 }
 static void Setup(const gun_t *g) {
 	if (g->slot == 0) SetupClass(BG_BaseWeapon(g->weapon), g->other, 0, g->alternate);
@@ -189,10 +186,11 @@ static void Frame(int buttons, int keys) {
 	if (keys & IN_Y) CG_NextWeapon_f();
 	if (keys & IN_ALT) CG_AltWeapon_f();
 	memset(&move.cmd, 0, sizeof(move.cmd));
-	move.cmd.buttons = buttons | (swapQueued ? BUTTON_WEAPON_SWAP : 0);
-	move.cmd.weapon = cmdValue;
+	/* what the last draw handed the client: the selection, and a Y's cancel of
+	 * equipment with it, for this command only (CL_SetUserCmdValue, CL_FinishMove) */
+	move.cmd.buttons = buttons | ((cmdValue & USERCMD_VALUE_SWAP_PRESS) ? BUTTON_WEAPON_SWAP : 0);
+	move.cmd.weapon = cmdValue & ~USERCMD_VALUE_SWAP_PRESS;
 	move.cmd.serverTime = PS->commandTime + msec;
-	swapQueued = 0;
 	from = PS->eventSequence;
 	Pmove(&move);
 	BG_UpdateActivate(PS, &use, move.cmd.buttons, qfalse, qfalse);
@@ -200,7 +198,7 @@ static void Frame(int buttons, int keys) {
 	snapshot.ps = *PS;
 	PlayEvents(from);
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
+	cmdValue = CG_UserCmdValue();
 }
 static qboolean Selected(const gun_t *g) {
 	return cg.weaponSelectSlot == g->slot && cg.weaponSelect == g->weapon;
@@ -729,7 +727,7 @@ static void TestKnifeFromAnEmptyHand(void) {
 		PS->weapon = WP_NONE; PS->weaponTime = 0; snapshot.ps = *PS;
 		CHECK(Selected(&spas) && Rounds(&spas) > 0 && !Owes(&spas));
 		Frame(BUTTON_ATTACK | BUTTON_MELEE, 0);
-		CHECK(PS->weapon == WP_KNIFE && (PS->weaponAction & WA_LEFT_EMPTY) && BG_RequestedWeapon(PS, cmdValue) == WP_SHOTGUN);
+		CHECK(PS->weapon == WP_KNIFE && (PS->weaponAction & WA_LEFT_EMPTY) && BG_RequestedWeapon(PS, cmdValue & ~USERCMD_VALUE_SWAP_PRESS) == WP_SHOTGUN);
 		Hold(Frames(BG_MELEE_TIME) - 1);
 		CHECK(PS->weapon == WP_KNIFE && PS->weaponstate == WEAPON_FIRING && shots == 2);	/* the hit */
 		Frame(BUTTON_ATTACK, 0);	/* the knife's end */

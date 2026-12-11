@@ -120,6 +120,7 @@ typedef struct {
 
 	// cgame communicates a few values to the client system
 	int			cgameUserCmdValue;	// current weapon to add to usercmd_t
+	int			cgameExtraButtons;	// cgame's buttons for the next usercmd_t, once (MW2's cl extraButtons): a Y's cancel
 	float		cgameSensitivity;
 	float		cgameAimFraction;	// how far into aim down sights, 0..1 (MW2's adsLerp)
 	vec3_t		cgameKickAngles;	// MW2's view kick, added into each usercmd_t's angles only

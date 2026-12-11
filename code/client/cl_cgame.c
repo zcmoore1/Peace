@@ -173,7 +173,14 @@ CL_SetUserCmdValue
 =====================
 */
 void CL_SetUserCmdValue( int userCmdValue, float sensitivityScale, float aimFraction ) {
-	cl.cgameUserCmdValue = userCmdValue;
+	// The value carries cgame's Y press above the command's weapon byte: MW2's
+	// CL_SetExtraButtons, called beside CL_SetUserCmdWeapons at the draw
+	// (0x4EB3B0-0x4EB3C2; 0x505200 ors the bits in). It waits for the next
+	// command (CL_FinishMove), and a draw that comes before one keeps it.
+	if ( userCmdValue & USERCMD_VALUE_SWAP_PRESS ) {
+		cl.cgameExtraButtons |= BUTTON_WEAPON_SWAP;
+	}
+	cl.cgameUserCmdValue = userCmdValue & ~USERCMD_VALUE_SWAP_PRESS;
 	cl.cgameSensitivity = sensitivityScale;
 	// The pad's turn rate leans toward the ADS one by this (CL_AimTurn).
 	cl.cgameAimFraction = aimFraction >= 0.0f ? MIN( aimFraction, 1.0f ) : 0.0f;

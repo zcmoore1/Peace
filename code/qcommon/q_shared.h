@@ -1291,7 +1291,13 @@ typedef struct playerState_s {
 #define BUTTON_USE			262144			// hold to pick up / interact (bit 18)
 #define BUTTON_SELECTFIRE BUTTON_ALTFIRE
 #define BUTTON_ALTFIRE		524288			// underbarrel / alt weapon toggle (bit 19)
-#define BUTTON_WEAPON_SWAP   1048576         // selection intent, even when cancelling equipment
+#define BUTTON_WEAPON_SWAP   1048576         // Y's cancel of equipment still to be thrown (bit 20; MW2's 0x200000)
+// cgame hands the client that press with its selection, in the value
+// trap_SetUserCmdValue carries: one bit above the command's weapon byte. MW2's
+// draw hands over the weapon and cgame's extra buttons together
+// (CL_SetUserCmdWeapons 0x4EB3B0, CL_SetExtraButtons 0x4EB3BD), and the next
+// command takes both (CL_FinishMove 0x5A677D-0x5A6785).
+#define USERCMD_VALUE_SWAP_PRESS 0x100
 #define BUTTON_USE_RELOAD    2097152         // MW2's +usereload (bit 21): use, else reload; the server asks for the reload
 // MW2's stance, a level carried in every command (CL_KeyMove 0x5A5F4B,
 // CL_AddCurrentStanceToCmd 0x5A5EF0): prone, crouch, or neither for stand.

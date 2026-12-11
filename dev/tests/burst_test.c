@@ -40,7 +40,7 @@ vmCvar_t cg_debugEvents, cg_footsteps, cg_nopredict, cg_synchronousClients;
 vmCvar_t cg_cameraOrbit, cg_singlePlayerActive;
 #endif
 static snapshot_t snapshot;
-static int checks, swapQueued, msec, cmdValue, forward;
+static int checks, msec, cmdValue, forward;
 /* the first slot's attachments in the next SetupClass, and where Frame records
    each command's playerstate (TestG19) */
 static int classFitted;
@@ -61,10 +61,7 @@ static int raised[EV_STANCE_INVALID + 1], fired[MAX_WEAPONS], firedNow[MAX_WEAPO
 void QDECL Com_Printf(const char *fmt, ...) { (void)fmt; }
 void QDECL Com_Error(int code, const char *fmt, ...) { (void)code; (void)fmt; abort(); }
 void trap_SnapVector(float *v) { int i; for (i=0;i<3;i++) v[i]=rintf(v[i]); }
-void trap_SendConsoleCommand(const char *text) {
-	if (strcmp(text, "_peaceWeaponSwap\n")) abort();
-	swapQueued = 1;
-}
+void trap_SendConsoleCommand(const char *text) { (void)text; abort(); }	/* the selection sends no console text */
 const char *CG_Argv(int arg) { (void)arg; return weaponArgument; }
 int PickupNoteTime(int weapon, int seq, int kind);
 qboolean CG_Killcam_Active(void) { return cg.snap && (cg.snap->snapFlags & SNAPFLAG_REPLAY); }
@@ -168,8 +165,8 @@ static void SetupClass(int primary, int secondary, int activeSlot, qboolean alte
 	move.ps = PS; move.trace = WorldTrace; move.pointcontents = NoContents; ladderWall = qfalse; clientReplay = qfalse;
 	move.tracemask = MASK_PLAYERSOLID;
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
-	swapQueued = 0; noAmmoEvents = 0; forward = 0;
+	cmdValue = CG_UserCmdValue();
+	noAmmoEvents = 0; forward = 0;
 	memset(fired, 0, sizeof(fired));
 }
 /* The rifle in hand, ready, a full magazine. */
@@ -212,11 +209,12 @@ static void Frame(int buttons, int keys) {
 	if (keys & IN_Y) CG_NextWeapon_f();
 	if (keys & IN_ALT) CG_AltWeapon_f();
 	memset(&move.cmd, 0, sizeof(move.cmd));
-	move.cmd.buttons = buttons | (swapQueued ? BUTTON_WEAPON_SWAP : 0);
-	move.cmd.weapon = cmdValue;
+	/* what the last draw handed the client: the selection, and a Y's cancel of
+	 * equipment with it, for this command only (CL_SetUserCmdValue, CL_FinishMove) */
+	move.cmd.buttons = buttons | ((cmdValue & USERCMD_VALUE_SWAP_PRESS) ? BUTTON_WEAPON_SWAP : 0);
+	move.cmd.weapon = cmdValue & ~USERCMD_VALUE_SWAP_PRESS;
 	move.cmd.forwardmove = forward;
 	move.cmd.serverTime = PS->commandTime + msec;
-	swapQueued = 0;
 	from = PS->eventSequence;
 	Pmove(&move);
 	if (!clientReplay) BG_UpdateActivate(PS, &use, move.cmd.buttons, qfalse, qfalse);
@@ -224,7 +222,7 @@ static void Frame(int buttons, int keys) {
 	snapshot.ps = *PS;
 	PlayEvents(from);
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
+	cmdValue = CG_UserCmdValue();
 	if (traceTo) { CHECK(traceLen < TRACE_MAX); traceTo[traceLen++] = *PS; }
 }
 static void Hold(int frames) { while (frames-- > 0) Frame(BUTTON_ATTACK, 0); }

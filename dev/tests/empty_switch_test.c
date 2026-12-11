@@ -26,7 +26,7 @@ vmCvar_t cg_debugEvents, cg_footsteps, cg_nopredict, cg_synchronousClients;
 vmCvar_t cg_cameraOrbit, cg_singlePlayerActive;
 #endif
 static snapshot_t snapshot;
-static int checks, swapQueued, swapPresses, msec, cmdValue;
+static int checks, msec, cmdValue;
 static char weaponArgument[16];
 static pmove_t move;
 static bg_activate_t use;
@@ -37,11 +37,7 @@ static int raised[EV_STANCE_INVALID + 1], noAmmoEvents;
 void QDECL Com_Printf(const char *fmt, ...) { (void)fmt; }
 void QDECL Com_Error(int code, const char *fmt, ...) { (void)code; (void)fmt; abort(); }
 void trap_SnapVector(float *v) { int i; for (i=0;i<3;i++) v[i]=rintf(v[i]); }
-void trap_SendConsoleCommand(const char *text) {
-	if (strcmp(text, "_peaceWeaponSwap\n")) abort();
-	swapQueued = 1;
-	swapPresses++;
-}
+void trap_SendConsoleCommand(const char *text) { (void)text; abort(); }	/* the selection sends no console text */
 const char *CG_Argv(int arg) { (void)arg; return weaponArgument; }
 int PickupNoteTime(int weapon, int seq, int kind);
 /* cg_killcam.c's test, which CG_EventOwnInput asks */
@@ -133,8 +129,8 @@ static void Setup(int activeSlot, qboolean alternate) {
 	move.ps = PS; move.trace = FloorTrace; move.pointcontents = NoContents;
 	move.tracemask = MASK_PLAYERSOLID;
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
-	swapQueued = 0; noAmmoEvents = 0;
+	cmdValue = CG_UserCmdValue();
+	noAmmoEvents = 0;
 }
 
 /* The predicted state's new events: the out-of-ammo ones go to the real
@@ -163,10 +159,11 @@ static void Frame(int buttons, int keys) {
 	int from;
 	if (keys & IN_Y) CG_NextWeapon_f();
 	memset(&move.cmd, 0, sizeof(move.cmd));
-	move.cmd.buttons = buttons | (swapQueued ? BUTTON_WEAPON_SWAP : 0);
-	move.cmd.weapon = cmdValue;
+	/* what the last draw handed the client: the selection, and a Y's cancel of
+	 * equipment with it, for this command only (CL_SetUserCmdValue, CL_FinishMove) */
+	move.cmd.buttons = buttons | ((cmdValue & USERCMD_VALUE_SWAP_PRESS) ? BUTTON_WEAPON_SWAP : 0);
+	move.cmd.weapon = cmdValue & ~USERCMD_VALUE_SWAP_PRESS;
 	move.cmd.serverTime = PS->commandTime + msec;
-	swapQueued = 0;
 	from = PS->eventSequence;
 	Pmove(&move);
 	BG_UpdateActivate(PS, &use, move.cmd.buttons, qfalse, qfalse);
@@ -174,7 +171,7 @@ static void Frame(int buttons, int keys) {
 	snapshot.ps = *PS;	/* own host: the next snapshot is this state */
 	PlayEvents(from);
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
+	cmdValue = CG_UserCmdValue();
 }
 static void Settle(void) {
 	int t;
@@ -573,12 +570,11 @@ static void TestOwnLiveViewOnly(void) {
  * 0x59D6F0, never reads it), and an underbarrel's change holds nothing
  * (0x5A0847-0x5A084A). */
 static void YThroughLockout(int slot, int weapon, int from) {
-	int presses = swapPresses;
 	while (cg.time < from + CG_EMPTY_SWITCH_LOCKOUT) {
 		Frame(0, IN_Y);
 		CHECK(Selected(slot, weapon));
+		CHECK(!(cmdValue & USERCMD_VALUE_SWAP_PRESS));	/* and it hands the client no press */
 	}
-	CHECK(swapPresses == presses);
 }
 static void TestYLockout(void) {
 	/* 25ms puts a command's start on the lockout's very end */
@@ -669,7 +665,7 @@ static void TestYLockout(void) {
 			SetAmmo(0, BG_WeaponMagSize(WP_M16), 0, 1, 0);
 			from = PS->eventSequence;
 			memset(&move.cmd, 0, sizeof(move.cmd));
-			move.cmd.buttons = BUTTON_ATTACK; move.cmd.weapon = cmdValue;
+			move.cmd.buttons = BUTTON_ATTACK; move.cmd.weapon = cmdValue & ~USERCMD_VALUE_SWAP_PRESS;
 			move.cmd.serverTime = PS->commandTime + msec;
 			Pmove(&move);
 			BG_UpdateActivate(PS, &use, move.cmd.buttons, qfalse, qfalse);

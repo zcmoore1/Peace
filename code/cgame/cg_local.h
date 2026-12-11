@@ -566,6 +566,10 @@ typedef struct {
 	int             weaponSelectSlot; // intent is a slot; weaponSelect is its HUD label
 	qboolean        weaponSelectAlternate; // requested mode; never overwritten by an older snapshot
 	int             weaponSelectGeneration; // replacing the selected instance resets its mode intent
+	// MW2's cg extraButtons (0x8EE094), of which Peace has the one bit: a Y
+	// that cancels equipment still to be thrown, waiting for the draw to hand
+	// it to the client with the selection (CG_UserCmdValue).
+	qboolean        weaponSwapPress;
 	int			equippedOffhand;	// MW2's cg equippedOffHand: the offhand EV_SWITCH_OFFHAND last named
 
 	// MW2's invalid-command hint (cg+0x72FD0..0x72FD8): its type
@@ -1536,6 +1540,7 @@ void CG_DrawWeaponSelect( void );
 
 void CG_OutOfAmmoChange( void );
 void CG_ValidateWeaponSelect( void );	// should this be in pmove?
+int CG_UserCmdValue( void );
 
 //
 // cg_marks.c

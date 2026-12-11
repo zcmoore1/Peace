@@ -1957,13 +1957,17 @@ void CG_NextWeapon_f( void ) {
 	}
 
 	ps = &cg.predictedPlayerState;
-	trap_SendConsoleCommand("_peaceWeaponSwap\n");
-	// MW2's weapnext (59d5f0-59d622): an offhand still to be thrown whose data
-	// says offhandHoldIsCancelable gets only the cancel; the frag and flash
+	// MW2's weapnext (59d5f0-59d622): an offhand still to be thrown (its
+	// states INIT, PREPARE and HOLD in the predicted playerstate) whose data
+	// says offhandHoldIsCancelable gets only the cancel, a bit in cgame's
+	// extra buttons (59d618) that the draw hands the client beside the
+	// selection (CG_UserCmdValue). No other Y sets it: the frag and flash
 	// cannot be cancelled, so their Y asks for the other slot, which waits
-	// for the gun's return.
+	// for the gun's return, and a Y made before prediction shows the
+	// equipment is an ordinary selection (the equipment comes out).
 	if (!(ps->weaponAction & WA_FIRED) &&
 		BG_OffhandCancelable(BG_QuickActionWeapon(ps, ps->weaponAction))) {
+		cg.weaponSwapPress = qtrue;
 		CG_SelectWeaponSlot(ps, ps->stats[STAT_ACTIVE_SLOT]);
 		cg.weaponSelectTime = cg.time;
 		return;
@@ -1985,6 +1989,33 @@ void CG_NextWeapon_f( void ) {
 
 	cg.weaponSelectTime = cg.time;
 	cg.weaponSelect     = want;
+}
+
+/*
+===============
+CG_UserCmdValue
+
+What the draw hands the client for its next command (trap_SetUserCmdValue):
+the selection, and a Y's cancel made since the last draw, once. The slot
+carries the generation the latest snapshot shows for it, so the server can tell
+a selection made before a pickup reached us.
+
+MW2's draw hands over the weapon and cgame's extra buttons together
+(CL_SetUserCmdWeapons 0x4EB3B0, CL_SetExtraButtons 0x4EB3BD, the buttons zeroed
+at 0x4EB3C2), and its CL_FinishMove puts those buttons in the next command it
+builds (0x5A677D-0x5A6785). So a Y's cancel is first seen by Pmove on the
+command a Y's selection is, the one after the frame its key ran in, and it is
+no console text: a wait in the bind that pressed it cannot hold it back.
+===============
+*/
+int CG_UserCmdValue( void ) {
+	int value = cg.snap ? BG_WeaponCommand( &cg.snap->ps, cg.weaponSelectSlot, cg.weaponSelectAlternate ) :
+		BG_SLOT_COMMAND + cg.weaponSelectSlot;
+	if ( cg.weaponSwapPress ) {
+		cg.weaponSwapPress = qfalse;
+		value |= USERCMD_VALUE_SWAP_PRESS;
+	}
+	return value;
 }
 
 /*

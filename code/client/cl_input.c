@@ -447,10 +447,6 @@ void IN_Button21Up(void) {IN_KeyUp(&in_buttons[21]);}
 // BUTTON_PRONE as in its CL_CmdButtons (0x5A65FB). A held prone, not a toggle.
 static void IN_Button22Down(void) {IN_KeyDown(&in_buttons[22]);}
 static void IN_Button22Up(void) {IN_KeyUp(&in_buttons[22]);}
-// cgame reports the swap press as well as the desired slot. Equipment can
-// consume that intent without having to manufacture a different selection.
-static void IN_WeaponSwap(void) { in_buttons[20].wasPressed = qtrue; }
-
 void IN_CenterView (void) {
 	cl.viewangles[PITCH] = -SHORT2ANGLE(cl.snap.ps.delta_angles[PITCH]);
 }
@@ -948,6 +944,10 @@ void CL_FinishMove( usercmd_t *cmd ) {
 
 	// copy the state that the cgame is currently sending
 	cmd->weapon = cl.cgameUserCmdValue;
+	// and the buttons it handed over with it, for this command only: a Y's
+	// cancel of equipment (MW2's CL_FinishMove, 5a677d-5a6785)
+	cmd->buttons |= cl.cgameExtraButtons;
+	cl.cgameExtraButtons = 0;
 
 	// send the current server time so the amount of movement
 	// can be determined without allowing cheating
@@ -1477,7 +1477,6 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("+altfire", IN_Button19Down);	// BUTTON_ALTFIRE = bit 19
 	Cmd_AddCommand ("-selectfire", IN_Button19Up);
 	Cmd_AddCommand ("-altfire", IN_Button19Up);
-	Cmd_AddCommand ("_peaceWeaponSwap", IN_WeaponSwap);
 	Cmd_AddCommand ("+button0", IN_Button0Down);
 	Cmd_AddCommand ("-button0", IN_Button0Up);
 	Cmd_AddCommand ("+button1", IN_Button1Down);
@@ -1621,7 +1620,6 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("+altfire");
 	Cmd_RemoveCommand("-selectfire");
 	Cmd_RemoveCommand("-altfire");
-	Cmd_RemoveCommand("_peaceWeaponSwap");
 	Cmd_RemoveCommand("+button0");
 	Cmd_RemoveCommand("-button0");
 	Cmd_RemoveCommand("+button1");

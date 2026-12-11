@@ -825,13 +825,11 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 	// Clamp before it becomes cmd.weapon - nothing may ask pmove for a weapon
 	// that is not in a slot.
 	if ( !CG_Killcam_Active() ) CG_ValidateWeaponSelect();
-	// The slot carries the generation the latest snapshot shows for it, so the
-	// server can tell a selection made before a pickup reached us. The aim
-	// clock (its linear base, as MW2's weapon position fraction) leans the
-	// game pad's turn rate toward the ADS rate; it is picture state, read
+	// The selection, and a Y's cancel of equipment with it (CG_UserCmdValue).
+	// The aim clock (its linear base, as MW2's weapon position fraction) leans
+	// the game pad's turn rate toward the ADS rate; it is picture state, read
 	// only by the client's look input, never by gameplay.
-	trap_SetUserCmdValue( cg.snap ? BG_WeaponCommand( &cg.snap->ps, cg.weaponSelectSlot, cg.weaponSelectAlternate ) :
-		BG_SLOT_COMMAND + cg.weaponSelectSlot, cg.zoomSensitivity, cg.adsFrac );
+	trap_SetUserCmdValue( CG_UserCmdValue(), cg.zoomSensitivity, cg.adsFrac );
 
 	// this counter will be bumped for every valid scene we generate
 	cg.clientFrame++;

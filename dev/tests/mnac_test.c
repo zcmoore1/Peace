@@ -34,7 +34,7 @@ cg_t cg;
 cgs_t cgs;
 cvar_t *cl_shownet;
 static snapshot_t snapshot;
-static int checks, swapQueued, msec;
+static int checks, msec;
 static int oddCmd = -1, oddMsec;	/* one command of another length (a frame's own time) */
 static char weaponArgument[16];
 static pmove_t move;
@@ -62,10 +62,7 @@ static int perk;	/* the class's first perk: Muscle Memory times the reload clock
 void QDECL Com_Printf(const char *fmt, ...) { (void)fmt; }
 void QDECL Com_Error(int code, const char *fmt, ...) { (void)code; (void)fmt; abort(); }
 void trap_SnapVector(float *v) { int i; for (i=0;i<3;i++) v[i]=rintf(v[i]); }
-void trap_SendConsoleCommand(const char *text) {
-	if (strcmp(text, "_peaceWeaponSwap\n")) abort();
-	swapQueued = 1;	/* IN_WeaponSwap: this frame's command carries the bit */
-}
+void trap_SendConsoleCommand(const char *text) { (void)text; abort(); }	/* the selection sends no console text */
 const char *CG_Argv(int arg) { (void)arg; return weaponArgument; }
 int PickupNoteTime(int weapon, int seq, int kind);
 
@@ -133,8 +130,8 @@ static void Setup(void) {
 	move.ps = PS; move.trace = FloorTrace; move.pointcontents = NoContents;
 	move.tracemask = MASK_PLAYERSOLID;
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
-	swapQueued = 0; forward = 0; frozen = 0;
+	cmdValue = CG_UserCmdValue();
+	forward = 0; frozen = 0;
 	startMode = Mode();
 	CHECK(PS->weapon == G->weapon && BG_HasSelector(ps, G->weapon) == (G->attachment != 0));
 }
@@ -162,10 +159,11 @@ static void Frame(int buttons, int keys) {
 	}
 	memset(&move.cmd, 0, sizeof(move.cmd));
 	move.cmd.forwardmove = forward;
-	move.cmd.buttons = buttons | (swapQueued ? BUTTON_WEAPON_SWAP : 0);
-	move.cmd.weapon = cmdValue;
+	/* what the last draw handed the client: the selection, and a Y's cancel of
+	 * equipment with it, for this command only (CL_SetUserCmdValue, CL_FinishMove) */
+	move.cmd.buttons = buttons | ((cmdValue & USERCMD_VALUE_SWAP_PRESS) ? BUTTON_WEAPON_SWAP : 0);
+	move.cmd.weapon = cmdValue & ~USERCMD_VALUE_SWAP_PRESS;
 	move.cmd.serverTime = PS->commandTime + m;
-	swapQueued = 0;
 	if (frozen) PS->pm_flags |= PMF_FROZEN; else PS->pm_flags &= ~PMF_FROZEN;
 	r->before = *PS; r->cmd = move.cmd;
 	seq = PS->eventSequence;
@@ -174,7 +172,7 @@ static void Frame(int buttons, int keys) {
 	cg.time += m;
 	snapshot.ps = *PS;	/* own host: the next snapshot is this state */
 	CG_ValidateWeaponSelect();
-	cmdValue = BG_WeaponCommand(&snapshot.ps, cg.weaponSelectSlot, cg.weaponSelectAlternate);
+	cmdValue = CG_UserCmdValue();
 	r->after = *PS;
 	r->weapon = PS->weapon; r->state = PS->weaponstate; r->wt = PS->weaponTime; r->at = PS->weaponAnimTime;
 	r->seq = PS->weaponAnimSeq; r->owes = Owes(); r->ammo = Ammo(); r->closed = Closed();

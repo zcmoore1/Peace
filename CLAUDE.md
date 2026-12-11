@@ -76,6 +76,11 @@ See `dev/STANCE.md`.
 - In-game: `cg_weaponDebug 1`, `g_debugMove 1`, `devmap <map>` (not `map`).
 - `cl_debugButtons 1` prints which command each X (use/reload) and RT press
   went out in. X must go out a command before RT for a fake bullet.
+- `dev/tools/play_bind.py` (Linux, `xvfb-run`) plays one bind line, or any
+  text given it, in the real game with no screen and keeps a picture and a
+  `peacedump` of every command (`dev/MACROS.md`, "Watching a line in the real
+  game"). Use it to see a picture the pose tests only measure; it writes only
+  into the scratch directory it is given.
 - `spawndummy [red|blue]` (server console) adds a stationary training dummy on
   any map. It needs no bot AI and no `.aas` file — Peace's maps have none, and
   botlib refuses a map without one. The mark is the `peace_dummy` userinfo key,

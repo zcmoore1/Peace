@@ -201,6 +201,61 @@ None of them is followed.
 - Everything for a gun or an action Peace does not have: the killstreak lines
   (`+actionslot 4`), the Model 1887, the R870, the FAMAS, the pistols.
 
+## Watching a line in the real game
+
+The tests play the lines through the game's own code, a piece at a time.
+`dev/tools/play_bind.py` plays one in the whole game instead: it starts the
+real client with no screen (Linux: `xvfb-run` and Mesa's software GL), loads a
+map with `devmap`, runs the line as a key would, and keeps a picture and a
+`peacedump` of every command.
+
+```
+cmake -S . -B <build dir> -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SERVER=OFF \
+    -DBUILD_RENDERER_GL2=OFF -DBUILD_GAME_QVMS=OFF -DUSE_INTERNAL_SDL=OFF \
+    -DUSE_OPENAL=OFF -DUSE_HTTP=OFF -DUSE_VOIP=OFF -DUSE_MUMBLE=OFF \
+    -DUSE_CODEC_OPUS=OFF -DUSE_CODEC_VORBIS=OFF
+cmake --build <build dir>
+python3 dev/tools/play_bind.py --engine <build dir>/Release/ioquake3 \
+    --line shotroll --class class_m300mm --out <a scratch directory> --gif 5
+```
+
+It prints the weapon state each command left where it changes (`--all` for
+every command; all of them are in `states.txt`), and writes `frames/before.jpg`
+and `frames/cmd000.jpg` on, each named for the command it shows, the game's
+log and, with `--gif N`, the frames N times slower. `shotroll` gives:
+
+```
+cmd   0  M300  FIRING
+cmd   4  M300  RELOADING
+cmd  20  SPAS  RAISING     Y on the reload's settle: no drop
+cmd  22  SPAS  RAISING     sprinting
+cmd  31  SPAS  DROPPING    Y: the holster, begun in the sprint
+cmd  36  SPAS  READY       Y back, the stick let go: the roll starts here
+```
+
+`--text "..."` plays a line that is not in the config. The roll by hand, with
+`--class class_m300mm`, is
+`weapnext;wait 146;+forward;+sprint;wait 2;weapnext;wait 6;-forward;-sprint;weapnext`:
+an ordinary swap to the SPAS, whose raise starts on command 72; the sprint on
+73 and Y's holster on 75; the stick let go on 77 and Y back, READY, on 78.
+
+What it does and does not show:
+
+- Every frame is the frame rate's whole length (`fixedtime`), however slowly
+  the pictures are drawn. The commands are still the real client's: their
+  times follow its clock, which the drift correction moves a millisecond or
+  two at a snapshot, so a command is 16 to 18ms where the tests' are all 17.
+- A screenshot asked for at the start of a frame is read before that frame is
+  drawn, so it is the frame before: the tool names each picture for the
+  command it shows. That holds for a GL that copies on a swap, as Mesa's
+  software one does.
+- Without Quake 3's `pak0.pk3` beside the engine there is no `default.cfg`
+  and no player model, and the game stops on either. The tool writes both
+  (a one-triangle player) into its own scratch homepath, under `--out`, which
+  it refuses to put inside the repository. The HUD is off (`--hud`): its
+  fonts and icons are Quake 3's too.
+- It is a way to look, not a test: nothing in CI runs it.
+
 ## Tests
 
 - `dev/tests/macro_player.h`: the bind player (the rules above) and the lines,

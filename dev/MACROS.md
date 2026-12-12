@@ -349,3 +349,7 @@ at 2 places of 10. MW2 sends from one place, its server's frame.
 - `dev/tests/weapon_pose_test.c`: the picture on `shotroll`'s own commands (the
   SPAS goes round the long way, in view on every frame) and on `Tacflip`'s
   (`TestGunTracks`, `TestKnifeTracks`).
+- `dev/tests/run-realgame.sh` (`realgame_test.py`, Linux): the built client
+  itself, with no screen, on its own listen server. The host's clock at 57, 85
+  and 125 a second, then `internac`, the fake shot, `zoomloadtk` and
+  `shotroll`, each read from the game's own dump of every command.

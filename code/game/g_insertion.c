@@ -149,9 +149,9 @@ It is ET_MISSILE (CG_Missile draws it; S&D's round reset and the killcam
 already handle missiles), stationary, shootable and never in a player's way:
 MW2's glowstick is a script model, whose contents are clipshot | clipmissile
 (SP_script_model, 0x4591F3), so CONTENTS_CLIPSHOT, in MASK_SHOT and the
-knife's MASK_MELEE but not MASK_PLAYERSOLID; never a corpse, which the knife
-passes. No trace passes it for its owner (r.ownerNum is no one), so the owner
-can shoot it, as in MW2. Whether MW2's own rays reach it also rests on its
+knife's MASK_MELEE but not MASK_PLAYERSOLID; never a corpse, which Peace's
+knife passes. No trace passes it for its owner (r.ownerNum is no one), so the
+owner can shoot it, as in MW2. Whether MW2's own rays reach it also rests on its
 model's collision contents (XModel contents, 0x4F37B9-0x4F37D1 via 0x4B2B70),
 which are in the zone files, not read: unverified (dev/MW2_DIFFERENCES.md).
 */

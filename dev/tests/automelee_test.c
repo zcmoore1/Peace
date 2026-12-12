@@ -18,7 +18,8 @@
  * d <= 0 sending nothing, teammates, players behind, out of sight or dead
  * refused, a held press sending nothing, nothing frozen, in a killcam, a demo
  * or while following, the pull TARGETED -> UPDATING -> reset command by
- * command at aim_automelee_lerp per second (DiffTrack, 0x4FBCF0), the pad's
+ * command at aim_automelee_lerp per second (DiffTrack, 0x4FBCF0), reset too
+ * when equipment cuts the knife in its draw (0x56A52E-0x56A542), the pad's
  * look held back and the mouse not (IW4x's), at 8, 16 and 33 ms frames.
  * Then the owner's stored lunge: a press Pmove refuses (in a raise, or aimed
  * through the M300's scope) keeps its target TARGETED, and the next fresh
@@ -205,6 +206,19 @@ static double HandClipNear( float x, float y ) {
 static double HandRegion( void ) {
 	return (double)AmDefaultRegionWidth() / 640.0 * AmCgameFovScaleInv();
 }
+/* The same up the screen: a box straight ahead x away, `rise` above the eye at
+ * its feet (or, below it, its top `rise` under the eye) has its nearest corner
+ * on its far side, x + r ahead: MW2's clip y there (0x4AC130) against the
+ * region's half height, the virtual 240 of a 480-high view times the FOV
+ * scale (0x569A33). */
+static double HandClipNearUp( float x, float rise ) {
+	float tanX, tanY, r = AmDefaultRadius();
+	AmCgameProjection( &tanX, &tanY );
+	return 0.99951171875 * rise / ( ( x + r ) * tanY );
+}
+static double HandRegionUp( void ) {
+	return (double)AmDefaultRegionHeight() / 480.0 * AmCgameFovScaleInv();
+}
 
 /* ---- the auto melee's choice ---- */
 static const int rates[] = { 8, 16, 33 };
@@ -287,6 +301,33 @@ static void TestRegion( void ) {
 		Choose( &dist, &yaw16 ); CHECK( dist == 0 );
 		printf( "region edge at %2i ms, %s: %.2f units to the side of a target 100 ahead\n", rates[r], zoom ? "zoomed" : "hip   ", lo );
 	}
+	/* and up and down the screen (0x56A18D-0x56A1B8): a target straight ahead
+	 * raised until its feet are at the region's top edge, or sunk until its
+	 * top is at its bottom edge, half a unit inside taken, half outside not */
+	for ( r = 0; r < 3; r++ ) for ( zoom = 0; zoom < 2; zoom++ ) {
+		int below;
+		for ( below = 0; below < 2; below++ ) {
+			float x = 60, lo = 0, hi = 100, rise, eyeZ;
+			Start( rates[r] );
+			AmCgameView( zoom ? 50 : AmCgameFovDefault(), 640, 480, qfalse );
+			Settle();
+			eyeZ = -MINS_Z + Eye();	/* the viewer's eye over the floor, the target's top over its feet */
+			while ( hi - lo > 0.01f ) {
+				rise = ( lo + hi ) / 2;
+				if ( HandClipNearUp( x, rise ) <= HandRegionUp() ) lo = rise; else hi = rise;
+			}
+			for ( rise = lo - 0.5f; rise <= hi + 0.5f + 0.01f; rise += hi - lo + 1.0f ) {
+				/* above: the feet `rise` over the eye; below: the top `rise` under it */
+				float dz = below ? -rise : eyeZ + rise, D = sqrtf( x * x + dz * dz );
+				Place( TARGET, x, 0, TEAM_FREE ); players[0].origin[2] += dz; Settle();
+				CHECK( D <= AmDefaultRange() && HandDist( D ) > 0 );	/* in range either way */
+				Choose( &dist, &yaw16 );
+				CHECK( dist == ( rise < lo ? HandDist( D ) : 0 ) );
+			}
+			if ( !below ) printf( "region's top edge at %2i ms, %s: the feet %.2f over the eye of a target 60 ahead\n",
+				rates[r], zoom ? "zoomed" : "hip   ", lo );
+		}
+	}
 }
 
 /* Who is refused, and when nothing at all runs. */
@@ -330,6 +371,21 @@ static void TestRefused( void ) {
 			Choose( &dist, &yaw16 ); CHECK( dist == 0 );
 			AmCgameView( AmCgameFovDefault(), 640, 480, qfalse ); Settle();
 		}
+		/* ... and one behind the player's view plane by less than the radius is
+		 * on it, and found kept, out of the region as it is */
+		{
+			float bx = -( AmDefaultRadius() - 1.0f ), by = -sqrtf( 31 * 31 - bx * bx ) - 0.1f;
+			int k;
+			Start( rates[r] ); Settle();
+			Place( TARGET, 100, 0, TEAM_FREE ); Settle();
+			AmClientSetWeapon( BG_SlotCommand( &sv, SLOT_SECONDARY ) );
+			for ( k = 0; k < 400 && !( sv.weapon == WP_M40A3 && sv.weaponstate == WEAPON_RAISING ); k++ ) Next();
+			Press(); Release();	/* refused in the raise: kept */
+			Move( TARGET, bx, by ); AmCgameView( AmCgameFovDefault(), 640, 480, qtrue ); Settle();
+			Choose( &dist, &yaw16 );
+			CHECK( dist == HandDist( sqrtf( bx * bx + by * by ) ) && dist > 0 && yaw16 == HandYaw16( bx, by ) );
+			AmCgameView( AmCgameFovDefault(), 640, 480, qfalse ); Settle();
+		}
 		/* out of sight behind a wall, in sight over a low one */
 		Start( rates[r] ); Settle();
 		Place( TARGET, 100, 0, TEAM_FREE );
@@ -365,6 +421,38 @@ static void TestRefused( void ) {
 		sv.pm_flags |= PMF_FOLLOW; AmCgameFrame( &sv, players, numPlayers );
 		Press(); CHECK( cmd.meleeChargeDist == 0 );
 		sv.pm_flags &= ~PMF_FOLLOW; Release(); Settle();
+		/* nor a target kept from the player's own life (a press refused in a
+		 * raise): following a player whose knife is in its draw, cgame answers
+		 * nothing, no pull and the pad's look free (the owner's scope: the
+		 * player's own live view only; MW2's would pull) */
+		{
+			playerState_t followed;
+			float yaw;
+			int k;
+			AmClientSetWeapon( BG_SlotCommand( &sv, SLOT_SECONDARY ) );
+			for ( k = 0; k < 400 && !( sv.weapon == WP_M40A3 && sv.weaponstate == WEAPON_RAISING ); k++ ) Next();
+			View( 0, 15 );
+			Press(); CHECK( cmd.meleeChargeDist == HandDist( 100 ) && sv.weapon == WP_M40A3 );	/* refused: kept */
+			Release();
+			followed = sv;
+			followed.pm_flags |= PMF_FOLLOW;
+			followed.weapon = WP_KNIFE; followed.weaponstate = WEAPON_RAISING; followed.weaponAction = WA_MELEE;
+			followed.weaponTime = BG_MELEE_DELAY;
+			for ( k = 0; k < 4; k++ ) {
+				AmCgameFrame( &followed, players, numPlayers );
+				yaw = AmClientView( YAW );
+				Begin(); AmClientEnd( &cmd, now );
+				CHECK( !AmClientPulling() && cmd.meleeChargeDist == 0 );
+				NEAR( AmClientView( YAW ), yaw, 1e-6 );
+			}
+			Begin(); AmClientStick( 32767 ); yaw = AmClientView( YAW ); AmClientEnd( &cmd, now ); AmClientStick( 0 );
+			CHECK( fabs( AmClientView( YAW ) - yaw ) > 0.01f );
+			/* back to the player's own life: the target was forgotten */
+			AmCgameFrame( &sv, players, numPlayers ); View( 0, 0 ); Settle();
+			Move( TARGET, 600, 0 ); Settle();
+			Press(); CHECK( cmd.meleeChargeDist == 0 ); Release(); Settle(); Home();
+			Move( TARGET, 100, 0 ); AmClientSetWeapon( BG_SlotCommand( &sv, SLOT_PRIMARY ) ); Settle();
+		}
 		/* frozen, or a killcam's snapshot: the client does not ask at all */
 		calls = AmClientCgameCalls();
 		snapFlags = SNAPFLAG_REPLAY; Press(); CHECK( cmd.meleeChargeDist == 0 && AmClientCgameCalls() == calls );
@@ -457,6 +545,39 @@ static void TestPull( void ) {
 		/* once the hit has reset it, the stick turns again */
 		Begin(); AmClientStick( 32767 ); viewYaw = AmClientView( YAW ); Frame(); AmClientStick( 0 );
 		CHECK( fabs( AmClientView( YAW ) - viewYaw ) > 0.01f );
+	}
+}
+
+/* Equipment cuts the knife in its draw: the predicted state is then neither
+ * MELEE_INIT nor MELEE_END, so UPDATING resets (0x56A52E-0x56A542) on the
+ * command after the frag's, the pull and the pad's wait with it, and the
+ * next fresh press picks a target again. */
+static void TestPullCut( void ) {
+	int r;
+	for ( r = 0; r < 3; r++ ) {
+		float yaw;
+		Start( rates[r] ); Settle();
+		Place( TARGET, BG_MELEE_CHARGE_TARGET_GAP - 5, 0, TEAM_FREE );	/* no lunge: the plain knife */
+		AmClientSetView( 0, 15 ); Settle();
+		Press(); CHECK( sv.weapon == WP_KNIFE && sv.weaponstate == WEAPON_RAISING && !AmClientPulling() );
+		AmClientCommand( "-melee" );
+		/* the frag, on the draw's next command: that command pulls, built
+		 * against the draw, and its Pmove cuts the knife */
+		CHECK( rates[r] < BG_MELEE_DELAY );
+		Begin(); AmClientCommand( "+lethal" ); Frame();
+		CHECK( AmClientPulling() && ( sv.weaponAction & WA_TYPE_MASK ) == WA_LETHAL && hits == 0 );
+		/* the next: reset, no pull, the stick turning again */
+		yaw = AmClientView( YAW );
+		Begin(); AmClientCommand( "-lethal" ); Frame();
+		CHECK( !AmClientPulling() );
+		NEAR( AmClientView( YAW ), yaw, 1e-6 );
+		Begin(); AmClientStick( 32767 ); yaw = AmClientView( YAW ); Frame(); AmClientStick( 0 );
+		CHECK( !AmClientPulling() && fabs( AmClientView( YAW ) - yaw ) > 0.01f );
+		Settle(); CHECK( hits == 0 );
+		/* a later press picks again */
+		Move( TARGET, 100, 0 ); View( 0, 0 ); Settle();
+		Press(); CHECK( cmd.meleeChargeDist == HandDist( 100 ) && sv.weapon == WP_KNIFE );
+		Release(); Settle();
 	}
 }
 
@@ -643,6 +764,7 @@ int main( void ) {
 	TestRegion();
 	TestRefused();
 	TestPull();
+	TestPullCut();
 	TestPressInPull();
 	TestPullOffList();
 	TestStoredLunge();

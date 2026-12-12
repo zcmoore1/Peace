@@ -17,7 +17,8 @@
  * one; the engine's snap rounds the velocity to nearest after every Pmove
  * step), and every count of commands is ceil(time / msec) from the press,
  * every time and distance read from the constants (BG_MELEE_*), at 8, 16 and
- * 33ms commands, a 132ms command (two Pmove steps) and pmove_fixed. Built on
+ * 33ms commands, a 132ms command (two Pmove steps) and pmove_fixed, and the
+ * whole lunge at every command length from 1 to 66ms. Built on
  * the stance suite's brush world (stance_test.c): floors, walls, a ledge, a
  * ladder, steep ground, another player's body; the codec is the real one. */
 #define main StanceTests
@@ -168,9 +169,35 @@ static void TestData(void) {
 	CHECK(BG_MELEE_RANGE == 64 && BG_MELEE_WIDTH == 10 && BG_MELEE_HEIGHT == 10);
 	CHECK(BG_MELEE_CHARGE_TARGET_GAP == 30 && BG_MELEE_CHARGE_DIST_MAX == 255);
 	CHECK(MW2Delay(BG_MELEE_RANGE) == BG_MELEE_DELAY && MW2Delay(BG_MELEE_RANGE + 1) == BG_MELEE_CHARGE_DELAY);
-	CHECK(MW2Frametime(8) == (float)(8 * 0.001) && MW2Frametime(16) == (float)(16 * 0.001) &&
-	      MW2Frametime(33) == (float)(33 * 0.001) && MW2Frametime(66) == (float)(66 * 0.001) &&
-	      MW2Frametime(1) == (float)(1 * 0.001));	/* Peace's frametime is MW2's at every step these run */
+}
+
+/* Pmove's frame time is MW2's (the ms times the float 0.001, widened, stored
+ * as a float), and the whole lunge with it, command for command, at every
+ * command length from 1 to 66ms: at 32 of them (10 and 20 among them) a
+ * double 0.001 gives another frame time, and the lunge parts from MW2's
+ * (at 10ms the 98-unit lunge's ninth command snaps to 177 where MW2's is 176). */
+static void TestFrameTimes(void) {
+	static const int fdists[] = { BG_MELEE_RANGE, BG_MELEE_RANGE + 1, 98, 146, BG_MELEE_CHARGE_DIST_MAX };
+	int m, d, n, differ = 0;
+	for (m = 1; m <= 66; m++) {
+		differ += MW2Frametime(m) != (float)( m * 0.001 );
+		for (d = 0; d < ARRAY_LEN(fdists); d++) {
+			const int dist = fdists[d], K = Ceil(MW2Delay(dist), m);
+			lunge_t l;
+			Open(0);
+			Press(m, 0, 0x1234, dist); PressChecks(0x1234, dist);
+			CHECK(pml.frametime == MW2Frametime(m));
+			ModelFrom(&l);
+			for (n = 1; n <= K; n++) {
+				KCmd(m, 0, 0, 0, 0, 0x7777, 200);
+				ModelStep(&l, m, qfalse, qfalse, 0);
+				CHECK(SameAsModel(&l) && Fired() == (n == K));
+			}
+			CHECK(!BG_MeleeCharging(&ps));
+		}
+	}
+	CHECK(differ == 32);	/* where a double 0.001 is not MW2's: the lengths this pins */
+	CHECK(MW2Frametime(10) != (float)( 10 * 0.001 ) && MW2Frametime(20) != (float)( 20 * 0.001 ));
 }
 
 /* The whole lunge on open ground for every distance and yaw: the press, every
@@ -387,6 +414,58 @@ static void TestStances(void) {
 /* A wall or the target's body in the way: the player stops against it, the
  * velocity is the lunge's all the same (the direction before the move times
  * the new speed), and the time runs out on the same command. */
+/* PM_MeleeChargeStart writes the velocity across the ground only, keeping
+ * what it has up and down (0x57280E-0x572826), and the move then takes its
+ * direction from all three (0x402570) and leaves the velocity along it
+ * (0x57291F-0x57293C): a rise given between the press and the lunge's first
+ * step (as G_Damage's knockback pushes a client, too little to lift it off the
+ * ground: PM_GroundTrace keeps a ground under a rise of 10 or less) is carried
+ * along the lunge, command for command as MW2's arithmetic has it. The
+ * projection lays the move on the ground keeping its length (0x5728EE), so
+ * the position is the model's within a hundredth. */
+static void TestRise(void) {
+	int r, n;
+	for (r = 0; r < ARRAY_LEN(rates); r++) {
+		const int m = rates[r], dist = 146, K = Ceil(MW2Delay(dist), m);
+		lunge_t l;
+		Open(0); Press(m, 0, 0x1234, dist); ModelFrom(&l);
+		ps.velocity[2] = l.v[2] = 5;
+		ps.pm_time = 50; ps.pm_flags |= PMF_TIME_KNOCKBACK;
+		for (n = 1; n <= K; n++) {
+			KCmd(m, 0, 0, 0, 0, 0, 0);
+			ModelStep(&l, m, qfalse, qfalse, 0);
+			CHECK(ps.velocity[0] == l.v[0] && ps.velocity[1] == l.v[1] && ps.velocity[2] == l.v[2]);
+			CHECK(ps.meleeChargeDist == l.dist && ps.meleeChargeTime == l.time && ps.meleeChargeYaw == l.yaw);
+			CHECK(NEAR(ps.origin[0], l.o[0], 0.01f) && NEAR(ps.origin[1], l.o[1], 0.01f));
+			CHECK(ps.groundEntityNum == ENTITYNUM_WORLD && Fired() == (n == K));
+			if (n == 1) CHECK(ps.velocity[2] > 0);	/* the rise kept, along the lunge */
+		}
+	}
+}
+/* The move sets the movement direction as it goes (PM_SetMovementDir,
+ * 0x4433C0, at the end of PM_MeleeChargeMove), from the forced full forward:
+ * walking backward or sideways into the press, the direction is the walk's on
+ * the press command and forward on the lunge's first step. */
+static void TestMovementDir(void) {
+	static const int moves[][3] = { { -127, 0, 4 }, { 0, 127, 6 }, { 0, -127, 2 }, { -127, 127, 5 } };
+	int r, w, n;
+	for (r = 0; r < ARRAY_LEN(rates); r++) for (w = 0; w < ARRAY_LEN(moves); w++) {
+		const int m = rates[r], dist = 98, K = Ceil(MW2Delay(dist), m);
+		const int f = moves[w][0], s = moves[w][1];
+		lunge_t l;
+		Open(0);
+		for (n = 0; n < 10; n++) KCmd(m, 0, f, s, 0, 0, 0);
+		CHECK(ps.movementDir == moves[w][2]);
+		KCmd(m, BUTTON_MELEE, f, s, 0, 0x2000, dist);
+		CHECK(Knife() && BG_MeleeCharging(&ps) && ps.movementDir == moves[w][2]);
+		ModelFrom(&l);
+		for (n = 1; n <= K; n++) {
+			KCmd(m, 0, f, s, 0, 0x7777, 200);
+			ModelStep(&l, m, qfalse, qfalse, 0);
+			CHECK(SameAsModel(&l) && ps.movementDir == 0 && Fired() == (n == K));
+		}
+	}
+}
 static void TestBlocked(void) {
 	int r, w, n;
 	for (r = 0; r < ARRAY_LEN(rates); r++) for (w = 0; w < 2; w++) {
@@ -668,6 +747,44 @@ static void Codec(const playerState_t *in, playerState_t *out) {
 	CHECK(!msg.overflowed); MSG_BeginReading(&msg);
 	MSG_ReadDeltaPlayerstate(&msg, &zero, out);
 }
+/* The client's commands as the server reads them: in packets, as
+ * CL_WritePacket writes them (one message, each command a delta from the one
+ * before it in the packet, the first from nothing) and SV_UserMove reads them
+ * (each from the command decoded before it, the first from nothing). The first
+ * packet holds `first` commands, every later one `per`; a byte after each
+ * packet's commands must be read back as written, so a writer and a reader
+ * that disagree on a command's bits cannot go unseen. */
+static void Packets(const usercmd_t *in, usercmd_t *out, int total, int first, int per) {
+	static byte data[MAX_MSGLEN];
+	int k = 0, n, count;
+	while (k < total) {
+		msg_t msg; usercmd_t null; const usercmd_t *from;
+		count = k ? per : first;
+		if (count > total - k) count = total - k;
+		memset(&null, 0, sizeof(null));
+		MSG_Init(&msg, data, sizeof(data));
+		for (n = 0, from = &null; n < count; n++) {
+			MSG_WriteDeltaUsercmdKey(&msg, 0x1234, (usercmd_t *)from, (usercmd_t *)&in[k + n]);
+			from = &in[k + n];
+		}
+		MSG_WriteBits(&msg, 0xa5, 8);
+		CHECK(!msg.overflowed);
+		MSG_BeginReading(&msg);
+		for (n = 0, from = &null; n < count; n++) {
+			MSG_ReadDeltaUsercmdKey(&msg, 0x1234, (usercmd_t *)from, &out[k + n]);
+			from = &out[k + n];
+		}
+		CHECK(MSG_ReadBits(&msg, 8) == 0xa5);
+		k += count;
+	}
+}
+static void ServerRun(const playerState_t *spawned, const usercmd_t *cmds, playerState_t *states, int total) {
+	pmove_t sv; playerState_t s = *spawned; int k;
+	memset(&sv, 0, sizeof(sv));
+	sv.trace = move.trace; sv.pointcontents = move.pointcontents; sv.tracemask = move.tracemask;
+	sv.ps = &s;
+	for (k = 0; k < total; k++) { sv.cmd = cmds[k]; Pmove(&sv); states[k] = s; }
+}
 static void TestReplay(void) {
 	int r, k, n, c;
 	for (r = 0; r < ARRAY_LEN(rates); r++) {
@@ -675,7 +792,6 @@ static void TestReplay(void) {
 		static usercmd_t server[MAX_SENT];
 		static playerState_t serverAfter[MAX_SENT];
 		playerState_t spawned;
-		pmove_t sv;
 		int total;
 		Open(0); AddBox(300, -4000, 0, 340, 4000, 4000);
 		spawned = ps; numSent = 0;
@@ -687,22 +803,13 @@ static void TestReplay(void) {
 		for (c = 0; c < 20; c++) KCmd(m, (c < 3 ? BUTTON_MELEE : 0) | BUTTON_CROUCH, 0, 50, 0, 0, 0);
 		total = numSent;
 		CHECK(total < MAX_SENT);
-		/* the server's commands, through the codec in one chain as a packet carries them */
-		for (k = 0; k < total; k++) {
-			static byte data[MAX_MSGLEN]; msg_t msg; usercmd_t null;
-			memset(&null, 0, sizeof(null));
-			MSG_Init(&msg, data, sizeof(data));
-			MSG_WriteDeltaUsercmdKey(&msg, 0x1234, k ? &sent[k - 1] : &null, &sent[k]);
-			MSG_BeginReading(&msg);
-			MSG_ReadDeltaUsercmdKey(&msg, 0x1234, k ? &server[k - 1] : &null, &server[k]);
-		}
+		/* the server's commands, through the codec in packets of four (cl_maxpackets
+		 * 30 at 125fps) as CL_WritePacket writes them and SV_UserMove reads them */
+		Packets(sent, server, total, 4, 4);
 		/* the server's lunge fields differ from the client's where the bit is up */
 		for (k = 1, c = 0; k < total; k++) c += !(sent[k].buttons & BUTTON_MELEE) && server[k].meleeChargeDist != sent[k].meleeChargeDist;
 		CHECK(c > 0);
-		memset(&sv, 0, sizeof(sv));
-		sv.trace = move.trace; sv.pointcontents = move.pointcontents; sv.tracemask = move.tracemask;
-		{ playerState_t s = spawned; sv.ps = &s;
-		  for (k = 0; k < total; k++) { sv.cmd = server[k]; Pmove(&sv); serverAfter[k] = s; } }
+		ServerRun(&spawned, server, serverAfter, total);
 		for (k = 0; k < total; k++) CHECK(!memcmp(&serverAfter[k], &after[k], sizeof(playerState_t)));
 		/* from every snapshot, the client's own commands */
 		for (k = 0; k < total; k++) {
@@ -722,8 +829,77 @@ static void TestReplay(void) {
 	}
 }
 
+/* MW2's codec lets the server run a lunge the client never made (an MW2
+ * desync, nothing in the code names it). The writer deltas a command's lunge
+ * against the command before it as the client built it, whose fields the
+ * auto melee leaves 0 on every command but a fresh press (MW2's
+ * 0x60E7FD-0x60E865 against from, CL_MouseMove's zeroed answer, 0x56A378);
+ * the reader deltas it against the command it decoded before, which carries
+ * the last melee command's (0x491F18, 0x492332-0x49238F). So within one
+ * packet, a knife press Pmove refuses with a lunge (A: through the M300's
+ * scope), a release (B), then a fresh press Pmove takes with no lunge (C: the
+ * auto melee answers nothing, its kept target gone, prone or within 30) is
+ * read with A's distance and yaw: the server lunges and runs the charge's
+ * knife, the client a plain knife where it stands. With C in a packet of its
+ * own (each packet's chain starts from nothing), or with a lunge of its own,
+ * both sides run the same commands. Real codec, real Pmove on both lists, at
+ * 8, 16 and 33ms commands. */
+static void TestPacketCarry(void) {
+	static usercmd_t server[MAX_SENT];
+	static playerState_t serverAfter[MAX_SENT];
+	int r, k, c, way;
+	for (r = 0; r < ARRAY_LEN(rates); r++) for (way = 0; way < 3; way++) {
+		const int m = rates[r], dist = 98, yaw16 = 0x2000;
+		const int P = 2, KS = Ceil(BG_MELEE_CHARGE_DELAY, m);
+		playerState_t spawned;
+		int total, own = way == 2 ? 60 : 0;
+		Open(0); Gun(WP_M40A3); Hold(2000, m, BUTTON_ADS, 0, 0); CHECK(ps.pm_flags & PMF_ADS);
+		spawned = ps; numSent = 0;
+		KCmd(m, BUTTON_ADS | BUTTON_MELEE, 0, 0, 0, yaw16, dist);	/* A: refused through the scope */
+		CHECK(!Knife() && ps.meleeChargeDist == 0);
+		KCmd(m, 0, 0, 0, 0, 0, 0);					/* B: both let go */
+		KCmd(m, BUTTON_MELEE, 0, 0, 0, own ? 0x1000 : 0, own);		/* C: a fresh press */
+		CHECK(Knife() && ps.meleeChargeDist == own && ps.weaponDraw == WDRAW_NORMAL);
+		for (c = 0; c < Ceil(BG_MELEE_CHARGE_TIME, m) + 2; c++) KCmd(m, 0, 0, 0, 0, 0, 0);
+		total = numSent;
+		/* A, B and C in one packet (way 0, 2), or C first in a packet of its own (way 1) */
+		Packets(sent, server, total, way == 1 ? P : 4, 4);
+		for (k = 0; k < total; k++) {
+			CHECK(server[k].buttons == sent[k].buttons && server[k].forwardmove == sent[k].forwardmove);
+			if (sent[k].buttons & BUTTON_MELEE) CHECK(k == P || server[k].meleeChargeDist == sent[k].meleeChargeDist);
+		}
+		ServerRun(&spawned, server, serverAfter, total);
+		if (way != 0) {
+			CHECK(server[P].meleeChargeDist == sent[P].meleeChargeDist && server[P].meleeChargeYaw == sent[P].meleeChargeYaw);
+			for (k = 0; k < total; k++) CHECK(!memcmp(&serverAfter[k], &after[k], sizeof(playerState_t)));
+			continue;
+		}
+		/* the server reads C with A's lunge */
+		CHECK(sent[P].meleeChargeDist == 0 && server[P].meleeChargeDist == dist && server[P].meleeChargeYaw == yaw16);
+		CHECK(serverAfter[P].meleeChargeDist == dist && serverAfter[P].weaponDraw == WDRAW_MELEE_CHARGE);
+		CHECK(after[P].meleeChargeDist == 0 && after[P].weaponDraw == WDRAW_NORMAL);
+		/* the server lunges dist toward A's yaw, its hit on P + ceil(100 / msec); the client stays */
+		for (k = P + 1; k < total; k++) {
+			CHECK(after[k].origin[0] == spawned.origin[0] && after[k].origin[1] == spawned.origin[1]);
+			CHECK(BG_MeleeCharging(&serverAfter[k]) == (k < P + KS));
+		}
+		{
+			const float a = DEG2RAD(MW2Yaw(yaw16));
+			const float along = ( serverAfter[total - 1].origin[0] - spawned.origin[0] ) * cos(a) +
+				( serverAfter[total - 1].origin[1] - spawned.origin[1] ) * sin(a);
+			CHECK(along > dist - 1 && along < dist + 20);
+		}
+		/* the knife's end: the client's at 800, the server's at 1159 */
+		CHECK(after[P + Ceil(BG_MELEE_TIME, m)].weapon == WP_M40A3 && after[P + Ceil(BG_MELEE_TIME, m) - 1].weapon == WP_KNIFE);
+		CHECK(serverAfter[P + Ceil(BG_MELEE_TIME, m)].weapon == WP_KNIFE);
+		CHECK(serverAfter[P + Ceil(BG_MELEE_CHARGE_TIME, m)].weapon == WP_M40A3 &&
+		      serverAfter[P + Ceil(BG_MELEE_CHARGE_TIME, m) - 1].weapon == WP_KNIFE);
+	}
+}
+
 int main(void) {
 	TestData();
+	TestFrameTimes();
 	TestLunge();
 	TestSlope();
 	TestEmptyHand();
@@ -736,10 +912,13 @@ int main(void) {
 	TestHeldTriggerEnd();
 	TestFreeze();
 	TestKnockback();
+	TestRise();
+	TestMovementDir();
 	TestJumpHeld();
 	TestCorpse();
 	TestChopped();
 	TestReplay();
+	TestPacketCarry();
 	printf("PASS: %d knife lunge checks\n", checks);
 	return 0;
 }

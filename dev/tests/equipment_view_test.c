@@ -286,29 +286,39 @@ static void TestGameplay(void) {
   else CHECK(ps.weapon==WP_SHOTGUN && ps.weaponstate==WEAPON_RAISING && ps.weaponTime==BG_WeaponQuickRaiseTime(WP_SHOTGUN));
  }
  /* a lunge (the command's auto melee answer past player_meleeRange): its
-  * draw 100 to the hit, the knife 1159 from the press, drawn every ms with
-  * the blade never jumping */
+  * draw 100 to the hit, on the command ceil(100 / msec) after the press, the
+  * knife over on the command ceil(1159 / msec) after it, at 1ms (drawn every
+  * ms with the blade never jumping) and at 8, 16 and 33ms commands */
  {
-  vec3_t previous;
-  memset(&ps,0,sizeof(ps));memset(&move,0,sizeof(move)); BG_ApplyClass(&ps,&cl);
-  ps.stats[STAT_HEALTH]=100;ps.weapon=WP_SHOTGUN;ps.weaponstate=WEAPON_READY;
-  move.ps=&ps;move.cmd.weapon=BG_SlotCommand(&ps,SLOT_PRIMARY);move.cmd.buttons=BUTTON_MELEE;
-  move.cmd.meleeChargeDist=BG_MELEE_RANGE+34;
-  PickupWeaponStep(&move,1);
-  CHECK(ps.weapon==WP_KNIFE && ps.weaponDraw==WDRAW_MELEE_CHARGE && ps.weaponTime==BG_MELEE_CHARGE_DELAY);
-  Draw(&ps,2); VectorCopy(rendered[1].origin,previous); hit=0;
-  move.cmd.buttons=0; move.cmd.meleeChargeDist=0;
-  for(t=1;t<=BG_MELEE_CHARGE_TIME;t++) {
-   seq=ps.eventSequence; PickupWeaponStep(&move,1);
-   for(;seq<ps.eventSequence;seq++) if(ps.events[seq&(MAX_PS_EVENTS-1)]==EV_FIRE_WEAPON) {
-    CHECK(t==BG_MELEE_CHARGE_DELAY && ps.weapon==WP_KNIFE);hit++;
+  static const int msecs[]={1,8,16,33};
+  int r;
+  for(r=0;r<(int)(sizeof(msecs)/sizeof(msecs[0]));r++) {
+   const int m=msecs[r], K=(BG_MELEE_CHARGE_DELAY+m-1)/m, E=(BG_MELEE_CHARGE_TIME+m-1)/m;
+   vec3_t previous;
+   memset(&ps,0,sizeof(ps));memset(&move,0,sizeof(move)); BG_ApplyClass(&ps,&cl);
+   ps.stats[STAT_HEALTH]=100;ps.weapon=WP_SHOTGUN;ps.weaponstate=WEAPON_READY;
+   move.ps=&ps;move.cmd.weapon=BG_SlotCommand(&ps,SLOT_PRIMARY);move.cmd.buttons=BUTTON_MELEE;
+   move.cmd.meleeChargeDist=BG_MELEE_RANGE+34;
+   PickupWeaponStep(&move,m);
+   CHECK(ps.weapon==WP_KNIFE && ps.weaponDraw==WDRAW_MELEE_CHARGE && ps.weaponTime==BG_MELEE_CHARGE_DELAY);
+   Draw(&ps,2); VectorCopy(rendered[1].origin,previous); hit=0;
+   move.cmd.buttons=0; move.cmd.meleeChargeDist=0;
+   for(t=1;t<=E;t++) {
+    seq=ps.eventSequence; PickupWeaponStep(&move,m);
+    for(;seq<ps.eventSequence;seq++) if(ps.events[seq&(MAX_PS_EVENTS-1)]==EV_FIRE_WEAPON) {
+     CHECK(t==K && ps.weapon==WP_KNIFE);hit++;
+    }
+    if(t<E) {
+     CHECK(ps.weapon==WP_KNIFE && ps.weaponDraw==WDRAW_MELEE_CHARGE);
+     CHECK(ps.weaponstate==(t<K ? WEAPON_RAISING : WEAPON_FIRING));
+     Draw(&ps,2);
+     if(m==1) CHECK(Distance(previous,rendered[1].origin)<1);
+     VectorCopy(rendered[1].origin,previous);
+    }
    }
-   if(t<BG_MELEE_CHARGE_TIME) {
-    CHECK(ps.weapon==WP_KNIFE && ps.weaponDraw==WDRAW_MELEE_CHARGE);
-    Draw(&ps,2); CHECK(Distance(previous,rendered[1].origin)<1); VectorCopy(rendered[1].origin,previous);
-   }
+   CHECK(hit==1 && ps.weapon==WP_SHOTGUN && ps.weaponDraw!=WDRAW_MELEE_CHARGE);
+   CHECK(ps.weaponstate==WEAPON_RAISING && ps.weaponTime==BG_WeaponQuickRaiseTime(WP_SHOTGUN));
   }
-  CHECK(hit==1 && ps.weapon==WP_SHOTGUN && ps.weaponDraw!=WDRAW_MELEE_CHARGE);
  }
 }
 /* The real CG_AddViewWeapon on a ladder, with the SPAS's own clips, the real

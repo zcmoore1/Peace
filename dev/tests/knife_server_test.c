@@ -8,7 +8,7 @@
  * their end, per side and at a corner; a player found by any ray taken in ray
  * order, over a nearer wall or thing and over a nearer player found later;
  * the nearest of everything else, a later ray winning a tie; a noimpact
- * surface and a ray's end as misses; corpses passed; the damage
+ * surface and a ray's end as misses; corpses passed (Peace's rule); the damage
  * (BG_MELEE_DAMAGE + rand() % BG_MELEE_DAMAGE_RANDOM, every value, times
  * the quad), its direction (forward + (0, 0, 0.25), not normalised), its
  * means of death and the blood; the bullet-only hit volumes (owner's
@@ -447,9 +447,13 @@ static void TestNoImpact(void) {
  }
 }
 
-/* Corpses are passed (MW2's mask has no corpse): a dead player in front
- * takes nothing, where a shot's mask meets it, and a live one behind it is
- * hit. The corpse is raised on a step so that its box is across the eye. */
+/* Corpses are passed, Peace's rule: MASK_MELEE has no CONTENTS_CORPSE, so a
+ * dead player in front takes nothing, where a shot's mask meets it, and a
+ * live one behind it is hit. (MW2's mask has no corpse bit either, but its
+ * body clone carries a bit the mask has, 0x4004000, until its death
+ * animation ends, ClonePlayer 0x5DE783 and its think 0x4413C0, and stops the
+ * ray meanwhile: dev/MW2_DIFFERENCES.md, "The knife against a fresh corpse".)
+ * The corpse is raised on a step so that its box is across the eye. */
 static void TestCorpse(void) {
  vec3_t eye,lo,hi; int i, shot; float z, feet;
  Reset(); View(SHOOTER,0,0); Eye(SHOOTER,eye);

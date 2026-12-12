@@ -168,9 +168,9 @@ those volumes before anything else hits that player there. Each target's
 volumes come from its entity, as every client's drawn bullet reads them
 (CG_ShotTrace), around the box the engine traced: r.currentOrigin, r.mins
 and r.maxs; a player is a target only while the mask takes it (a corpse is
-CONTENTS_CORPSE, which the knife's mask has not). The railgun, the lightning
-gun, the throwing knife, missiles and explosions never come here and keep
-the box.
+CONTENTS_CORPSE, which the knife's MASK_MELEE has not). The railgun, the
+lightning gun, the throwing knife, missiles and explosions never come here and
+keep the box.
 ======================
 */
 static void G_TraceVolumes( trace_t *tr, const vec3_t start, const vec3_t end, int passent, int mask ) {
@@ -866,11 +866,14 @@ Weapon_Melee 0x5019F0, with player_meleeRange, player_meleeWidth and
 player_meleeHeight): nine point rays (MW2's count whenever the width or the
 height is over 0, 0x5FC8AB-0x5FC8E0), all from BG_MELEE_TRACE_BACK behind the
 eye along the view (a client's start, 0x5FC8F8-0x5FC922), each to its point
-of the square BG_MELEE_RANGE ahead of the eye (0x5FC950-0x5FC9F6). Each ray is traced against MASK_MELEE, no
-corpse (0x5FC9FC-0x5FCA16), and, as MW2 traces its posed hit model for the
-knife as for its bullets (G_LocationalTrace 0x406440), against the hit
-volumes too (G_TraceVolumes, owner's decision). A ray that reaches its end,
-or ends on a noimpact surface, has missed (0x5FCABD-0x5FCAD1). The first ray
+of the square BG_MELEE_RANGE ahead of the eye (0x5FC950-0x5FC9F6). Each ray is
+traced against MASK_MELEE (0x5FC9FC-0x5FCA16), which passes a corpse (MW2's
+passes its body clone only once the clone's death animation is over:
+dev/MW2_DIFFERENCES.md, "The knife against a fresh corpse"), and, as MW2
+traces its posed hit model for the knife as for its bullets
+(G_LocationalTrace 0x406440), against the hit volumes too (G_TraceVolumes,
+owner's decision). A ray that reaches its end, or ends on a noimpact
+surface, has missed (0x5FCABD-0x5FCAD1). The first ray
 in that order to hit a player is the hit at once, however near anything an
 earlier ray hit (0x5FCB00-0x5FCB3C, 0x5FCC81-0x5FCCDC); anything else is kept
 while it is no farther than the best so far, so a later ray wins a tie

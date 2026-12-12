@@ -712,7 +712,13 @@ void MSG_ReadDeltaUsercmdKey( msg_t *msg, int key, usercmd_t *from, usercmd_t *t
 		to->weapon = MSG_ReadDeltaKey( msg, key, from->weapon, 8);
 		// MW2's reader (0x491F00) starts from the last command and reads the
 		// lunge only with the melee bit (0x49232C-0x49238F): a command without
-		// it carries the last command's, which Pmove never reads.
+		// it carries the last command's. Pmove never reads them there, but the
+		// next melee command's are a delta from them, where the writer's base
+		// is the client's own last command, 0 and 0 but on a fresh press: in
+		// one packet, a fresh press sent with no lunge after a refused press
+		// that carried one is read with that press's lunge, and the server
+		// lunges where the client did not, as MW2's (0x60E7FD-0x60E865,
+		// 0x491F18, 0x492332-0x49238F; knife_lunge_test.c's TestPacketCarry).
 		if ( to->buttons & BUTTON_MELEE ) {
 			to->meleeChargeYaw = MSG_ReadDeltaKey( msg, key, from->meleeChargeYaw, 16 );
 			to->meleeChargeDist = MSG_ReadDeltaKey( msg, key, from->meleeChargeDist, 8 );

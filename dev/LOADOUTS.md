@@ -94,10 +94,16 @@ view kick's cgame import and client-side bullets, MW2's spawn class speed and
 stance, the M16's per-instance underbarrel ammunition, MW2's mode switch, its
 frozen flag, its held trigger, the G19's select fire, MW2's burst fire and the
 G19's select-fire switch (SF) worked as a bolt, MW2's reload that takes its
-gun's action delay, and MW2's order of the sprint and the aim) uses protocol
-**95**, game **-26**. Game -26 is MW2's order: the sprint and the aim are
+gun's action delay, MW2's order of the sprint and the aim, and MW2's knife
+lunge) uses protocol **96**, game **-27**. Protocol 96 / game -27 is the
+lunge: the command's `meleeChargeYaw` (16 bits) and `meleeChargeDist` (8),
+sent only with `BUTTON_MELEE`; the playerstate's `meleeChargeYaw`,
+`meleeChargeDist` and `meleeChargeTime`; `weaponDraw`'s fourth value,
+`WDRAW_MELEE_CHARGE`; and the auto melee's cgame export `CG_AUTO_MELEE` and
+import `CG_SETAUTOMELEE`; pmove moves the same commands differently, and the
+version bumps say so. Game -26 is MW2's order: the sprint and the aim are
 decided before the move, so a game module and a cgame from different builds
-would predict different moves; the wire is unchanged, so the protocol stays
+would predict different moves; the wire was unchanged, so the protocol stayed
 95. Protocol 95 / game -25 added `PWF_RELOAD_TOOK_DELAY` in `weapFlags` (now 6 bits: MW2 nets
 the delay itself, `weaponDelay`, netfield 0x7422F0), so prediction replays a
 reload that took its pump's or bolt's delay as the server ran it (the owner's
@@ -399,10 +405,12 @@ over the knife's draw: further than `BG_MELEE_RANGE` (64) it is the charge,
 whose hit lands `BG_MELEE_CHARGE_DELAY` (100ms) after the press and whose end
 is `BG_MELEE_CHARGE_TIME` (1159ms) after it; nearer, it lunges over the plain
 knife's 79ms and ends at 800ms. Sprint and aim are out of the knife all the
-while, a jump pressed while the lunge moves is spent, and nothing but its time
-ends the lunge (CLAUDE.md, "The knife's reach and lunge are MW2's"). The hit is MW2's nine rays, 64 ahead of the eye and 10 to
-each side and up and down, a player first, corpses passed, 135 to 139. All four
-times are MW2 weapon data, the same for every MW2 MP gun with a knife. Equipment (frag,
+while, a jump pressed while the lunge moves is spent, and nothing but its
+time ends the lunge (CLAUDE.md, "The knife's reach and lunge are MW2's"). The
+hit is MW2's nine rays, 64 ahead of the eye and 10 to each side and up and
+down, a player first, corpses passed (MW2's fresh body stops them during its
+death animation, which Peace does not model), 135 to 139. All four times are
+MW2 weapon data, the same for every MW2 MP gun with a knife. Equipment (frag,
 flash, Semtex, throwing knife, Tactical Insertion) goes the other way, through
 MW2's offhand machine with each item's own weapon data (the IW4 dump's
 `weapons/mp` files; the table in `bg_loadout.c` and the raise table in

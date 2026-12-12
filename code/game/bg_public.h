@@ -1388,7 +1388,12 @@ typedef char bgClipShotIsFree[( CONTENTS_CLIPSHOT & ( CONTENTS_SOLID | CONTENTS_
 #define	MASK_OPAQUE				(CONTENTS_SOLID|CONTENTS_SLIME|CONTENTS_LAVA)
 #define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE|CONTENTS_CLIPSHOT)
 // MW2's knife (MeleeTrace's mask 0x2806091, 0x5FCA01): the world, live players
-// and clipshot, but never a corpse (0x4000000) and never water.
+// and clipshot, never water, and not the corpse bit (0x4000000). MW2's body
+// clone carries 0x4004000 (ClonePlayer 0x5DE783) until its death animation
+// ends (its think, 0x4413C0, leaves 0x4000000), and the mask's 0x4000 stops
+// the knife on it until then; Peace's corpse is CONTENTS_CORPSE from the death
+// on, so the knife passes it at once (dev/MW2_DIFFERENCES.md, "The knife
+// against a fresh corpse").
 #define	MASK_MELEE				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CLIPSHOT)
 
 

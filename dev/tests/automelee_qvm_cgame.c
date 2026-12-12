@@ -16,8 +16,10 @@
 #include "../../code/cgame/cg_local.h"
 
 /* the driver's own commands, past every cgame export */
-#define AQ_SETUP	1000	/* a target 100 ahead at the eye's height, the view turned arg0 degrees */
+#define AQ_SETUP	1000	/* a target AQ_RANGE ahead at the eye's height, the view turned arg0 degrees; returns AQ_RANGE */
 #define AQ_STATE	1001	/* the predicted state: 0 the gun at rest, 1 the knife's draw, 2 its hit */
+#define AQ_LERP		1002	/* returns the pull's rate the cgame's cvar starts at, AIM_AUTOMELEE_LERP */
+#define AQ_RANGE	100	/* the target's distance, feet to feet: in range and in the region */
 
 cg_t cg;
 cgs_t cgs;
@@ -34,10 +36,12 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, i
 		return 0;
 	case AQ_SETUP:
 		AQ_Setup( arg0 );
-		return 0;
+		return AQ_RANGE;
 	case AQ_STATE:
 		AQ_State( arg0 );
 		return 0;
+	case AQ_LERP:
+		return AIM_AUTOMELEE_LERP;
 	}
 	return -1;
 }
@@ -71,7 +75,7 @@ static void AQ_Setup( int viewYaw ) {
 	es->origin2[2] = DEFAULT_VIEWHEIGHT;
 	cent->currentState = *es;
 	cent->currentValid = qtrue;
-	VectorSet( cent->lerpOrigin, 100, 0, -MINS_Z );
+	VectorSet( cent->lerpOrigin, AQ_RANGE, 0, -MINS_Z );
 	cgs.clientinfo[0].infoValid = cgs.clientinfo[1].infoValid = qtrue;
 	cg.predictedPlayerState = aqSnap.ps;
 	CG_AutoMeleeInit();

@@ -7841,7 +7841,12 @@ void PmoveSingle (pmove_t *pmove) {
 	pml.aimedBefore = ( pm->ps->pm_flags & PMF_ADS ) != 0;
 	pml.proneBefore = ( pm->ps->pm_flags & PMF_PRONE ) != 0;
 
-	pml.frametime = pml.msec * 0.001;
+	// MW2's frame time: the ms times the float 0.001, widened, stored as a
+	// float (PmoveSingle 0x5746F3-0x5746FD); the product is exact in a double,
+	// so this is MW2's to the bit native and in a QVM (whose double is a
+	// float). A double 0.001 gives another float at 32 of the lengths from 1
+	// to 66ms (5, 9, 10, 20 and 30 among them; never 8, 16, 33, 50 or 66).
+	pml.frametime = (float)( (double)pml.msec * (double)0.001f );
 	if ( pm->ps->pm_type != PM_NORMAL || pm->ps->stats[STAT_HEALTH] <= 0 ) {
 		pm->ps->stats[STAT_LADDER] = 0;
 	}

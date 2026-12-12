@@ -242,7 +242,8 @@ MW2's usercmd writer (0x60E7D4-0x60E7F9) sends the yaw as a 16-bit angle:
 fistp( (float)( yaw * 182.0444 + 0.5 ) - 0.4999999991 ), rounding to nearest.
 For a float that is at least 0.5 that rounding is the float's floor (its
 fraction never comes within 2^-24 of 1). Peace's client stores this wire value
-in the command itself, so prediction reads what the server reads.
+in the command itself, so prediction reads the yaw the server reads (but for
+MW2's codec carry of an earlier press's lunge within a packet: msg.c).
 =================
 */
 static int CG_AutoMeleeYawWire( float yaw ) {
@@ -658,6 +659,13 @@ drop, or aimed through a scope) leaves it kept and TARGETED, and the next
 fresh press that Pmove takes sends that target's distance, however far,
 while it is still on the screen list. Then aa.prevButtons is the command's
 buttons (0x4CF8D3), only once MW2 has started (aa.initialized).
+
+cgame's exception is the player's own live view (the owner's scope): in a
+demo or a killcam it answers nothing, and while following it answers
+nothing and forgets its target. MW2's runs on while following: its list is
+empty then (0x56B193), but a target kept from the player's own life is still
+followed and pulls a view nobody uses (dev/MW2_DIFFERENCES.md, "Auto
+melee").
 =================
 */
 void CG_AutoMelee( int buttons, int frameMsec ) {
@@ -666,6 +674,12 @@ void CG_AutoMelee( int buttons, int frameMsec ) {
 	int chargeYaw = 0, chargeDist = 0;
 
 	if ( !am.initialized || !cg.snap || cg.demoPlayback || CG_Killcam_Active() ) {
+		trap_SetAutoMelee( 0.0f, 0.0f, 0, 0, qfalse );
+		return;
+	}
+	if ( ps->pm_flags & PMF_FOLLOW ) {
+		CG_AutoMeleeClear();
+		am.prevButtons = buttons;
 		trap_SetAutoMelee( 0.0f, 0.0f, 0, 0, qfalse );
 		return;
 	}

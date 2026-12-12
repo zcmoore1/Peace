@@ -564,19 +564,30 @@ static void Kill(void) {
 /* MW2's player_die stops a lunge across the ground before anything else
  * (0x42BC9A-0x42BCA6): killed in it, the player's velocity across the ground
  * is 0 with the lunge still set, and its move runs out on the corpse, which
- * goes nowhere. */
+ * goes nowhere, on the command its time does: ceil(BG_MELEE_CHARGE_DELAY /
+ * msec) after the press, at 8, 16 and 33ms commands. */
 static void TestLungeDeath(void) {
- int t; float x, y;
- Reset(FRAG); Frames(0,200);
- chargeYaw=0x2000; chargeDist=146; Frame(BUTTON_MELEE); chargeYaw=chargeDist=0;
- CHECK(ps->weapon==WP_KNIFE && ps->meleeChargeDist==146 && ps->meleeChargeTime==0);
- Frame(0);
- CHECK(BG_MeleeCharging(ps) && ps->velocity[0]>0 && ps->velocity[1]>0);
- Kill();
- CHECK(ps->velocity[0]==0 && ps->velocity[1]==0 && BG_MeleeCharging(ps));
- x=ps->origin[0]; y=ps->origin[1];
- for(t=CMD_MSEC;t<BG_MELEE_CHARGE_DELAY;t+=CMD_MSEC) Frame(0);
- CHECK(!BG_MeleeCharging(ps) && ps->origin[0]==x && ps->origin[1]==y);
+ static const int msecs[]={8,16,33};
+ int r, n;
+ for(r=0;r<ARRAY_LEN(msecs);r++) {
+  const int m=msecs[r], K=(BG_MELEE_CHARGE_DELAY+m-1)/m;
+  float x, y;
+  Reset(FRAG); Frames(0,200);
+  chargeYaw=0x2000; chargeDist=146; CommandMsec(BUTTON_MELEE,m); World(); chargeYaw=chargeDist=0;
+  CHECK(ps->weapon==WP_KNIFE && ps->meleeChargeDist==146 && ps->meleeChargeTime==0);
+  CommandMsec(0,m); World();
+  CHECK(BG_MeleeCharging(ps) && ps->velocity[0]>0 && ps->velocity[1]>0);
+  CHECK(ps->meleeChargeTime==BG_MELEE_CHARGE_DELAY-m);
+  Kill();
+  CHECK(ps->velocity[0]==0 && ps->velocity[1]==0 && BG_MeleeCharging(ps));
+  x=ps->origin[0]; y=ps->origin[1];
+  for(n=2;n<=K;n++) {
+   CHECK(BG_MeleeCharging(ps));
+   CommandMsec(0,m); World();
+   CHECK(ps->origin[0]==x && ps->origin[1]==y && ps->velocity[0]==0 && ps->velocity[1]==0);
+  }
+  CHECK(!BG_MeleeCharging(ps) && ps->meleeChargeTime==0);
+ }
 }
 /* MW2's death drop (player_die 42bd08 -> 5df920): whatever is in hand with a
  * fuse - from HOLD to the throw - is fired where its holder dies, from 40

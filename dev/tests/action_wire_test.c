@@ -182,18 +182,50 @@ static void TestMeleeChargeWire(void) {
  /* ... and with it, read */
  to.buttons=BUTTON_MELEE; decoded=CmdTrip(0,&from,&to,&changed);
  CHECK(changed && decoded.meleeChargeYaw==0x1234 && decoded.meleeChargeDist==12);
- /* a chain as the server reads a packet: the press's lunge carried by the commands after it */
+ /* a packet as CL_WritePacket writes it and SV_UserMove reads it: one message, the writer
+  * chaining each command from the one before it as the client built it, the reader from the
+  * one it decoded before (both from nothing first), and a byte after them read back as
+  * written, so no command's lunge bits can be written without being read or read without
+  * being written */
  {
-  usercmd_t sent[4], got[4], null; int n;
+  enum { N=11 };
+  static byte data[MAX_MSGLEN];
+  usercmd_t sent[N], got[N], null; const usercmd_t *prev; msg_t msg; int n;
   memset(sent,0,sizeof(sent)); memset(&null,0,sizeof(null));
-  for(n=0;n<4;n++) sent[n].serverTime=1000+8*n;
-  sent[0].buttons=BUTTON_MELEE; sent[0].meleeChargeYaw=0x2000; sent[0].meleeChargeDist=80;
-  sent[1].buttons=BUTTON_MELEE;	/* held: the client sends no lunge, read as none */
-  sent[3].buttons=BUTTON_MELEE; sent[3].meleeChargeYaw=0x0100; sent[3].meleeChargeDist=5;
-  for(n=0;n<4;n++) got[n]=CmdTrip(0x77,n ? &sent[n-1] : &null,&sent[n],NULL);
-  CHECK(got[0].meleeChargeYaw==0x2000 && got[0].meleeChargeDist==80);
-  CHECK(got[1].meleeChargeYaw==0 && got[1].meleeChargeDist==0);
-  CHECK(got[3].meleeChargeYaw==0x0100 && got[3].meleeChargeDist==5);
+  for(n=0;n<N;n++) sent[n].serverTime=1000+8*n;
+  sent[0].buttons=BUTTON_MELEE; sent[0].meleeChargeYaw=0x2000; sent[0].meleeChargeDist=80;	/* a press */
+  sent[1]=sent[0]; sent[1].serverTime=1008; sent[1].meleeChargeDist=81;	/* only the distance differs */
+  sent[2]=sent[1]; sent[2].serverTime=1016; sent[2].meleeChargeYaw=0x2001;	/* only the yaw differs */
+  sent[3].buttons=BUTTON_MELEE;	/* held: the client sends no lunge, read as none */
+  sent[4].meleeChargeYaw=0x0f0f; sent[4].meleeChargeDist=50;	/* no bit: the writer's junk never sent */
+  sent[5].buttons=BUTTON_MELEE; sent[5].meleeChargeYaw=0x0100; sent[5].meleeChargeDist=5;	/* a press */
+  sent[6].buttons=BUTTON_MELEE|BUTTON_ADS; sent[6].meleeChargeYaw=0x3000; sent[6].meleeChargeDist=98;	/* A */
+  /* sent[7]: B, let go, the client's 0 and 0 */
+  sent[8].buttons=BUTTON_MELEE;	/* C: a fresh press the client sends with no lunge */
+  sent[9].forwardmove=127;
+  sent[10].buttons=BUTTON_MELEE; sent[10].meleeChargeYaw=0xffff; sent[10].meleeChargeDist=255;
+  MSG_Init(&msg,data,sizeof(data));
+  for(n=0,prev=&null;n<N;n++) { MSG_WriteDeltaUsercmdKey(&msg,0x77,(usercmd_t *)prev,&sent[n]); prev=&sent[n]; }
+  MSG_WriteBits(&msg,0xa5,8); CHECK(!msg.overflowed);
+  MSG_BeginReading(&msg);
+  for(n=0,prev=&null;n<N;n++) { MSG_ReadDeltaUsercmdKey(&msg,0x77,(usercmd_t *)prev,&got[n]); prev=&got[n]; }
+  CHECK(MSG_ReadBits(&msg,8)==0xa5);
+  for(n=0;n<N;n++) {
+   CHECK(got[n].serverTime==sent[n].serverTime && got[n].buttons==sent[n].buttons && got[n].forwardmove==sent[n].forwardmove);
+   /* with the bit, every command's own lunge but C's (below); without it, the one decoded before */
+   if(n!=8 && (sent[n].buttons&BUTTON_MELEE)) CHECK(got[n].meleeChargeYaw==sent[n].meleeChargeYaw && got[n].meleeChargeDist==sent[n].meleeChargeDist);
+   if(!(sent[n].buttons&BUTTON_MELEE)) CHECK(got[n].meleeChargeYaw==got[n-1].meleeChargeYaw && got[n].meleeChargeDist==got[n-1].meleeChargeDist);
+  }
+  CHECK(got[1].meleeChargeDist==81 && got[2].meleeChargeYaw==0x2001 && got[4].meleeChargeDist==0);
+  /* MW2's carry: C's lunge, the same 0 and 0 as B's as the client built them, goes as
+   * unchanged, and the reader, whose B carries A's, reads A's (MW2's writer 0x60E7FD-0x60E865
+   * against from, its reader 0x491F18 and 0x492332-0x49238F) */
+  CHECK(got[7].meleeChargeYaw==0x3000 && got[7].meleeChargeDist==98);
+  CHECK(sent[8].meleeChargeDist==0 && got[8].meleeChargeYaw==0x3000 && got[8].meleeChargeDist==98);
+  /* ... and in a packet of its own, C is read as sent */
+  MSG_Init(&msg,data,sizeof(data)); MSG_WriteDeltaUsercmdKey(&msg,0x77,&null,&sent[8]); MSG_WriteBits(&msg,0xa5,8);
+  MSG_BeginReading(&msg); MSG_ReadDeltaUsercmdKey(&msg,0x77,&null,&got[8]); CHECK(MSG_ReadBits(&msg,8)==0xa5);
+  CHECK(got[8].meleeChargeYaw==0 && got[8].meleeChargeDist==0 && got[8].buttons==BUTTON_MELEE);
  }
  /* the playerstate's three fields */
  CHECK(BG_MELEE_CHARGE_DELAY>=BG_MELEE_DELAY && BG_MELEE_CHARGE_DELAY<256);

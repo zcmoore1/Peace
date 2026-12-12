@@ -219,7 +219,7 @@ of the boxes and the world, then each linked player's extra volumes from `BG_Pla
 that player's entity and box (`r.currentOrigin`, `r.mins`, `r.maxs`); the nearest entry wins. The
 melee knife's nine rays take the same volumes through the same code (`G_TraceVolumes`, which
 `G_ShotTrace` and the knife's `G_MeleeTrace` share, the knife against `MASK_MELEE`, which passes
-corpses; owner's decision): a prone player is knifed through his legs behind the box. The
+Peace's corpses; owner's decision): a prone player is knifed through his legs behind the box. The
 railgun, the lightning gun, the throwing knife and missiles keep the box.
 
 **The event ring.** Stance events can come every Pmove step, so a command Pmove chops into several

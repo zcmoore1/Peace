@@ -723,7 +723,7 @@ offhand check 0x579030, offhand init/end 0x578E00/0x577A10, knife end 0x578D80).
   is out on the press, hits `BG_MELEE_DELAY` (meleeDelay, 79ms) in, and is over
   at `BG_MELEE_TIME` (meleeTime, 800ms), straight into the quick raise (MW2's
   MeleeInit, MeleeFire, MeleeEnd); a charge, a lunge further than 64, hits at
-  100ms and is over at 1159ms (meleeChargeDelay, meleeChargeTime). It is drawn with its own knife and hand
-  (a horizontal slash), not on the gun's model.
+  100ms and is over at 1159ms (meleeChargeDelay, meleeChargeTime). It is drawn
+  with its own knife and hand (a horizontal slash), not on the gun's model.
   With no drops left either side, its return times much like a Semtex
   cancel's, and the knife rows above sit close to that one's.

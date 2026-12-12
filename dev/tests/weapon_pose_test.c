@@ -530,10 +530,11 @@ static void FlowBeginWith(int secondary) {
 }
 static void FlowBegin(void) { FlowBeginWith(WP_SHOTGUN); }
 /* One 8ms command, then one rendered frame of the real presentation. */
+static int flowMsec=8;	/* the command and frame length FlowStep runs */
 static void FlowStep(void) {
  playerState_t before;
- flow.cmd.serverTime+=8; PickupWeaponStep(&flow,8);
- before=flowPs; cg.time+=8; CG_WeapAnim_BuildPose(&flowPs,1,8);
+ flow.cmd.serverTime+=flowMsec; PickupWeaponStep(&flow,flowMsec);
+ before=flowPs; cg.time+=flowMsec; CG_WeapAnim_BuildPose(&flowPs,1,flowMsec);
  CHECK(!memcmp(&before,&flowPs,sizeof(flowPs)));
 }
 static void FlowSlot(int slot) { flow.cmd.weapon=BG_SLOT_COMMAND+slot; }
@@ -689,21 +690,22 @@ static void TestFlow(weapAnimDef_t *def) {
  * the quick raise pmove stamped at BG_MELEE_TIME, arriving with that lock. A
  * lunge's knife (the command's charge past player_meleeRange) is the same at
  * its own time, BG_MELEE_CHARGE_TIME. */
-static void TestKnifePicture(weapAnimDef_t *def,int chargeDist) {
+static void TestKnifePictureAt(weapAnimDef_t *def,int chargeDist,int msec) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
  float raise=CG_WeapAnim_ClipLength(def,WANIM_RAISE),last=0;
  int t,since,end=chargeDist>BG_MELEE_RANGE ? BG_MELEE_CHARGE_TIME : BG_MELEE_TIME;
+ flowMsec=msec;
  FlowBegin(); FlowSlot(SLOT_SECONDARY);
- for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=8) FlowStep();
+ for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=msec) FlowStep();
  flow.cmd.buttons=BUTTON_MELEE; flow.cmd.meleeChargeDist=chargeDist; FlowStep(); flow.cmd.buttons=0; flow.cmd.meleeChargeDist=0;
  CHECK(flowPs.weapon==WP_KNIFE && flowPs.weaponstate==WEAPON_RAISING && (flowPs.weaponAction&WA_TYPE_MASK)==WA_MELEE);
  CHECK(flowPs.weaponDraw==(chargeDist>BG_MELEE_RANGE ? WDRAW_MELEE_CHARGE : WDRAW_NORMAL) && flowPs.weaponTime==BG_MeleeDelay(&flowPs));
  for(since=0;since<10000 && flowPs.weapon==WP_KNIFE;) {
-  FlowStep(); since+=8;
+  FlowStep(); since+=msec;
   CHECK(flowPs.weaponstate!=WEAPON_DROPPING && !(move->fit==MOVE_FIT_FORWARD && move->clip==WANIM_DROP));
  }
- /* the first 8ms command at or past the knife's time: straight into the quick raise */
- CHECK(since>=end && since-8<end);
+ /* the first command at or past the knife's time: straight into the quick raise */
+ CHECK(since>=end && since-msec<end);
  CHECK(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_RAISING &&
   flowPs.weaponTime==BG_WeaponQuickRaiseTime(WP_SHOTGUN) && BG_WeaponDrawTime(&flowPs)==flowPs.weaponTime);
  CHECK(move->clip==WANIM_RAISE && move->fit==MOVE_FIT_FORWARD);
@@ -713,6 +715,13 @@ static void TestKnifePicture(weapAnimDef_t *def,int chargeDist) {
   last=move->time; FlowStep();
  }
  CHECK(last>=raise*.9f && flowPs.weaponstate==WEAPON_READY);
+ flowMsec=8;
+}
+/* the plain knife and a lunge, at 8, 16 and 33ms commands */
+static void TestKnifePicture(weapAnimDef_t *def,int chargeDist) {
+ TestKnifePictureAt(def,chargeDist,8);
+ TestKnifePictureAt(def,chargeDist,16);
+ TestKnifePictureAt(def,chargeDist,33);
 }
 /* A grenade pressed during a running holster keeps that drop: the picture runs
  * on at the gun's own rate, across BG_HolsterTime handing over to the quick

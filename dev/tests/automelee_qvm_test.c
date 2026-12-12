@@ -13,14 +13,16 @@
  * CL_CgameSystemCalls answers the trap into the real CL_SetAutoMelee. Each
  * answer must reach the client exactly as cgame pushed it: a press's lunge
  * (its distance and 16-bit yaw), the pull's two angles, and its UPDATING. */
-#include "qvm_engine.h"	/* the engine state and the QVM loader */
+#include "qvm_engine.h"	/* the engine state and the QVM loader (client.h: bg_public.h's BG_MELEE_*) */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define AQ_SETUP	1000
+/* the QVM driver's own commands (automelee_qvm_cgame.c) */
+#define AQ_SETUP	1000	/* returns the target's distance */
 #define AQ_STATE	1001
+#define AQ_LERP		1002	/* returns AIM_AUTOMELEE_LERP */
 
 static int checks;
 #define CHECK(x) do { checks++; if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while (0)
@@ -51,39 +53,49 @@ static void Ask( int buttons, int msec ) {
 }
 
 int main( int argc, char **argv ) {
-	const int range = 100, gap = 30, msec = 8, lerp = 40;
-	float view = 15, track, step;
-	int k;
+	static const int msecs[] = { 8, 16, 33 };
+	const float view = 15;
+	float track, step;
+	int k, r, range, lerp;
 	CHECK( argc == 2 );
 	qvmPath = argv[1];
 	VM_Init();
 	cgvm = VM_Create( "cgame", CountedSystemCalls, VMI_BYTECODE );
 	CHECK( cgvm != NULL && !cgvm->compiled );
+	lerp = VM_Call( cgvm, AQ_LERP );
 
-	/* a press: a target 100 ahead and 15 degrees off the view, in range and
-	 * region; the lunge is 100 - 30 toward yaw 0, and nothing pulls yet */
-	VM_Call( cgvm, AQ_SETUP, (int)view );
-	Ask( BUTTON_MELEE, msec );
-	CHECK( cl.autoMeleeChargeDist == range - gap && cl.autoMeleeChargeYaw == 0 );
-	CHECK( cl.autoMeleePitch == 0 && cl.autoMeleeYaw == 0 && !cl.autoMeleePulling );
-	/* the knife's draw: UPDATING, each command closing lerp * dt of the yaw
-	 * left (DiffTrack), the lunge sent only on the press */
-	VM_Call( cgvm, AQ_STATE, 1 );
-	for ( track = view, k = 0; k < 5; k++ ) {
+	for ( r = 0; r < (int)( sizeof( msecs ) / sizeof( msecs[0] ) ); r++ ) {
+		const int msec = msecs[r];
+		/* a press: a target in range and region, 15 degrees off the view; the
+		 * lunge is its distance less BG_MELEE_CHARGE_TARGET_GAP toward yaw 0,
+		 * and nothing pulls yet */
+		range = VM_Call( cgvm, AQ_SETUP, (int)view );
+		Ask( BUTTON_MELEE, msec );
+		CHECK( cl.autoMeleeChargeDist == range - BG_MELEE_CHARGE_TARGET_GAP && cl.autoMeleeChargeYaw == 0 );
+		CHECK( cl.autoMeleePitch == 0 && cl.autoMeleeYaw == 0 && !cl.autoMeleePulling );
+		/* the knife's draw: UPDATING, each command closing lerp * dt of the yaw
+		 * left, or all of it once that would pass it (DiffTrack), the lunge
+		 * sent only on the press */
+		VM_Call( cgvm, AQ_STATE, 1 );
+		for ( track = view, k = 0; k < 5; k++ ) {
+			Ask( 0, msec );
+			step = ( 0 - track ) * lerp * ( msec * 0.001f );
+			if ( fabs( track ) <= 0.001f || fabs( step ) > fabs( track ) ) {
+				step = -track;
+			}
+			CHECK( cl.autoMeleePulling && cl.autoMeleeChargeDist == 0 && cl.autoMeleeChargeYaw == 0 );
+			CHECK( fabs( cl.autoMeleeYaw - step ) < 1e-4f && cl.autoMeleePitch == 0 );
+			track += step;
+		}
+		/* the hit resets it */
+		VM_Call( cgvm, AQ_STATE, 2 );
 		Ask( 0, msec );
-		step = ( 0 - track ) * lerp * ( msec * 0.001f );
-		CHECK( cl.autoMeleePulling && cl.autoMeleeChargeDist == 0 && cl.autoMeleeChargeYaw == 0 );
-		CHECK( fabs( cl.autoMeleeYaw - step ) < 1e-4f && cl.autoMeleePitch == 0 );
-		track += step;
+		CHECK( !cl.autoMeleePulling && cl.autoMeleeYaw == 0 );
+		/* a press with the target behind the view: nothing */
+		VM_Call( cgvm, AQ_SETUP, 180 );
+		Ask( BUTTON_MELEE, msec );
+		CHECK( cl.autoMeleeChargeDist == 0 && !cl.autoMeleePulling );
 	}
-	/* the hit resets it */
-	VM_Call( cgvm, AQ_STATE, 2 );
-	Ask( 0, msec );
-	CHECK( !cl.autoMeleePulling && cl.autoMeleeYaw == 0 );
-	/* a press with the target behind the view: nothing */
-	VM_Call( cgvm, AQ_SETUP, 180 );
-	Ask( BUTTON_MELEE, msec );
-	CHECK( cl.autoMeleeChargeDist == 0 && !cl.autoMeleePulling );
 
 	VM_Free( cgvm );
 	printf( "PASS: %d auto melee QVM boundary checks (q3lcc/q3asm cg_automelee.c + cg_syscalls.asm, vm_interpreted.c, CL_CgameSystemCalls, CL_SetAutoMelee)\n", checks );

@@ -124,8 +124,9 @@ the TI from the throw's `grenade_fire`. Peace plants on the TI's
    8) of `CONTENTS_CLIPSHOT`, MW2's clipshot: MW2's glowstick is a script
    model, and `SP_script_model` (iw4x 0x4591F3) gives every script model
    clipshot | clipmissile. It is in `MASK_SHOT`, so shots, missiles and
-   splash hit it, and in the knife's `MASK_MELEE` (which passes corpses, as
-   MW2's does), but not in `MASK_PLAYERSOLID`, so it never blocks movement
+   splash hit it, and in the knife's `MASK_MELEE` (which passes corpses;
+   MW2's passes its body clone once the clone's death animation is over),
+   but not in `MASK_PLAYERSOLID`, so it never blocks movement
    (and `s.solid` 0, so prediction agrees). Whether MW2's knife reaches it
    also rests on its model's collision contents, which are not read
    (`dev/MW2_DIFFERENCES.md`, "The knife against a Tactical Insertion").

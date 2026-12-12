@@ -3692,7 +3692,8 @@ def cmd_timings(args):
 
 
 # ---------------------------------------------------------------------------
-# audit: sight lines, perches, shortcuts and escapes (mapping/check/audit.c)
+# audit: sight lines, head-glitch watches, power positions, perches, shortcuts
+# and escapes (mapping/check/audit.c)
 # ---------------------------------------------------------------------------
 
 def audit_image_path(bsp):
@@ -3715,16 +3716,21 @@ def audit_line_text(l):
                               end(l["b"], l.get("b_marker"), l.get("b_marker_dist", 0)))
 
 
-AUDIT_SECONDS = re.compile(r"^mapcheck: audit: graph ([\d.]+) s; sight ([\d.]+) s .*; jumps ([\d.]+) s ")
+AUDIT_SECONDS = re.compile(r"^mapcheck: audit: graph ([\d.]+) s; sight ([\d.]+) s \([^)]*\); "
+                           r"(?:watches ([\d.]+) s \([^)]*\); )?jumps ([\d.]+) s ")
 
 
 def audit_seconds(out):
     """The seconds mapcheck spent (its own line; the JSON keeps only counts,
-    so it is the same every run): {"graph", "sight", "jumps"}, or {}."""
+    so it is the same every run): {"graph", "sight", "watches" (S&D only),
+    "jumps"}, or {}."""
     for line in out:
         m = AUDIT_SECONDS.match(line)
         if m:
-            return {"graph": float(m.group(1)), "sight": float(m.group(2)), "jumps": float(m.group(3))}
+            sec = {"graph": float(m.group(1)), "sight": float(m.group(2)), "jumps": float(m.group(4))}
+            if m.group(3) is not None:
+                sec["watches"] = float(m.group(3))
+            return sec
     return {}
 
 
@@ -3747,10 +3753,15 @@ def audit_report(d, seconds=None):
 
     def took(key):
         return "%.1f s" % sec[key] if key in sec else "?"
-    out.append("cost: graph %s; sight %s (%d pairs, %d past the PVS%s, %d traces); jumps %s (%d take-off spots, %d "
+    w = d.get("watches")
+    watch_cost = ""
+    if w:
+        watch_cost = "watches %s (%d routes, %d pairs, %d past the PVS, %d traces); " % (
+            took("watches"), sum(r["routes"] for r in w["routes"]), w["pairs"], w["pvs_pairs"], w["traces"])
+    out.append("cost: graph %s; sight %s (%d pairs, %d past the PVS%s, %d traces); %sjumps %s (%d take-off spots, %d "
                "aims, %d runs, %d Pmove commands)" % (
                    took("graph"), took("sight"), cost["pairs"], cost["pvs_pairs"],
-                   "" if d["pvs"] else ": the BSP has no vis, so every pair was traced", cost["traces"],
+                   "" if d["pvs"] else ": the BSP has no vis, so every pair was traced", cost["traces"], watch_cost,
                    took("jumps"), cost["takeoffs"], cost["aims"], cost["runs"], cost["pmoves"]))
     lim = d["limits"]
     if sd:
@@ -3805,6 +3816,8 @@ def audit_report(d, seconds=None):
                        else ""))
         for l in cf["longest"]:
             out.append("    " + audit_line_text(l))
+    if w:
+        out.extend(audit_watch_report(w))
     j = d["jumps"]
     top = max(range(len(j["rise"])), key=lambda k: j["rise"][k])
     out.append("jumps: at %s ms commands (a standing jump rises %s at %d ms, %s at %d ms); running and sprinting, "
@@ -3838,19 +3851,79 @@ def audit_report(d, seconds=None):
     return out
 
 
+def audit_watch_report(w):
+    """The report's head-glitch watches and power positions (the JSON's
+    "watches")."""
+    def one(team):
+        return team[:-1] if team.endswith("s") else team
+
+    def dest(to):
+        return "route to %s" % to if len(to) == 1 else "rotation from %s to %s" % (to[0], to[2])
+
+    def s(ms):
+        return "%.1f s" % (ms / 1000.0)
+
+    def after(ms):
+        return "%s %s" % (s(abs(ms)), "after" if ms >= 0 else "before")
+    out = ["watches: a spot %s to under %s from a point of the other side's routes (each start's best way to each "
+           "plant zone, and both rotations), its side there %d ms before them, running and sprinting (a stop from a run "
+           "%d ms, the slowest sprint-out %d, the slowest aim-in %d); a stretch: %d%% (and %d) of the points of %s of "
+           "one route, running; out of their way: they get to the spot %s or more after that route's end" % (
+               fmt_num(w["near"]), fmt_num(w["far"]), w["lead_ms"], w["stop_ms"], w["sprint_out_ms"], w["aim_ms"],
+               round(100 * w["stretch_share"]), w["stretch_min"], s(w["stretch_ms"]), s(w["way_round_ms"]))]
+    for r in w["routes"]:
+        extra = ""
+        if r["candidate_spots"]:
+            extra = "; %d more see a stretch of it so from their own way (the last they get to: %s the route's end)" % (
+                r["candidate_spots"], after(r["candidate_latest_ms"]))
+        out.append("    the %s' %s: %d route%s, %d points; %d head-glitch spots%s" % (
+            r["team"], dest(r["to"]), r["routes"], "" if r["routes"] == 1 else "s", r["points"],
+            r["watching_spots"], extra))
+    hg = w["head_glitch"]
+    intended = sum(1 for a in hg if a["marker"])
+    if not hg:
+        out.append("head-glitch watches (WARN): none")
+    elif intended:
+        out.append("head-glitch watches: %d (%d WARN, %d intended)" % (len(hg), len(hg) - intended, intended))
+    else:
+        out.append("head-glitch watches (WARN): %d" % len(hg))
+    for a in hg:
+        way = "never" if a["way_round_ms"] is None else s(a["way_round_ms"]) + " after its end"
+        whose = ("the best way from %d of their %d starts" % (a["routes"], a["of"]) if len(a["to"]) == 1 else
+                 "from site %s's plant spot" % a["to"][0])
+        out.append("    %s at %s (%s; %d spot%s, x %s to %s, y %s to %s)%s: the %s' %s (%s), %d of %d points %s to %s "
+                   "(%s), %d away, %s ahead; they see his %s; he sees their %s; they get to the spot %s"
+                   % ("an " + one(a["team"]) if a["team"][0] in "aeiou" else "a " + one(a["team"]), fmt_feet(a["at"]),
+                      a["stance"], a["spots"], "" if a["spots"] == 1 else "s", fmt_num(a["lo"][0]), fmt_num(a["hi"][0]),
+                      fmt_num(a["lo"][1]), fmt_num(a["hi"][1]),
+                      ", intended (%s)" % a["marker"] if a["marker"] else "", a["runners"], dest(a["to"]), whose,
+                      a["watched"], a["points"], fmt_feet(a["first"]), fmt_feet(a["last"]), s(a["stretch_ms"]),
+                      a["dist"], s(a["lead_ms"]), ", ".join(a["runners_see"]), ", ".join(a["watcher_sees"]), way))
+    if w["power"]:
+        out.append("power positions: each side's spot that watches the most of the other side's points of one "
+                   "destination while showing them the least of himself (the share of his top to knee their standing "
+                   "eye sees)")
+    for p in w["power"]:
+        out.append("    the %s over the %s' %s: %s, %d of its %d points, showing %d%% (%d standing, %d crouched)" % (
+            p["team"], p["over"], dest(p["to"]), fmt_feet(p["at"]), p["watched"], p["of"],
+            round(100 - 100 * p["hidden_share"]), p["standing"], p["crouched"]))
+    return out
+
+
 AUDIT_FLOOR = {"attackers": (226, 196, 192), "defenders": (190, 202, 228), "players": (214, 224, 212)}
 AUDIT_COLOURS = {
     "contact_run": (255, 210, 0), "contact_sprint": (255, 140, 0), "spawn": (230, 0, 0), "start": (220, 0, 220),
     "site": (0, 200, 220), "plant": (250, 250, 250), "cross": (90, 40, 140), "perch": (255, 120, 0),
     "shortcut": (0, 170, 255), "escape": (255, 0, 0), "far": (150, 255, 150), "intended": (160, 160, 160),
+    "watch": (130, 70, 20),
 }
 
 
 def audit_picture(d):
     """The overhead picture: the floor (pale red or blue by the side there
     first, grey nobody reaches, dark none), the sites, starts and markers, and
-    over it the audit's lines and landings, and a legend laid out to the
-    picture's width."""
+    over it the audit's lines, head-glitch watches, power positions and
+    landings, and a legend laid out to the picture's width."""
     cols = d["columns"]
     w, h, step = cols["w"], cols["h"], cols["step"]
     shown = []
@@ -3876,6 +3949,12 @@ def audit_picture(d):
                   ("line", AUDIT_COLOURS["plant"], "longest into a plant zone"),
                   ("cross", AUDIT_COLOURS["far"], "plant zone watched from afar (to its site)"),
                   ("line", AUDIT_COLOURS["cross"], "longest cross-front")]
+    watches = d.get("watches")
+    if watches:
+        items += [("area", AUDIT_COLOURS["watch"], "head-glitch watch (area, line to stretch)"),
+                  ("area", AUDIT_COLOURS["intended"], "head-glitch watch marked intended")]
+        items += [("power", TEAM_COLOURS[t], "%s power position (its destination)" % (
+            t[:-1] if t.endswith("s") else t)) for t in teams]
     items += [("dot", AUDIT_COLOURS["perch"], "perch"), ("dot", AUDIT_COLOURS["intended"], "perch marked intended"),
               ("dot", AUDIT_COLOURS["shortcut"], "shortcut"), ("cross", AUDIT_COLOURS["escape"], "escape")]
     items += [("start", TEAM_COLOURS[t], "%s start" % (t[:-1] if t.endswith("s") else t)) for t in teams]
@@ -3949,6 +4028,15 @@ def audit_picture(d):
         for k in range(4, -1, -1):
             pic.rect(x - k, y - (4 - k), x + k + 1, y + (4 - k) + 1, (0, 0, 0) if k == 4 else (255, 214, 0))
 
+    def area_px(x, y, c, k=2):
+        pic.rect(x - k - 1, y - k - 1, x + k + 2, y + k + 2, (0, 0, 0))
+        pic.rect(x - k, y - k, x + k + 1, y + k + 1, c)
+
+    def power_px(x, y, c):
+        for k in range(6, -1, -1):
+            pic.rect(x - k, y - (6 - k), x + k + 1, y + (6 - k) + 1, (0, 0, 0) if k == 6 else
+                     (255, 255, 255) if k == 5 else c)
+
     sites = {s["site"]: s for s in d["sites"]}
     for s in d["sites"]:
         x, y = to_px(s["origin"])
@@ -3990,6 +4078,48 @@ def audit_picture(d):
                     x, y = to_px(p)
                     pic.dot(x, y, 3, (0, 0, 0))
                     pic.dot(x, y, 2, AUDIT_COLOURS[c])
+    if watches:
+        # a head-glitch watch: its area's spots, and lines from its example to
+        # the stretch it watches; a power position: a diamond in its side's
+        # colour, with what it watches
+        for a in watches["head_glitch"]:
+            c = AUDIT_COLOURS["intended"] if a["marker"] else AUDIT_COLOURS["watch"]
+            for p in a["spot_list"]:
+                x, y = to_px(p)
+                pic.rect(x - 1, y - 1, x + 2, y + 2, c)
+        for a in watches["head_glitch"]:
+            c = AUDIT_COLOURS["intended"] if a["marker"] else AUDIT_COLOURS["watch"]
+            seg(a["at"], a["first"], c, 0)
+            seg(a["at"], a["last"], c, 0)
+            for p in (a["first"], a["last"]):
+                x, y = to_px(p)
+                pic.dot(x, y, 2, (0, 0, 0))
+                pic.dot(x, y, 1, c)
+            x, y = to_px(a["at"])
+            area_px(x, y, c)
+        places = []
+        for p in watches["power"]:
+            key = (p["team"], tuple(p["at"]))
+            for q in places:
+                if q[0] == key:
+                    q[1].append(p["to"])
+                    break
+            else:
+                places.append((key, [p["to"]]))
+        labels = []
+        for (team, at), tos in places:
+            x, y = to_px(at)
+            power_px(x, y, TEAM_COLOURS.get(team, (0, 0, 0)))
+        for (team, at), tos in places:
+            # a label clear of the ones before it (several sit on one roof)
+            x, y = to_px(at)
+            text = " ".join(tos)
+            ty = y - 3
+            while any(x + 9 < lx1 and lx0 < x + 9 + 6 * len(text) and ty < ly1 and ly0 < ty + 9
+                      for lx0, ly0, lx1, ly1 in labels):
+                ty += 10
+            labels.append((x + 9, ty, x + 9 + 6 * len(text), ty + 9))
+            pic.text(x + 9, ty, text, (255, 255, 255), outline=(0, 0, 0))
     for f in d["findings"]:
         c = AUDIT_COLOURS[f["kind"]]
         if f["kind"] == "perch" and f.get("marker"):
@@ -4017,6 +4147,10 @@ def audit_picture(d):
             start_px(x + 9, y + 4, c)
         elif kind == "site":
             site_px(x + 9, y + 4, 5)
+        elif kind == "area":
+            area_px(x + 9, y + 4, c)
+        elif kind == "power":
+            power_px(x + 9, y + 4, c)
         else:
             marker_px(x + 9, y + 4)
         pic.text(x + 24, y + 1, label, grey)
@@ -4032,7 +4166,8 @@ def audit_picture(d):
 AUDIT_POINTS = [re.compile(r"^(?:\[[^]]*\] )?" + p + r"(-?[\d.]+) (-?[\d.]+) (-?[\d.]+)") for p in (
     r"PERCH: .*? at ", r"SHORTCUT: .*? comes down at ", r"ESCAPE: a jump .*? comes down at ",
     r"ESCAPE: players walk onto a sky brush: .*? at ", r"the start areas see each other: .*? the defenders at ",
-    r"the sites see each other: .*? the longest ", r"site .'s plant zone is watched from afar: .*?; from ")]
+    r"the sites see each other: .*? the longest ", r"site .'s plant zone is watched from afar: .*?; from ",
+    r"HEAD-GLITCH WATCH: an? \w+ at ")]
 
 
 def audit_point(msg):
@@ -4049,7 +4184,7 @@ def audit_findings(out, radiant):
     (a landing, a line's end, a far watcher) is a point a click marks; one
     about an entity (a start, a site) selects it."""
     errors = warnings = 0
-    keep = ("movement graph", "perch ")         # the rest of the OK lines are in the report
+    keep = ("movement graph", "perch ", "watch ")   # the rest of the OK lines are in the report
     for line in out:
         m = MAPCHECK_LINE.match(line)
         if not m:

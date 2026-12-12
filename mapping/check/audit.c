@@ -1861,6 +1861,865 @@ static void AudSkyFloor( void ) {
 	}
 }
 
+/* --- watches: head-glitch watches and power positions (AudWatches) ------------- */
+
+/* The routes a side runs (AudBuildRoutes): each of its starts' best graph path
+ * to each site's plant zone (the timings' routes), and both rotations, from
+ * one site's plant spot into the other's zone (the timings' rotations). Routes
+ * to timing_ markers are not among them: a marker is the mapper's label, and
+ * adding one must not change what the audit finds. Every spot on a route is
+ * a point: its grid spots, one cell apart (the graph's own resolution), and
+ * the special nodes it runs through (its start, a rotation's plant spot, a
+ * marker the best path crosses, all standing spots). A point's times, running and
+ * sprinting: on a start's route its side's earliest arrival there (from any
+ * start, as every arrival in the audit); on a rotation its side's arrival at
+ * the plant spot it leaves, then the path, run or sprinted with a full meter
+ * (AudSprintEdge). A route's end is its last spot, in the plant zone.
+ *
+ * A watch: a spot of the other side's that sees a point of a route
+ * (AudWatchRec: its standing or crouched eye to any of the runner's eleven
+ * points), AUD_WATCH_NEAR to AUD_WATCH_FAR away (nearer is a corner fight,
+ * farther the cross-front lines), with its side there audLeadMs before the
+ * runners, running and sprinting both: time to stop from a run (measured with
+ * the real Pmove), raise the slowest gun out of a sprint
+ * (BG_WeaponSprintOutTime) and aim the slowest (AUD_AIM_MS, the M300's).
+ *
+ *  - HEAD-GLITCH WATCH (WARN): standing or crouched, the watcher sees the
+ *    runner below the runner's eye, while the runner's eyes see the watcher's
+ *    head band only (his top, its edges, his eye: audBandMask) and something
+ *    of it (a runner who sees nothing has his eye behind a corner his body
+ *    sticks out past: his own peek, not the watcher's); at least
+ *    AUD_STRETCH_SHARE of the points (and AUD_STRETCH_MIN) of some
+ *    AUD_STRETCH_MS (running) of one route (AudStretch); and the spot out of
+ *    the runners' way: their side gets to it AUD_WAY_ROUND_MS or more after it
+ *    gets to that route's end, running and sprinting (standing behind a site's
+ *    own cover also shows the head band only, but the runners come to it). Such
+ *    spots joined on one floor are an area: one finding an area and
+ *    destination, or an OK line where an info_null "targetname" "watch_<label>"
+ *    stands on the area's floor (one of its spots, or a neighbour joined to one).
+ *  - power position (information): for each side and each of the other
+ *    side's destinations, the spot with the largest sum, over the points it
+ *    watches, of the share of its five middle points (top to knee) the
+ *    runner's standing eye does not see, for the stance (standing or crouched)
+ *    that hides the most.
+ * A prone watcher is not looked at: the audit has no prone body. */
+
+#define AUD_DESTS           4               /* site 0, site 1, the rotation from 0 to 1, from 1 to 0 */
+#define AUD_WATCH_NEAR      ( (float)BG_PLAYER_SPEED )  /* a watch from this far (a second's run) ... */
+#define AUD_WATCH_FAR       AUD_LONG_LINE   /* ... to under this (the cross-front lines) */
+#define AUD_AIM_MS          M40_ADS_IN_MS   /* the slowest aim-in: the M300's */
+#define AUD_STRETCH_MS      1000.0f         /* a stretch of a route: this long, running ... */
+#define AUD_STRETCH_SHARE   0.5f            /* ... with at least this share of its points watched */
+#define AUD_STRETCH_MIN     2               /* ... and at least this many */
+#define AUD_WAY_ROUND_MS    AUD_SHORTCUT_MS /* out of the runners' way: they get there this much after the route's end */
+#define AUD_MIDDLE          5               /* the middle points: top, eye, chest, waist, knee */
+
+typedef struct {
+	int team, dest, start;	/* the runners, the destination, their start (navStarts; -1: a rotation) */
+	int first, num;			/* its points, in audRoutePts */
+	float end[2];			/* the runners at its end, running and sprinting */
+} audRoute_t;
+
+typedef struct { int node; float cum, t[2]; } audRoutePt_t;	/* cum: ms into the route, running; t: the runners there */
+
+typedef struct {
+	int stamp;				/* the watcher it was looked at for (AudWatchRec) */
+	short wsee[2];			/* the runner's points the watcher's standing and crouched eye see */
+	short rsee[2];			/* the watcher's points, standing and crouched, the runner's eyes see (-1: not looked at) */
+	signed char hidden[2];	/* the watcher's middle points the runner's standing eye does not see (-1: not looked at) */
+} audWatchRec_t;
+
+/* a stretch a spot watches (AudStretch), and what it shows */
+typedef struct {
+	int route, stance, i0, i1, watched;	/* the route, the stance, its first and last points, those watched */
+	float lead, wayRound;	/* the least lead on it; the runners at the spot after the route's end (NAV_INF: never) */
+	int rmask, wmask;		/* the watcher's points the runners see, the runners' he sees */
+} audStretch_t;
+
+typedef struct {
+	int node, team, dest;	/* the watcher's spot and side, the runners' destination */
+	audStretch_t ex;		/* its best stretch */
+	int firstHit, numHit;	/* the routes it watches (audWatchHits) */
+} audWatchSpot_t;
+
+typedef struct {
+	int team, dest, example, spots, routes, marker;	/* example: an audWatchSpots index */
+	float lo[2], hi[2];
+	int *list;				/* its spots (audWatchSpots indices) */
+} audWatchArea_t;
+
+typedef struct { int node, watched, standing; float score; } audPower_t;
+
+static audRoute_t *audRoutes;
+static int audNumRoutes, audMaxRoutes;
+static audRoutePt_t *audRoutePts;
+static int audNumRoutePts, audMaxRoutePts;
+static int audDestFirst[AUD_MAX_TEAMS][AUD_DESTS], audDestNum[AUD_MAX_TEAMS][AUD_DESTS];
+static audRoutePt_t *audDestPts[AUD_MAX_TEAMS][AUD_DESTS];	/* a destination's points, once each */
+static int audDestNumPts[AUD_MAX_TEAMS][AUD_DESTS];
+static int audBandMask, audBelowMask, audMiddleMask;
+static int audStopMs, audSprintOutMs, audLeadMs;
+static audWatchRec_t *audRec;
+static int audRecStamp;
+static audWatchSpot_t *audWatchSpots;
+static int audNumWatchSpots, audMaxWatchSpots;
+static int *audWatchHits, audNumWatchHits, audMaxWatchHits;
+static audWatchArea_t *audWatchAreas;
+static int audNumWatchAreas;
+static audPower_t audPower[AUD_MAX_TEAMS][AUD_DESTS];
+static int audCandidates[AUD_MAX_TEAMS][AUD_DESTS];	/* spots watching a stretch from the runners' way */
+static float audCandidateLate[AUD_MAX_TEAMS][AUD_DESTS];	/* ... the latest of them, after the route's end */
+static double audWatchPairs, audWatchPvsPairs, audWatchTraces, audWatchSeconds;
+
+/* "A", "B", "A>B", "B>A" */
+static const char *AudDestName( int d ) {
+	static char buf[4][8];
+	static int n;
+	char *b = buf[n++ & 3];
+	if ( d < 2 ) Com_sprintf( b, 8, "%c", 'A' + d );
+	else Com_sprintf( b, 8, "%c>%c", 'A' + d - 2, 'B' - ( d - 2 ) );
+	return b;
+}
+
+/* "route to A", "rotation from A to B" */
+static const char *AudDestText( int d ) {
+	static char buf[4][32];
+	static int n;
+	char *b = buf[n++ & 3];
+	if ( d < 2 ) Com_sprintf( b, 32, "route to %c", 'A' + d );
+	else Com_sprintf( b, 32, "rotation from %c to %c", 'A' + d - 2, 'B' - ( d - 2 ) );
+	return b;
+}
+
+/* The lead a watcher needs, from the code: a stop from a run (the real Pmove,
+ * no move held, on navgraph's flat world), the slowest raise out of a sprint
+ * and the slowest aim-in. The masks of the body's points: the head band (its
+ * top, the top's edges, the eye), below the eye, and the middle. */
+static void AudWatchSetup( void ) {
+	int ms, w, k;
+	Reset( vec3_origin );
+	VectorSet( ps.origin, 0, 0, -MINS_Z + SURFACE_CLIP_EPSILON );
+	ps.groundEntityNum = ENTITYNUM_WORLD;
+	VectorSet( ps.velocity, BG_PLAYER_SPEED, 0, 0 );
+	move.trace = FlatTrace;
+	move.pointcontents = FlatContents;
+	for ( ms = 0; ms < AUD_MAX_AIR_MS && AudSpeed() > 0; ms += MC_MSEC ) {
+		AudCmd( 0, 0, 0, 0 );
+		move.cmd.serverTime = ps.commandTime + MC_MSEC;	/* not AudStep: the jumps' count of commands stays theirs */
+		Pmove( &move );
+	}
+	move.trace = Trace;
+	move.pointcontents = Contents;
+	audStopMs = ms;
+	audSprintOutMs = 0;
+	for ( w = 1; w < WP_NUM_WEAPONS; w++ ) {
+		if ( BG_WeaponSprintOutTime( w ) > audSprintOutMs ) audSprintOutMs = BG_WeaponSprintOutTime( w );
+	}
+	audLeadMs = audStopMs + audSprintOutMs + AUD_AIM_MS;
+	audBandMask = audBelowMask = audMiddleMask = 0;
+	for ( k = 0; k < AUD_POINTS; k++ ) {
+		if ( audPointHeight[k] == AUD_TOP || audPointHeight[k] == AUD_HEAD ) audBandMask |= 1 << k;
+		else audBelowMask |= 1 << k;
+		if ( !audPointSide[k] ) audMiddleMask |= 1 << k;
+	}
+}
+
+/* The names of the heights a mask of points covers, top down ("top, eye") */
+static const char *AudMaskText( int mask ) {
+	static char buf[4][64];
+	static int n;
+	char *b = buf[n++ & 3];
+	int h, k;
+	b[0] = 0;
+	for ( h = 0; h < AUD_HEIGHTS; h++ ) {
+		for ( k = 0; k < AUD_POINTS; k++ ) if ( ( mask & ( 1 << k ) ) && audPointHeight[k] == h ) break;
+		if ( k < AUD_POINTS ) Q_strcat( b, 64, va( "%s%s", b[0] ? ", " : "", audPointNames[h] ) );
+	}
+	return b[0] ? b : "nothing";
+}
+
+static int AudBits( int mask ) {
+	int n = 0;
+	for ( ; mask; mask &= mask - 1 ) n++;
+	return n;
+}
+
+/* The best path from a node along a reverse Dijkstra's via[] (as NavPath):
+ * edges[k] is the edge into path[k] */
+static int AudPath( const float *dist, const int *via, int from, int *path, int *edges ) {
+	int len = 0, n = from;
+	path[len] = n;
+	edges[len++] = -1;
+	while ( dist[n] > 0 && via[n] >= 0 && len < navNumNodes ) {
+		edges[len] = via[n];
+		n = navEdges[via[n]].to;
+		path[len++] = n;
+	}
+	return len;
+}
+
+static void AudAddRoute( int team, int dest, int start, const int *path, const int *edges, int len ) {
+	audRoute_t *r;
+	const audTeam_t *tm = &audTeams[team];
+	float cum = 0, st = 0, sm = 0, base[2];
+	int k, ss = 1, n0 = path[0];
+	if ( audNumRoutes == audMaxRoutes ) {
+		audMaxRoutes = audMaxRoutes ? audMaxRoutes * 2 : 32;
+		audRoutes = realloc( audRoutes, audMaxRoutes * sizeof( *audRoutes ) );
+	}
+	r = &audRoutes[audNumRoutes];
+	r->team = team;
+	r->dest = dest;
+	r->start = start;
+	r->first = audNumRoutePts;
+	r->num = 0;
+	base[0] = tm->run[n0];
+	base[1] = tm->sprint[n0];
+	for ( k = 0; k < len; k++ ) {
+		int n = path[k];
+		float t[2];
+		if ( k ) {
+			cum += navEdges[edges[k]].ms;
+			AudSprintEdge( st, sm, ss, &navEdges[edges[k]], &st, &sm, &ss );
+		}
+		if ( start >= 0 ) { t[0] = tm->run[n]; t[1] = tm->sprint[n]; }
+		else { t[0] = base[0] + cum; t[1] = base[1] + st; }
+		if ( k == len - 1 ) { r->end[0] = t[0]; r->end[1] = t[1]; }
+		if ( audNumRoutePts == audMaxRoutePts ) {
+			audMaxRoutePts = audMaxRoutePts ? audMaxRoutePts * 2 : 1024;
+			audRoutePts = realloc( audRoutePts, audMaxRoutePts * sizeof( *audRoutePts ) );
+		}
+		audRoutePts[audNumRoutePts].node = n;
+		audRoutePts[audNumRoutePts].cum = cum;
+		audRoutePts[audNumRoutePts].t[0] = t[0];
+		audRoutePts[audNumRoutePts].t[1] = t[1];
+		audNumRoutePts++;
+		r->num++;
+	}
+	if ( r->num < AUD_STRETCH_MIN ) { audNumRoutePts -= r->num; return; }
+	audNumRoutes++;
+}
+
+/* Every side's routes to every destination (see above); each destination's
+ * points once each */
+static void AudBuildRoutes( int bit ) {
+	float *dist[SND_MAX_SITES];
+	int *via[SND_MAX_SITES], *nodes = malloc( ( navNumNodes + 1 ) * sizeof( int ) ), num, k, t, i, d, len;
+	int *path = malloc( ( navNumNodes + 1 ) * sizeof( int ) ), *edges = malloc( ( navNumNodes + 1 ) * sizeof( int ) );
+	int *seen = malloc( ( navNumNodes + 1 ) * sizeof( int ) );
+	audNumRoutes = audNumRoutePts = 0;
+	for ( k = 0; k < SND_MAX_SITES; k++ ) {
+		dist[k] = NULL;
+		via[k] = NULL;
+		if ( navSites[k].ent < 0 || !( ents[navSites[k].ent].present & bit ) ) continue;
+		num = NavZone( &navSites[k], nodes );
+		if ( !num ) continue;
+		dist[k] = malloc( ( navNumNodes + 1 ) * sizeof( float ) );
+		via[k] = malloc( ( navNumNodes + 1 ) * sizeof( int ) );
+		NavDijkstra( nodes, num, qtrue, dist[k], via[k] );
+	}
+	for ( t = 0; t < audNumTeams; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			int to = d < 2 ? d : 3 - d, from = d < 2 ? -1 : d - 2;
+			audDestFirst[t][d] = audNumRoutes;
+			if ( to >= SND_MAX_SITES || !dist[to] ) { audDestNum[t][d] = 0; continue; }
+			if ( from < 0 ) {
+				for ( i = 0; i < navNumStarts; i++ ) {
+					int n = navStarts[i].node;
+					if ( navStarts[i].pool != audTeams[t].pool || !( ents[navStarts[i].ent].present & bit ) || n < 0 ||
+						dist[to][n] >= NAV_INF ) continue;
+					len = AudPath( dist[to], via[to], n, path, edges );
+					AudAddRoute( t, d, i, path, edges, len );
+				}
+			} else {
+				int n = navSites[from].node;
+				if ( dist[from] && n >= 0 && dist[to][n] < NAV_INF && audTeams[t].run[n] < NAV_INF &&
+					audTeams[t].sprint[n] < NAV_INF ) {
+					len = AudPath( dist[to], via[to], n, path, edges );
+					AudAddRoute( t, d, -1, path, edges, len );
+				}
+			}
+			audDestNum[t][d] = audNumRoutes - audDestFirst[t][d];
+		}
+	}
+	/* each destination's points, once each, in the order the routes meet them */
+	for ( i = 0; i < navNumNodes; i++ ) seen[i] = -1;
+	for ( t = 0; t < audNumTeams; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			int key = t * AUD_DESTS + d, r;
+			audDestPts[t][d] = NULL;
+			audDestNumPts[t][d] = 0;
+			for ( r = audDestFirst[t][d]; r < audDestFirst[t][d] + audDestNum[t][d]; r++ ) {
+				for ( k = audRoutes[r].first; k < audRoutes[r].first + audRoutes[r].num; k++ ) {
+					if ( seen[audRoutePts[k].node] == key ) continue;
+					seen[audRoutePts[k].node] = key;
+					audDestPts[t][d] = realloc( audDestPts[t][d], ( audDestNumPts[t][d] + 1 ) * sizeof( audRoutePt_t ) );
+					audDestPts[t][d][audDestNumPts[t][d]++] = audRoutePts[k];
+				}
+			}
+		}
+	}
+	for ( k = 0; k < SND_MAX_SITES; k++ ) { free( dist[k] ); free( via[k] ); }
+	free( nodes ); free( path ); free( edges ); free( seen );
+}
+
+/* What a watcher at w and a runner at p see of each other (the PVS first),
+ * once a watcher: the runner's points the watcher's standing and crouched eye
+ * see; the rest when asked (AudRunnerSees, AudHidden) */
+static audWatchRec_t *AudWatchRec( int w, int p ) {
+	audWatchRec_t *r = &audRec[p];
+	int s, k;
+	if ( r->stamp == audRecStamp ) return r;
+	r->stamp = audRecStamp;
+	r->wsee[0] = r->wsee[1] = 0;
+	r->rsee[0] = r->rsee[1] = -1;
+	r->hidden[0] = r->hidden[1] = -1;
+	audWatchPairs++;
+	if ( !AudPvs( &audNodes[w], &audNodes[p] ) ) {
+		r->rsee[0] = r->rsee[1] = 0;
+		return r;
+	}
+	audWatchPvsPairs++;
+	for ( s = 0; s < 2; s++ ) {
+		int mask = 0;
+		for ( k = 0; k < AUD_POINTS; k++ ) if ( AudSegment( &audNodes[w], s, &audNodes[p], AUD_STANDING_BODY, k ) ) mask |= 1 << k;
+		r->wsee[s] = (short)mask;
+	}
+	return r;
+}
+
+/* The watcher's points (stance s's body) any of the runner's eyes see: the
+ * head band first (none: he sees nothing, and that is his own peek); then
+ * below the eye, as far as the first it sees (then it is no head glitch, and
+ * the rest need not be known) */
+static int AudRunnerSees( audWatchRec_t *r, int w, int p, int s ) {
+	int k, e, pass, mask = 0;
+	if ( r->rsee[s] >= 0 ) return r->rsee[s];
+	for ( pass = 0; pass < 2; pass++ ) {
+		for ( k = 0; k < AUD_POINTS; k++ ) {
+			if ( !( ( pass ? audBelowMask : audBandMask ) & ( 1 << k ) ) ) continue;
+			for ( e = 0; e < AUD_EYES; e++ ) if ( AudSegment( &audNodes[p], e, &audNodes[w], s, k ) ) break;
+			if ( e == AUD_EYES ) continue;
+			mask |= 1 << k;
+			if ( pass ) break;
+		}
+		if ( !mask ) break;
+	}
+	r->rsee[s] = (short)mask;
+	return mask;
+}
+
+/* How many of the watcher's middle points (stance s's body) the runner's
+ * standing eye does not see */
+static int AudHidden( audWatchRec_t *r, int w, int p, int s ) {
+	int k, n = 0;
+	if ( r->hidden[s] >= 0 ) return r->hidden[s];
+	for ( k = 0; k < AUD_POINTS; k++ ) {
+		if ( ( audMiddleMask & ( 1 << k ) ) && !AudSegment( &audNodes[p], AUD_EYE_STAND, &audNodes[w], s, k ) ) n++;
+	}
+	r->hidden[s] = (signed char)n;
+	return n;
+}
+
+/* A head glitch: standing or crouched (s), the watcher sees the runner below
+ * his eye, and the runner sees the watcher's head band and nothing else */
+static qboolean AudHeadGlitch( audWatchRec_t *r, int w, int p, int s ) {
+	int rs;
+	if ( !( r->wsee[s] & audBelowMask ) ) return qfalse;
+	rs = AudRunnerSees( r, w, p, s );
+	return rs && !( rs & ~audBandMask );
+}
+
+/* Whether a watcher at w (times tw) watches a point of a route at all: far
+ * enough and near enough, and there audLeadMs before the runners, running and
+ * sprinting */
+static qboolean AudInWatch( int w, const float *tw, const audRoutePt_t *p ) {
+	float dx = navNodes[w].at[0] - navNodes[p->node].at[0], dy = navNodes[w].at[1] - navNodes[p->node].at[1];
+	float dz = navNodes[w].at[2] - navNodes[p->node].at[2], dd = dx * dx + dy * dy + dz * dz;
+	if ( dd < AUD_WATCH_NEAR * AUD_WATCH_NEAR || dd >= AUD_WATCH_FAR * AUD_WATCH_FAR ) return qfalse;
+	return tw[0] + audLeadMs <= p->t[0] && tw[1] + audLeadMs <= p->t[1];
+}
+
+/* The best stretch of a route whose points hit[] marks: every window of the
+ * route AUD_STRETCH_MS long (running), from each point to the last within
+ * that much of it (the ones from a later point to the route's end are inside
+ * the first of them that reaches it), qualifies with AUD_STRETCH_SHARE of its
+ * points and at least AUD_STRETCH_MIN; overlapping ones join, and each joined
+ * stretch runs from its first watched point to its last. The best: the most
+ * watched, then the largest share, then the first. Its points, or 0. */
+static void AudStretchKeep( const char *hit, const int *sum, int lo, int hi, int *best, int *bestTotal, int *i0, int *i1 ) {
+	int watched, total;
+	while ( !hit[lo] ) lo++;
+	while ( !hit[hi] ) hi--;
+	watched = sum[hi + 1] - sum[lo];
+	total = hi - lo + 1;
+	if ( watched > *best || ( watched == *best && watched * *bestTotal > *best * total ) ) {
+		*best = watched;
+		*bestTotal = total;
+		*i0 = lo;
+		*i1 = hi;
+	}
+}
+
+static int AudStretch( const audRoutePt_t *pts, int num, const char *hit, const int *sum, int *i0, int *i1 ) {
+	int j, e = 0, lo = -1, hi = -1, best = 0, bestTotal = 1;
+	for ( j = 0; j < num; j++ ) {
+		int count, size;
+		if ( e < j ) e = j;
+		while ( e + 1 < num && pts[e + 1].cum - pts[j].cum <= AUD_STRETCH_MS ) e++;
+		count = sum[e + 1] - sum[j];
+		size = e - j + 1;
+		if ( count >= AUD_STRETCH_MIN && count >= AUD_STRETCH_SHARE * size ) {
+			if ( lo >= 0 && j > hi ) {
+				AudStretchKeep( hit, sum, lo, hi, &best, &bestTotal, i0, i1 );
+				lo = -1;
+			}
+			if ( lo < 0 ) { lo = j; hi = e; }
+			else if ( e > hi ) hi = e;
+		}
+		if ( e == num - 1 ) break;	/* the windows from a later point lie inside this one */
+	}
+	if ( lo >= 0 ) AudStretchKeep( hit, sum, lo, hi, &best, &bestTotal, i0, i1 );
+	return best;
+}
+
+/* The example an area shows: the most points watched, then the largest
+ * share, then standing, then the largest lead, then the first spot */
+static qboolean AudBetterWatch( const audStretch_t *a, int an, const audStretch_t *b, int bn ) {
+	int at = a->i1 - a->i0 + 1, bt = b->i1 - b->i0 + 1;
+	if ( a->watched != b->watched ) return a->watched > b->watched;
+	if ( a->watched * bt != b->watched * at ) return a->watched * bt > b->watched * at;
+	if ( a->stance != b->stance ) return a->stance < b->stance;
+	if ( a->lead != b->lead ) return a->lead > b->lead;
+	return an < bn;
+}
+
+static int audWatchDebug;	/* MAPCHECK_WATCH_DEBUG: print the spots watching a stretch from the runners' way */
+
+/* Every reached grid spot, as a watcher for each side that gets there,
+ * against every route of the other side: its stretches (head glitches) and
+ * its power position scores */
+static void AudWatchSpots( void ) {
+	int maxPts = 0, r, w, t, d, k, s;
+	char *hit[2];
+	int *sum[2];
+	for ( r = 0; r < audNumRoutes; r++ ) if ( audRoutes[r].num > maxPts ) maxPts = audRoutes[r].num;
+	for ( s = 0; s < 2; s++ ) {
+		hit[s] = malloc( maxPts + 1 );
+		sum[s] = malloc( ( maxPts + 2 ) * sizeof( int ) );
+	}
+	for ( w = 0; w < navGridNodes; w++ ) {
+		if ( !audReached[w] ) continue;
+		audRecStamp++;
+		for ( t = 0; t < audNumTeams; t++ ) {
+			int ru = 1 - t;
+			float tw[2], rw[2];
+			tw[0] = audTeams[t].run[w];
+			tw[1] = audTeams[t].sprint[w];
+			rw[0] = audTeams[ru].run[w];
+			rw[1] = audTeams[ru].sprint[w];
+			if ( tw[0] >= NAV_INF || tw[1] >= NAV_INF ) continue;
+			for ( d = 0; d < AUD_DESTS; d++ ) {
+				audStretch_t best;
+				int found = 0, firstHit = audNumWatchHits, candidate = 0, hidden = 0, watched = 0, standing = 0;
+				float candidateLate = -NAV_INF;
+				memset( &best, 0, sizeof( best ) );
+				/* the head glitches: each route's best stretch, standing and crouched */
+				for ( r = audDestFirst[ru][d]; r < audDestFirst[ru][d] + audDestNum[ru][d]; r++ ) {
+					const audRoute_t *rt = &audRoutes[r];
+					const audRoutePt_t *pts = &audRoutePts[rt->first];
+					float late = NAV_INF;
+					int any = 0;
+					if ( rw[0] < NAV_INF ) late = rw[0] - rt->end[0];
+					if ( rw[1] < NAV_INF && rw[1] - rt->end[1] < late ) late = rw[1] - rt->end[1];
+					for ( k = 0; k < rt->num; k++ ) {
+						hit[0][k] = hit[1][k] = 0;
+						if ( AudInWatch( w, tw, &pts[k] ) ) {
+							audWatchRec_t *rec = AudWatchRec( w, pts[k].node );
+							for ( s = 0; s < 2; s++ ) hit[s][k] = (char)AudHeadGlitch( rec, w, pts[k].node, s );
+						}
+					}
+					for ( s = 0; s < 2; s++ ) {
+						audStretch_t c;
+						sum[s][0] = 0;
+						for ( k = 0; k < rt->num; k++ ) sum[s][k + 1] = sum[s][k] + hit[s][k];
+						memset( &c, 0, sizeof( c ) );
+						c.watched = AudStretch( pts, rt->num, hit[s], sum[s], &c.i0, &c.i1 );
+						if ( !c.watched ) continue;
+						if ( late < AUD_WAY_ROUND_MS ) {
+							/* in the runners' way: a site's own cover, a lane they run along */
+							candidate = 1;
+							if ( late > candidateLate ) candidateLate = late;
+							continue;
+						}
+						c.route = r;
+						c.stance = s;
+						c.wayRound = late;
+						c.lead = NAV_INF;
+						for ( k = c.i0; k <= c.i1; k++ ) {
+							audWatchRec_t *rec;
+							float lead;
+							if ( !hit[s][k] ) continue;
+							rec = AudWatchRec( w, pts[k].node );
+							lead = pts[k].t[0] - tw[0] < pts[k].t[1] - tw[1] ? pts[k].t[0] - tw[0] : pts[k].t[1] - tw[1];
+							if ( lead < c.lead ) c.lead = lead;
+							c.rmask |= rec->rsee[s];
+							c.wmask |= rec->wsee[s];
+						}
+						if ( !any ) {
+							if ( audNumWatchHits == audMaxWatchHits ) {
+								audMaxWatchHits = audMaxWatchHits ? audMaxWatchHits * 2 : 256;
+								audWatchHits = realloc( audWatchHits, audMaxWatchHits * sizeof( int ) );
+							}
+							audWatchHits[audNumWatchHits++] = r;
+							any = 1;
+						}
+						if ( !found || AudBetterWatch( &c, w, &best, w ) ) best = c;
+						found = 1;
+					}
+				}
+				if ( found ) {
+					audWatchSpot_t *sp;
+					if ( audNumWatchSpots == audMaxWatchSpots ) {
+						audMaxWatchSpots = audMaxWatchSpots ? audMaxWatchSpots * 2 : 64;
+						audWatchSpots = realloc( audWatchSpots, audMaxWatchSpots * sizeof( *audWatchSpots ) );
+					}
+					sp = &audWatchSpots[audNumWatchSpots++];
+					sp->node = w;
+					sp->team = t;
+					sp->dest = d;
+					sp->ex = best;
+					sp->firstHit = firstHit;
+					sp->numHit = audNumWatchHits - firstHit;
+				} else if ( candidate ) {
+					audCandidates[t][d]++;
+					if ( candidateLate > audCandidateLate[t][d] ) audCandidateLate[t][d] = candidateLate;
+					if ( audWatchDebug ) {
+						printf( "mapcheck: watch: the %s at %s watch a stretch of the %s' %s from their way (they get "
+							"there %.1f s after its end)\n", audTeams[t].name, Feet( navNodes[w].at ), audTeams[ru].name,
+							AudDestText( d ), candidateLate / 1000.0f );
+					}
+				}
+				/* the power position score: every point of the destination watched, by the stance that hides the most */
+				for ( k = 0; k < audDestNumPts[ru][d]; k++ ) {
+					const audRoutePt_t *p = &audDestPts[ru][d][k];
+					audWatchRec_t *rec;
+					int most = -1, mostS = 0;
+					if ( !AudInWatch( w, tw, p ) ) continue;
+					rec = AudWatchRec( w, p->node );
+					for ( s = 0; s < 2; s++ ) {
+						int h;
+						if ( !rec->wsee[s] ) continue;
+						h = AudHidden( rec, w, p->node, s );
+						if ( h > most ) { most = h; mostS = s; }
+					}
+					if ( most < 0 ) continue;
+					watched++;
+					hidden += most;
+					standing += !mostS;
+				}
+				if ( hidden > audPower[t][d].score || ( hidden == audPower[t][d].score && audPower[t][d].node >= 0 &&
+					watched > audPower[t][d].watched ) ) {
+					if ( hidden > 0 ) {
+						audPower[t][d].node = w;
+						audPower[t][d].score = (float)hidden;
+						audPower[t][d].watched = watched;
+						audPower[t][d].standing = standing;
+					}
+				}
+			}
+		}
+	}
+	for ( s = 0; s < 2; s++ ) { free( hit[s] ); free( sum[s] ); }
+}
+
+/* The spots joined on one floor: neighbouring cells, a step apart at most,
+ * the floor going on between them (AudFloorBetween) */
+static qboolean AudJoined( int a, int b ) {
+	int ca = navNodes[a].cell, cb = navNodes[b].cell;
+	if ( a == b ) return qtrue;
+	if ( ca < 0 || cb < 0 || abs( ca % cellW - cb % cellW ) > 1 || abs( ca / cellW - cb / cellW ) > 1 ) return qfalse;
+	if ( fabs( navNodes[a].at[2] - navNodes[b].at[2] ) > STEPSIZE ) return qfalse;
+	return AudFloorBetween( navNodes[a].at, navNodes[b].at );
+}
+
+/* The watching spots, by side and destination, joined into areas on one
+ * floor; each area's example, routes and watch_<label> marker */
+static void AudWatchAreas( void ) {
+	int *spotAt = malloc( ( navGridNodes + 1 ) * sizeof( int ) ), *parent = malloc( ( audNumWatchSpots + 1 ) * sizeof( int ) );
+	int *markNode = malloc( ( numEnts + 1 ) * sizeof( int ) ), *markEnt = malloc( ( numEnts + 1 ) * sizeof( int ) );
+	char *routeSeen = calloc( audNumRoutes + 1, 1 );
+	int numMarks = 0, i, j, t, d, e, dx, dy;
+	for ( e = 1; e < numEnts; e++ ) {
+		vec3_t at;
+		int node;
+		if ( Q_stricmpn( ents[e].targetname, "watch_", 6 ) || !ents[e].targetname[6] ) continue;
+		if ( !NavMarkerPoint( &ents[e], at ) || ( node = AudLandingNode( at ) ) < 0 || node >= navGridNodes ) continue;
+		markNode[numMarks] = node;
+		markEnt[numMarks++] = e;
+	}
+	for ( i = 0; i < navGridNodes; i++ ) spotAt[i] = -1;
+	audNumWatchAreas = 0;
+	audWatchAreas = calloc( audNumWatchSpots + 1, sizeof( *audWatchAreas ) );
+	for ( t = 0; t < audNumTeams; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			for ( i = 0; i < audNumWatchSpots; i++ ) {
+				parent[i] = i;
+				if ( audWatchSpots[i].team == t && audWatchSpots[i].dest == d ) spotAt[audWatchSpots[i].node] = i;
+			}
+			for ( i = 0; i < audNumWatchSpots; i++ ) {
+				const navNode_t *n = &navNodes[audWatchSpots[i].node];
+				int cx, cy, b;
+				if ( audWatchSpots[i].team != t || audWatchSpots[i].dest != d ) continue;
+				cx = n->cell % cellW;
+				cy = n->cell / cellW;
+				for ( dy = -1; dy <= 1; dy++ ) {
+					for ( dx = -1; dx <= 1; dx++ ) {
+						int cell;
+						if ( cx + dx < 0 || cy + dy < 0 || cx + dx >= cellW || cy + dy >= cellH ) continue;
+						cell = ( cy + dy ) * cellW + cx + dx;
+						for ( b = cellFirst[cell]; b < cellFirst[cell] + cellCount[cell]; b++ ) {
+							if ( spotAt[b] < 0 || spotAt[b] == i || UfFind( parent, i ) == UfFind( parent, spotAt[b] ) ) continue;
+							if ( AudJoined( audWatchSpots[i].node, b ) ) parent[UfFind( parent, i )] = UfFind( parent, spotAt[b] );
+						}
+					}
+				}
+			}
+			/* the areas, each from its first spot */
+			for ( i = 0; i < audNumWatchSpots; i++ ) {
+				audWatchArea_t *a;
+				int root, m;
+				if ( audWatchSpots[i].team != t || audWatchSpots[i].dest != d || UfFind( parent, i ) != i ) continue;
+				root = i;
+				a = &audWatchAreas[audNumWatchAreas++];
+				a->team = t;
+				a->dest = d;
+				a->example = -1;
+				a->marker = -1;
+				a->list = malloc( ( audNumWatchSpots + 1 ) * sizeof( int ) );
+				memset( routeSeen, 0, audNumRoutes + 1 );
+				for ( j = 0; j < audNumWatchSpots; j++ ) {
+					const audWatchSpot_t *sp = &audWatchSpots[j];
+					const float *at = navNodes[sp->node].at;
+					if ( sp->team != t || sp->dest != d || UfFind( parent, j ) != root ) continue;
+					if ( !a->spots ) { a->lo[0] = a->hi[0] = at[0]; a->lo[1] = a->hi[1] = at[1]; }
+					if ( at[0] < a->lo[0] ) a->lo[0] = at[0];
+					if ( at[0] > a->hi[0] ) a->hi[0] = at[0];
+					if ( at[1] < a->lo[1] ) a->lo[1] = at[1];
+					if ( at[1] > a->hi[1] ) a->hi[1] = at[1];
+					a->list[a->spots++] = j;
+					for ( m = sp->firstHit; m < sp->firstHit + sp->numHit; m++ ) {
+						if ( !routeSeen[audWatchHits[m]] ) { routeSeen[audWatchHits[m]] = 1; a->routes++; }
+					}
+					if ( a->example < 0 || AudBetterWatch( &sp->ex, sp->node, &audWatchSpots[a->example].ex,
+						audWatchSpots[a->example].node ) ) a->example = j;
+				}
+				/* a watch_<label> marker on its floor: one of its spots, or a neighbour joined to one */
+				for ( m = 0; m < numMarks && a->marker < 0; m++ ) {
+					for ( j = 0; j < a->spots; j++ ) {
+						if ( AudJoined( markNode[m], audWatchSpots[a->list[j]].node ) ) { a->marker = markEnt[m]; break; }
+					}
+				}
+			}
+			for ( i = 0; i < audNumWatchSpots; i++ ) {
+				if ( audWatchSpots[i].team == t && audWatchSpots[i].dest == d ) spotAt[audWatchSpots[i].node] = -1;
+			}
+		}
+	}
+	free( spotAt ); free( parent ); free( markNode ); free( markEnt ); free( routeSeen );
+}
+
+/* "a defender", "an attacker" */
+static const char *AudOne( int t ) {
+	return t == 0 ? "an attacker" : t == 1 ? "a defender" : "a player";
+}
+
+/* The findings (an OK line for a marked one) and the power positions */
+static void AudReportWatches( int bit ) {
+	int i, t, d;
+	for ( i = 0; i < audNumWatchAreas; i++ ) {
+		const audWatchArea_t *a = &audWatchAreas[i];
+		const audWatchSpot_t *sp = &audWatchSpots[a->example];
+		const audStretch_t *x = &sp->ex;
+		const audRoute_t *rt = &audRoutes[x->route];
+		const audRoutePt_t *p0 = &audRoutePts[rt->first + x->i0], *p1 = &audRoutePts[rt->first + x->i1];
+		const char *ru = audTeams[rt->team].name, *wt = audTeams[a->team].name;
+		char whose[160], late[96], text[2048], away[32], eye[32], chest[32];
+		float tw[2];
+		/* Num's and Vec's buffers turn over: Feet takes three of Num's */
+		Q_strncpyz( away, Num( (float)floor( Distance( navNodes[sp->node].at, navNodes[p0->node].at ) + 0.5f ) ), sizeof( away ) );
+		Q_strncpyz( eye, Num( audBodyH[x->stance][AUD_HEAD] ), sizeof( eye ) );
+		Q_strncpyz( chest, Num( audBodyH[x->stance][AUD_CHEST] ), sizeof( chest ) );
+		tw[0] = audTeams[a->team].run[sp->node];
+		tw[1] = audTeams[a->team].sprint[sp->node];
+		if ( a->dest < 2 ) Com_sprintf( whose, sizeof( whose ), "its best way from %i of their %i starts", a->routes,
+			audDestNum[rt->team][a->dest] );
+		else Com_sprintf( whose, sizeof( whose ), "from site %c's plant spot", 'A' + a->dest - 2 );
+		if ( x->wayRound >= NAV_INF ) Com_sprintf( late, sizeof( late ), "the %s never get to it", ru );
+		else Com_sprintf( late, sizeof( late ), "the %s get to it only %.1f s after the end of that route", ru,
+			x->wayRound / 1000.0f );
+		Com_sprintf( text, sizeof( text ), "%s at %s (%s; %i spot%s of the area, x %.0f to %.0f, y %.0f to %.0f) "
+			"watches the %s' %s (%s): %i of the %i points from %s to %s (%.1f s of it running), %.1f s or more before "
+			"the %s get there (the %s there by %.1f s running, %.1f s sprinting; the %s at the first by %.1f s, %.1f s), "
+			"%s away; the %s there see only his %s (%i of the %i points; nothing below his eye, %s above the feet), while "
+			"he sees their %s; and %s", AudOne( a->team ), Feet( navNodes[sp->node].at ),
+			audEyeNames[x->stance], a->spots, a->spots == 1 ? "" : "s", a->lo[0], a->hi[0], a->lo[1], a->hi[1], ru,
+			AudDestText( a->dest ), whose, x->watched, x->i1 - x->i0 + 1, Feet( navNodes[p0->node].at ),
+			Feet( navNodes[p1->node].at ), ( p1->cum - p0->cum ) / 1000.0f, x->lead / 1000.0f, ru, wt, tw[0] / 1000.0f,
+			tw[1] / 1000.0f, ru, p0->t[0] / 1000.0f, p0->t[1] / 1000.0f,
+			away, ru, AudMaskText( x->rmask ), AudBits( x->rmask ), AUD_POINTS, eye, AudMaskText( x->wmask ), late );
+		if ( a->marker >= 0 ) {
+			Report( MC_OK, &ents[a->marker], bit, "watch %s: a head-glitch watch, marked intended: %s",
+				ents[a->marker].targetname, text );
+			continue;
+		}
+		Report( MC_WARN, NULL, bit, "HEAD-GLITCH WATCH: %s - he sees them over cover or through a gap that shows them "
+			"only his head, from out of their way and long before they come: raise it to his eye (screen the line: a "
+			"wall, or common/weapclip; common/clip lets it through) or lower it to show his chest (%s above the feet), "
+			"or mark it intended with an info_null \"targetname\" \"watch_<label>\" on its floor", text, chest );
+	}
+	for ( t = 0; t < audNumTeams; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			const audPower_t *pw = &audPower[t][d];
+			if ( pw->node < 0 ) continue;
+			Report( MC_OK, NULL, bit, "power position: the %s over the %s' %s: %s, watching %i of its %i points while "
+				"showing them on average %.0f%% of himself (top to knee; %i standing, %i crouched)", audTeams[t].name,
+				audTeams[1 - t].name, AudDestText( d ), Feet( navNodes[pw->node].at ), pw->watched,
+				audDestNumPts[1 - t][d], 100.0f - 100.0f * pw->score / ( pw->watched * AUD_MIDDLE ), pw->standing,
+				pw->watched - pw->standing );
+		}
+	}
+}
+
+/* The watches: the routes, every spot as a watcher, the areas, the report */
+static void AudWatches( int bit ) {
+	clock_t t0 = clock();
+	double traces = audTraces;
+	int t, d;
+	audWatchDebug = getenv( "MAPCHECK_WATCH_DEBUG" ) != NULL;
+	AudWatchSetup();
+	AudBuildRoutes( bit );
+	audRec = calloc( navNumNodes + 1, sizeof( *audRec ) );
+	audRecStamp = 0;
+	audNumWatchSpots = audNumWatchHits = audNumWatchAreas = 0;
+	audWatchPairs = audWatchPvsPairs = 0;
+	for ( t = 0; t < AUD_MAX_TEAMS; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			memset( &audPower[t][d], 0, sizeof( audPower[t][d] ) );
+			audPower[t][d].node = -1;
+			audCandidates[t][d] = 0;
+			audCandidateLate[t][d] = -NAV_INF;
+		}
+	}
+	AudWatchSpots();
+	AudWatchAreas();
+	AudReportWatches( bit );
+	/* the sight lines' count of traces stays theirs */
+	audWatchTraces = audTraces - traces;
+	audTraces = traces;
+	audWatchSeconds = (double)( clock() - t0 ) / CLOCKS_PER_SEC;
+}
+
+static void JsonFeet( FILE *f, const vec3_t at ) {
+	vec3_t p;
+	VectorCopy( at, p );
+	p[2] += MINS_Z;
+	JsonVec( f, p );
+}
+
+static void JsonMask( FILE *f, int mask ) {
+	int h, k, n = 0;
+	fprintf( f, "[" );
+	for ( h = 0; h < AUD_HEIGHTS; h++ ) {
+		for ( k = 0; k < AUD_POINTS; k++ ) if ( ( mask & ( 1 << k ) ) && audPointHeight[k] == h ) break;
+		if ( k < AUD_POINTS ) fprintf( f, "%s\"%s\"", n++ ? "," : "", audPointNames[h] );
+	}
+	fprintf( f, "]" );
+}
+
+static void JsonWatches( FILE *f ) {
+	int i, j, t, d, n;
+	fprintf( f, "\"watches\":{\"lead_ms\":%i,\"stop_ms\":%i,\"sprint_out_ms\":%i,\"aim_ms\":%i,\"near\":%s,\"far\":%s,"
+		"\"stretch_ms\":%i,\"stretch_share\":%s,\"stretch_min\":%i,\"way_round_ms\":%i,\"pairs\":%.0f,\"pvs_pairs\":%.0f,"
+		"\"traces\":%.0f,\n\"routes\":[", audLeadMs, audStopMs, audSprintOutMs, AUD_AIM_MS, Num( AUD_WATCH_NEAR ),
+		Num( AUD_WATCH_FAR ), (int)AUD_STRETCH_MS, Num( AUD_STRETCH_SHARE ), AUD_STRETCH_MIN, (int)AUD_WAY_ROUND_MS,
+		audWatchPairs, audWatchPvsPairs, audWatchTraces );
+	for ( t = n = 0; t < audNumTeams; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			if ( !audDestNum[t][d] ) continue;
+			fprintf( f, "%s{\"team\":\"%s\",\"to\":\"%s\",\"routes\":%i,\"points\":%i,\"watching_spots\":", n++ ? "," : "",
+				audTeams[t].name, AudDestName( d ), audDestNum[t][d], audDestNumPts[t][d] );
+			for ( i = j = 0; i < audNumWatchSpots; i++ ) j += audWatchSpots[i].team == 1 - t && audWatchSpots[i].dest == d;
+			fprintf( f, "%i,\"candidate_spots\":%i,\"candidate_latest_ms\":", j, audCandidates[1 - t][d] );
+			if ( audCandidates[1 - t][d] ) fprintf( f, "%i", (int)floor( audCandidateLate[1 - t][d] + 0.5f ) );
+			else fprintf( f, "null" );
+			fprintf( f, "}" );
+		}
+	}
+	fprintf( f, "],\n\"head_glitch\":[" );
+	for ( i = 0; i < audNumWatchAreas; i++ ) {
+		const audWatchArea_t *a = &audWatchAreas[i];
+		const audWatchSpot_t *sp = &audWatchSpots[a->example];
+		const audStretch_t *x = &sp->ex;
+		const audRoute_t *rt = &audRoutes[x->route];
+		const audRoutePt_t *p0 = &audRoutePts[rt->first + x->i0], *p1 = &audRoutePts[rt->first + x->i1];
+		fprintf( f, "%s\n{\"team\":\"%s\",\"runners\":\"%s\",\"to\":\"%s\",\"at\":", i ? "," : "", audTeams[a->team].name,
+			audTeams[rt->team].name, AudDestName( a->dest ) );
+		JsonFeet( f, navNodes[sp->node].at );
+		fprintf( f, ",\"stance\":\"%s\",\"spots\":%i,\"lo\":[%s,%s],\"hi\":[%s,%s],\"routes\":%i,\"of\":%i,\"watched\":%i,"
+			"\"points\":%i,\"first\":", audEyeNames[x->stance], a->spots, Num( a->lo[0] ), Num( a->lo[1] ), Num( a->hi[0] ),
+			Num( a->hi[1] ), a->routes, audDestNum[rt->team][a->dest], x->watched, x->i1 - x->i0 + 1 );
+		JsonFeet( f, navNodes[p0->node].at );
+		fprintf( f, ",\"last\":" );
+		JsonFeet( f, navNodes[p1->node].at );
+		fprintf( f, ",\"stretch_ms\":%i,\"lead_ms\":%i,\"watcher_ms\":[%i,%i],\"runner_ms\":[%i,%i],\"dist\":%i,"
+			"\"way_round_ms\":", Ms( p1->cum - p0->cum ), Ms( x->lead ), Ms( audTeams[a->team].run[sp->node] ),
+			Ms( audTeams[a->team].sprint[sp->node] ), Ms( p0->t[0] ), Ms( p0->t[1] ),
+			(int)floor( Distance( navNodes[sp->node].at, navNodes[p0->node].at ) + 0.5f ) );
+		if ( x->wayRound >= NAV_INF ) fprintf( f, "null" );
+		else fprintf( f, "%i", (int)floor( x->wayRound + 0.5f ) );
+		fprintf( f, ",\"runners_see\":" );
+		JsonMask( f, x->rmask );
+		fprintf( f, ",\"runners_see_points\":%i,\"watcher_sees\":", AudBits( x->rmask ) );
+		JsonMask( f, x->wmask );
+		fprintf( f, ",\"marker\":" );
+		if ( a->marker >= 0 ) JsonString( f, ents[a->marker].targetname );
+		else fprintf( f, "null" );
+		fprintf( f, ",\"spot_list\":[" );
+		for ( j = 0; j < a->spots; j++ ) {
+			const float *at = navNodes[audWatchSpots[a->list[j]].node].at;
+			fprintf( f, "%s[%s,%s]", j ? "," : "", Num( at[0] ), Num( at[1] ) );
+		}
+		fprintf( f, "]}" );
+	}
+	fprintf( f, "],\n\"power\":[" );
+	for ( t = n = 0; t < audNumTeams; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) {
+			const audPower_t *pw = &audPower[t][d];
+			if ( pw->node < 0 ) continue;
+			fprintf( f, "%s\n{\"team\":\"%s\",\"over\":\"%s\",\"to\":\"%s\",\"at\":", n++ ? "," : "", audTeams[t].name,
+				audTeams[1 - t].name, AudDestName( d ) );
+			JsonFeet( f, navNodes[pw->node].at );
+			fprintf( f, ",\"score\":%s,\"watched\":%i,\"of\":%i,\"standing\":%i,\"crouched\":%i,\"hidden_share\":%s}",
+				Num( pw->score / AUD_MIDDLE ), pw->watched, audDestNumPts[1 - t][d], pw->standing, pw->watched - pw->standing,
+				Num( (float)floor( 100.0f * pw->score / ( pw->watched * AUD_MIDDLE ) + 0.5f ) / 100.0f ) );
+		}
+	}
+	fprintf( f, "]},\n" );
+}
+
+static void AudWatchesFree( void ) {
+	int t, d, i;
+	for ( i = 0; i < audNumWatchAreas; i++ ) free( audWatchAreas[i].list );
+	for ( t = 0; t < AUD_MAX_TEAMS; t++ ) {
+		for ( d = 0; d < AUD_DESTS; d++ ) { free( audDestPts[t][d] ); audDestPts[t][d] = NULL; audDestNumPts[t][d] = 0; }
+	}
+	free( audRoutes ); free( audRoutePts ); free( audRec ); free( audWatchSpots ); free( audWatchHits ); free( audWatchAreas );
+	audRoutes = NULL; audRoutePts = NULL; audRec = NULL; audWatchSpots = NULL; audWatchHits = NULL; audWatchAreas = NULL;
+	audNumRoutes = audMaxRoutes = audNumRoutePts = audMaxRoutePts = 0;
+	audNumWatchSpots = audMaxWatchSpots = audNumWatchHits = audMaxWatchHits = audNumWatchAreas = 0;
+}
+
 static void NavAudit( int gi, const char *file ) {
 	FILE *f;
 	int bit = 1 << gi, t, i, k, n, *src, si, numZones = 0;
@@ -1873,6 +2732,7 @@ static void NavAudit( int gi, const char *file ) {
 	clock_t t0 = clock();
 	double graphSeconds, sightSeconds = 0;
 	vec3_t mins, maxs;
+	char watchCost[192];
 
 	memset( contact, 0, sizeof( contact ) );
 	memset( &spawnLines, 0, sizeof( spawnLines ) );
@@ -2108,6 +2968,10 @@ static void NavAudit( int gi, const char *file ) {
 	}
 	sightSeconds = (double)( clock() - t0 ) / CLOCKS_PER_SEC;
 
+	/* --- watches: head glitches and power positions ---------------------------- */
+	audWatchSeconds = audWatchPairs = audWatchPvsPairs = audWatchTraces = 0;
+	if ( sd && audNumTeams == 2 ) AudWatches( bit );
+
 	/* --- jumps ----------------------------------------------------------------- */
 	AudMeasureRates();
 	AudOutside();
@@ -2115,10 +2979,16 @@ static void NavAudit( int gi, const char *file ) {
 	AudJumps();
 	AudPerchMarkers();
 	AudReportFinds( bit );
-	printf( "mapcheck: audit: graph %.1f s; sight %.1f s (%.0f pairs, %.0f through the PVS%s, %.0f traces); jumps %.1f s "
-		"(%i take-off spots, %i aims: %i up, %i across or down, %i shortcuts; %i runs, %i landings off the grid walked out; "
-		"%i Pmove commands)\n", graphSeconds, sightSeconds, audPairs, audPvsPairs, audCull ? "" : ": no PVS, every pair traced",
-		audTraces, audJumpSeconds, audTakeoffs, audAims, audAimsUp, audAimsAcross, audAimsShort, audRuns, audWalks, audPmoves );
+	watchCost[0] = 0;
+	if ( sd && audNumTeams == 2 ) {
+		Com_sprintf( watchCost, sizeof( watchCost ), "watches %.1f s (%i routes, %.0f pairs, %.0f through the PVS, %.0f "
+			"traces); ", audWatchSeconds, audNumRoutes, audWatchPairs, audWatchPvsPairs, audWatchTraces );
+	}
+	printf( "mapcheck: audit: graph %.1f s; sight %.1f s (%.0f pairs, %.0f through the PVS%s, %.0f traces); %sjumps %.1f s "
+		"(%i take-off spots, %i aims: %i up, %i across or down, %i shortcuts; %i runs, %i landings off the grid walked "
+		"out; %i Pmove commands)\n", graphSeconds, sightSeconds, audPairs, audPvsPairs,
+		audCull ? "" : ": no PVS, every pair traced", audTraces, watchCost, audJumpSeconds, audTakeoffs, audAims,
+		audAimsUp, audAimsAcross, audAimsShort, audRuns, audWalks, audPmoves );
 
 	/* --- the file --------------------------------------------------------------- */
 	f = fopen( file, "wb" );
@@ -2200,7 +3070,9 @@ static void NavAudit( int gi, const char *file ) {
 	}
 	fprintf( f, "],\n\"cross_front\":{\"over\":%s,\"pairs\":%i,\"lines\":%i,", Num( AUD_LONG_LINE ), crossPairs, crossCount );
 	JsonLines( f, "longest", &crossLines );
-	fprintf( f, "},\n\"jumps\":{\"rates\":[" );
+	fprintf( f, "},\n" );
+	if ( sd && audNumTeams == 2 ) JsonWatches( f );
+	fprintf( f, "\"jumps\":{\"rates\":[" );
 	for ( k = 0; k < audNumRates; k++ ) fprintf( f, "%s%i", k ? "," : "", audRates[k] );
 	fprintf( f, "],\"early\":%i,\"strafe_deg\":%s,\"graph_msec\":%i,\"max_rise\":%s,\"outside_cells\":%i,\"rise\":[",
 		AUD_EARLY, Num( AUD_STRAFE_DEG ), MC_MSEC, Num( audMaxRise ), audOutsideCells );
@@ -2288,6 +3160,7 @@ static void NavAudit( int gi, const char *file ) {
 	free( spawnLines.l ); free( startLines.l ); free( siteLines.l ); free( crossLines.l ); free( set.s ); free( other.s );
 	free( src ); free( audReached ); free( audNodes ); free( audRegion ); free( audLevel ); free( audOutsideCell ); free( audFinds );
 	free( audWalkMemo );
+	AudWatchesFree();
 	audReached = NULL; audNodes = NULL; audRegion = NULL; audLevel = NULL; audOutsideCell = NULL; audFinds = NULL;
 	audWalkMemo = NULL;
 	audNumFinds = audMaxFinds = audWalkMemoSize = audWalkMemoUsed = 0;

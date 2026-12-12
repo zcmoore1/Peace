@@ -126,6 +126,10 @@ the numbers in Help > Peace mapping guide):
   standing on a cover top, a ledge or a roof a jump is meant to reach tells
   the S&D audit (below) the perch on that floor is intended: it is listed, not
   warned about. It marks that floor only, not the crate beside it.
+- **Watch markers:** an `info_null` with `targetname` `watch_<label>` on the
+  floor of a head-glitch watch the S&D audit (below) finds (one of its spots,
+  or a spot next to one on the same floor) tells it the watch is intended: it
+  is listed, not warned about.
 - **Guns:** `weapon_m16`, `weapon_g19` and `weapon_m40a3` have Peace art.
   Rest the editor box on the floor (origin 16 above it). The game's own box
   is one unit smaller each way, and a gun whose game box touches a brush
@@ -149,7 +153,7 @@ them are drawn by `tools/make_textures.py` (`--check` verifies them).
 | check (the game types its .arena lists) | lint + rules + physics, below. |
 | check for Search and Destroy / every game type | The same, for those modes. |
 | S&D timings | How long each side takes to each site, the other side's starts and every timing marker, running and sprinting, and a picture. See below. |
-| S&D audit | Sight lines between the sides, the starts and the sites, and the jumps that reach floor the timings do not: perches, shortcuts and escapes; with a picture. See below. |
+| S&D audit | Sight lines between the sides, the starts and the sites, head-glitch watches and power positions, and the jumps that reach floor the timings do not: perches, shortcuts and escapes; with a picture. See below. |
 | test in S&D / FFA / TDM | Copies the map into the engine's data folder (Linux `~/.local/share/Quake3/baseq3/maps`), starts Peace on it, and reports when you quit the game. |
 | dedicated server S&D load check | Loads the map on `ioq3ded` in S&D with two training dummies for 15 s and reads the log (spawn errors, freed items, invalid sites). Needs no display or player model. |
 | quick compile, check, test S&D | All three in turn, stopping at the first failure. |
@@ -158,8 +162,8 @@ Output appears in Radiant's console. A failure ends on a red line and stops
 the rest of the entry. Findings about an entity also open the Q3Map debug
 window: click one to select that entity. The audit's findings at a place (a
 perch, a shortcut or an escape where it lands, a line between the start areas
-or the sites, the spot watching a plant zone from afar) are listed there too:
-click one to mark the place in the 2D views.
+or the sites, the spot watching a plant zone from afar, a head-glitch
+watcher) are listed there too: click one to mark the place in the 2D views.
 
 ## What check verifies, and how to read it
 
@@ -290,9 +294,9 @@ jump takes a player that the graph does not go. ERROR fails the audit (exit
 with full vis made in a temporary folder (the sight lines need the PVS a full
 vis makes; your `.bsp` is left alone); on a `.bsp`, a stale or leaked one is
 an ERROR, as in check, and one with no vis is traced pair by pair (minutes on
-a big map). peace_sd_kilnyard takes about 12 s; the jump search grows with
-the unreached floor a jump can get to (up to a minute on a big map with
-many low cover tops).
+a big map). peace_sd_kilnyard takes about 14 s, 3.5 s of it the watches;
+the jump search grows with the unreached floor a jump can get to (up to a
+minute on a big map with many low cover tops).
 
 **Sight.** A line is clear when a bullet passes it (`MASK_SHOT`: brushes and
 bodies; `common/clip` lets it through, so a player-clip brush screens
@@ -334,6 +338,37 @@ line through a slit narrower than that can be missed. The lines:
 - **cross-front lines**: lines 1400 or longer between floor the attackers
   reach first and floor the defenders do: how many, and the longest with
   the markers nearest their ends.
+
+**Watches.** The routes are each start's best way through the graph to
+each plant zone and both rotations (from one site's plant spot into the
+other's zone), every spot of each a point; a point's times are its side's
+earliest arrival there, running and sprinting (on a rotation, the side's
+arrival at the site it leaves, then the path). A spot watches a point when
+its standing or crouched eye sees any point of a runner there, 190 (a
+second's run) to under 1400 away, with its side there sooner by a stop from a
+run (measured with the real `Pmove`, 320 ms), the slowest raise out of a
+sprint (350 ms) and the slowest aim-in (the M300's 400 ms), 1070 ms in all,
+running and sprinting both: he is set and aimed before they come.
+
+- **head-glitch watch** (WARN): standing or crouched, he sees the runners
+  below their eye while their eyes see only his head (his top, its edges or
+  his eye, and something of it: a runner who sees nothing has his own eye
+  behind a corner his body sticks out past), over cover or through a gap;
+  on 50% or more of the points (and at least 2) of a second of one route,
+  running; and out of their way: they get to his spot 1.5 s or more after
+  they get to that route's end, running and sprinting (a site's own cover
+  shows the head only too, but the runners come to it). Such spots joined on
+  one floor are one area: one finding an area and destination, with its best
+  spot, the stretch, what each side sees of the other and how long the
+  runners take to get round to it. Screen the line (a wall, or
+  `common/weapclip`; `common/clip` lets bullets through), raise the cover to
+  his eye or lower it to show his chest, or put a `watch_<label>` marker on
+  the area's floor, which lists it as intended.
+- **power position** (listed): for each side and each destination of the
+  other side's, the spot whose watched points add up to the most of himself
+  hidden from the runners' standing eye (the share of his top, eye, chest,
+  waist and knee they do not see), standing or crouched, whichever hides
+  more at each point.
 
 The spawn sight line is an audit ERROR, not a check one: check fails a map
 the game cannot play, and a spawn line is a design fault (the starter has
@@ -383,6 +418,10 @@ The report, peace_sd_kilnyard:
     first contact running   11.9 s: the attackers at (-84 -28 144) by 11.9 s and the defenders at (-148 908 128) by 11.7 s, 938 apart
     start areas: no start sees the other side's; 0 lines between floor each side reaches within 1.5 s of its starts (of 92496 pairs); 0 within 3.0 s
     site B plant zone: 54 crouched plant spots; seen from the attackers' start area 0, the defenders' 0, the other site's zone 0; from the markers: timing_b_dock 54, timing_b_link 4, timing_b_main 52
+    head-glitch watches (WARN): none
+    power positions: each side's spot that watches the most of the other side's points of one destination while showing them the least of himself (the share of his top to knee their standing eye sees)
+        the defenders over the attackers' route to B: (1228 780 0), 17 of its 220 points, showing 28% (8 standing, 9 crouched)
+        the defenders over the attackers' rotation from A to B: (44 940 128), 59 of its 91 points, showing 38% (35 standing, 24 crouched)
     perches (WARN): none
 
 The picture, `<map>_audit.png` beside the BSP (gitignored), is the map from
@@ -392,10 +431,13 @@ nobody does, dark where there is none; the first contact (yellow running,
 orange sprinting), spawn lines (red), start area lines (magenta), site to
 site (cyan), the longest lines into each plant zone (white) and across the
 front (purple), a green x with its site's letter and a line to the site where
-a plant zone is watched from afar, and every finding as a line from its
-take-off to a dot where it lands (orange perch, grey an intended one, blue
-shortcut, a red x escape); the starts, sites and markers, and a legend that
-says so.
+a plant zone is watched from afar, each head-glitch watch's area in brown
+(grey an intended one) with lines from its best spot to both ends of the
+stretch it watches, each power position as a diamond in its side's colour
+labelled with what it watches (A, B, A>B, B>A), and every finding as a line
+from its take-off to a dot where it lands (orange perch, grey an intended
+one, blue shortcut, a red x escape); the starts, sites and markers, and a
+legend that says so.
 
 `--json FILE` keeps every number, line and finding, the same bytes for the
 same map (the seconds are only on mapcheck's own output line). Heights in it
@@ -408,7 +450,19 @@ attackers' and the defenders' running time to that end (`[attackers,
 defenders]`, -1 for none); in `start_areas` and `cross_front` `a` is the
 attackers' end, in a plant zone's `longest` `a` is the viewer and `b` the
 planter. `points` gives the eyes and body points, `limits` the thresholds,
-`cost` the counts of pairs, traces, runs and `Pmove` commands.
+`cost` the counts of pairs, traces, runs and `Pmove` commands. In S&D,
+`watches` gives its thresholds (`lead_ms` and its parts, `near`, `far`, the
+stretch's `stretch_ms`, `stretch_share` and `stretch_min`, `way_round_ms`)
+and counts; `routes`, for each side and destination (`A`, `B`, `A>B`,
+`B>A`), its routes and points, the spots that watch them with a head glitch
+and those that would but stand in their way (`candidate_spots`, and the
+latest of them after the route's end); `head_glitch`, every area (`team`
+the watcher's side, `at` its best spot and `stance`, `spot_list`, the
+stretch's `first` and `last` with `watched` of its `points`, `lead_ms`, both
+sides' times, `dist`, `way_round_ms`, what each sees of the other, and the
+`marker` that makes it intended, or null); and `power`, each power position
+with its `score` (the sum of the hidden shares), `watched` of its `of`
+points and `hidden_share`.
 
 ## In the menu, and into the game
 
@@ -467,8 +521,11 @@ overwrite a map edited in Radiant, unless you pass `--force`.
   and passing the tower's corners and the 64-high crates (ERROR); the start
   areas see each other; both plant zones are watched from afar, from the
   attackers' starts, over the 48-high walls in front of the sites (a
-  crouched planter's box is 50 tall); and a jump off the tower's roof lands
-  on three 64-high crates beside it (two toward A, one toward B). In your
+  crouched planter's box is 50 tall); a jump off the tower's roof lands
+  on three 64-high crates beside it (two toward A, one toward B); and a
+  defender at (396 972), by the defenders' starts, watches the attackers'
+  way to B up the east lane, 965 away, while they see only the top of his
+  head (a head-glitch watch). In your
   copy, the tower 64 units wider each way (x -192 to 192) closes every spawn
   line; the warnings need more work.
 - `peace_sd_kilnyard` ("Kilnyard"): a full-size S&D map (4064 square) in
@@ -509,7 +566,8 @@ movement graph is `check/navgraph.c` and the audit `check/audit.c`, which
 `mapcheck.c` includes; the
 checker is built with optimisation (`-O2`, `/O2`) because the graph runs the
 real `Pmove` millions of times. `MAPCHECK_NAV_DEBUG=1` prints every command
-of every route's replay.
+of every route's replay; `MAPCHECK_WATCH_DEBUG=1` prints every spot that
+would be a head-glitch watch but stands in the runners' way.
 q3map2 leaves lights, func_groups and misc_models out of the BSP, so BSP
 numbers run lower.
 

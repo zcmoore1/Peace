@@ -329,6 +329,7 @@ SNDDOC = "dev/SEARCH_AND_DESTROY.md"
 NAV = "mapping/check/navgraph.c"
 AUDIT = "mapping/check/audit.c"
 MAPCHECK = "mapping/check/mapcheck.c"
+M40 = "code/game/bg_m40a3_data.h"
 
 
 def num(rel, name):
@@ -360,6 +361,8 @@ def metrics():
         aud_share=num(AUDIT, "AUD_WATCH_SHARE"), aud_short=num(AUDIT, "AUD_SHORTCUT_MS"),
         aud_mark=num(AUDIT, "AUD_PERCH_MARK"), aud_mark_z=num(AUDIT, "AUD_PERCH_MARK_Z"),
         aud_early=num(AUDIT, "AUD_EARLY"), aud_strafe=num(AUDIT, "AUD_STRAFE_DEG"),
+        aud_stretch=num(AUDIT, "AUD_STRETCH_MS"), aud_stretch_share=num(AUDIT, "AUD_STRETCH_SHARE"),
+        aud_stretch_min=num(AUDIT, "AUD_STRETCH_MIN"), aud_aim=num(M40, "M40_ADS_IN_MS"),
         mc_msec=num(MAPCHECK, "MC_MSEC"),
         ladder_reach=num(BG, "BG_LADDER_REACH"), ladder_speed=num(BG, "BG_LADDER_SPEED"),
         ladder_nz=V(PMOVE, r"fabs\(\s*trace\.plane\.normal\[2\]\s*\)\s*<\s*([0-9.]+)f"),
@@ -1015,7 +1018,10 @@ def build(m):
                "Perch marker: an info_null with a targetname perch_<label> standing on a cover top, a ledge or a "
                "roof marks the perch the S&D audit finds there as intended: a landing on that floor is then listed, "
                "not warned about (where the checker's grid has no spot for the marker's floor or the landing's, one "
-               "within %g units of the landing and %g in height)." % (m["aud_mark"], m["aud_mark_z"])]))
+               "within %g units of the landing and %g in height)." % (m["aud_mark"], m["aud_mark_z"]),
+               "Watch marker: an info_null with a targetname watch_<label> on the floor of a head-glitch watch "
+               "the S&D audit finds (one of the area's spots, or a spot next to one on the same floor) marks that "
+               "watch as intended: it is then listed, not warned about."]))
     C.append(EClass(
         "info_notnull", "point", "0 0.5 0", status="stock", box="-4 -4 -4 4 4 4",
         text="A point the game keeps, for entities that aim at it (%s). Same as target_position." % R(MISC, r"^void SP_info_notnull"),
@@ -1511,12 +1517,26 @@ def guide_html(m, classes):
              "graph's way there a shortcut (warning), and out of the play space or on top of the sky an escape "
              "(<b>error</b>). Perches are found only from where the search jumps (the reached floor): one reached "
              "only from another perch is not.</li>\n"
-             "<li><b>Picture</b>: <code>&lt;map&gt;_audit.png</code> beside the BSP, north up, the lines and "
-             "landings drawn over the floor.</li>\n</ul>\n"
+             "<li><b>Head-glitch watches</b>: a warning for a spot from which a player, standing or crouched, sees "
+             "the other side below the eye on their way to a site (each start's best way to each plant zone, and "
+             "both rotations) while they see only his head (his top or eye, and something of it): %g%% or more "
+             "(and %d) of the spots of %.1f s of one route, %g to under %g away, his side there sooner by a stop from "
+             "a run, the slowest raise out of a sprint and the M300's aim-in (%d ms), running and sprinting, and out "
+             "of their way (they get to his spot %.1f s or more after the end of that route). One finding for each "
+             "area of such spots on one floor and each destination; an <code>info_null</code> "
+             "<code>watch_&lt;label&gt;</code> on the area's floor marks it intended. Screen the line (a wall, or "
+             "<code>common/weapclip</code>; <code>common/clip</code> lets bullets through) or lower the cover to show "
+             "his chest.</li>\n"
+             "<li><b>Power positions</b> (listed): for each side and each of the other side's destinations, the "
+             "spot that watches the most of its route while showing them the least of himself, from his top to his "
+             "knee, standing or crouched.</li>\n"
+             "<li><b>Picture</b>: <code>&lt;map&gt;_audit.png</code> beside the BSP, north up, the lines, watches, "
+             "power positions and landings drawn over the floor.</li>\n</ul>\n"
              % (m["eye_stand"], m["eye_crouch"], m["eye_prone"], m["stand"], m["crouch"],
                 R(AUDIT, r"^static void NavAudit\("), m["aud_start"] / 1000.0, m["aud_info"] / 1000.0, m["aud_far"],
                 m["aud_share"] * 100, m["aud_plant"], m["aud_long"], m["aud_coarse"], m["aud_early"], m["aud_strafe"],
-                m["aud_short"] / 1000.0))
+                m["aud_short"] / 1000.0, m["aud_stretch_share"] * 100, m["aud_stretch_min"], m["aud_stretch"] / 1000.0,
+                m["speed"], m["aud_long"], m["aud_aim"], m["aud_short"] / 1000.0))
 
     p.append("<h2>Checks</h2>\n<p>The Build menu runs <code>mapping/tools/peacemap.py</code>:</p>\n<ul>\n"
              "<li><b>Compile</b>: BSP only (fast, finds leaks), quick, or final.</li>\n"

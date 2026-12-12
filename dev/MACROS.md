@@ -9,7 +9,8 @@ on the order of `PM_Weapon`.
 The lines below are played through the real client, selection, `Pmove` and use
 step by the tests, and each lands on the command the game's own tables give
 for its trick. A frame either side of it is a whole drop. Nothing in the game
-names a bind or a trick.
+names a bind or a trick. In the game itself a line lands most times, not every
+time, as in MW2: "How often a line lands" below.
 
 ## Using them
 
@@ -243,8 +244,12 @@ What it does and does not show:
 
 - Every frame is the frame rate's whole length (`fixedtime`), however slowly
   the pictures are drawn. The commands are still the real client's: their
-  times follow its clock, which the drift correction moves a millisecond or
-  two at a snapshot, so a command is 16 to 18ms where the tests' are all 17.
+  times follow its clock, which the drift correction (`CL_DriftTimeDelta`)
+  moves a millisecond at a snapshot, so two commands in three are 17ms and
+  the third 16, 17 or 18, where the tests' are all 17 (next section).
+- Every run starts at the same place in the clock's drift. `--lead` moves it:
+  ten runs later is five frames later, and ten such steps cover the drift's
+  whole 50 frames at 57 a second.
 - A screenshot asked for at the start of a frame is read before that frame is
   drawn, so it is the frame before: the tool names each picture for the
   command it shows. That holds for a GL that copies on a swap, as Mesa's
@@ -255,6 +260,60 @@ What it does and does not show:
   it refuses to put inside the repository. The HUD is off (`--hud`): its
   fonts and icons are Quake 3's too.
 - It is a way to look, not a test: nothing in CI runs it.
+
+## How often a line lands
+
+A test plays a line with every command the frame's whole length. In the game
+a command is as long as the client's clock moved, and that clock drifts: MW2's
+rule (`CL_DriftTimeDelta`; MW2's 0x5a1ad0, the slow drift at 0x5a1c02-0x5a1c3c)
+moves it a millisecond toward its target at every snapshot it reads, and the
+target is the snapshot's own time against the frame it was read on.
+
+On your own host a snapshot comes every 50ms and is read on a frame. At 57 a
+second three frames are 51ms, so each snapshot is read a millisecond later
+against the server's time than the one before, until a server frame falls
+after two frames and is read 16ms sooner. The target saws down a millisecond a
+snapshot and jumps back 16 every 850ms (17 snapshots, 50 frames). The clock
+follows it down and climbs back after each jump: for about eight snapshots
+every third command is 18ms, for the nine after every third is 16. So the
+gun's clocks run up to 8ms ahead of a count of 17s, then fall back.
+
+A NAC's command is one frame wide, and the tables say where in that frame its
+note falls. The SPAS's settle with Muscle Memory is 225ms into the reload:
+thirteen 17ms commands are 221, so it is crossed 4ms into the fourteenth. Once
+the clock has gained 4ms it is crossed in the thirteenth instead, and Y, now a
+frame late, is a whole drop. Without the perk the settle is 7ms into its
+frame (449 after 442); the M300's is 11ms in with the perk (300 after 289) and
+5 without it (600 after 595).
+
+Each line played in the real game on your own host (`play_bind.py`) at ten
+places in those 50 frames, five frames apart:
+
+| line | lands |
+|---|---|
+| `spasnac`, `spasreloadnac`, `spasnaceq` | 7 of 10 |
+| `spasmaranac`, `spasnacm`, `3spasnac` | 9 of 10 |
+| `internac`, `interreloadnac`, `intermararnac` | 10 of 10 |
+| `internacm` | 7 of 10 |
+| `moninac` | 10 of 10 |
+| `spasnac125` (125 a second) | 8 of 10 |
+
+(`3spasnac` after three shots, `interreloadnac` and `intermararnac` after one,
+`moninac` after `weapalt`. At one place in ten `moninac` shows the Masterkey
+starting down for a frame before the SPAS: the client, which never has X's
+bit, predicted the swap's drop until the snapshot came.)
+
+A miss is a frame early or late, a whole drop. The clock's rule is MW2's and
+so is the frame a line counts in, so nothing in Peace is there to change: a
+line that has to land every time needs more of its frame than its numbers give
+it, which is the line's own business (its waits, or another frame rate).
+
+What was Peace's own, and is gone: until `SV_SnapshotDue` asked for a new
+server frame, a listen server sent its own client (and every LAN client) a
+snapshot at each of the host's frames, three for one server frame at 57 a
+second. The clock then moved at every frame: no command was the frame's
+length (16 or 18ms at 57 a second; 6, 7 or 9 at 125), and `spasnac125` landed
+at 2 places of 10. MW2 sends from one place, its server's frame.
 
 ## Tests
 

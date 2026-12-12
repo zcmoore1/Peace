@@ -73,6 +73,13 @@ See `dev/STANCE.md`.
 - Logging defaults to `logfile 2` (unbuffered, survives a hard crash) and
   appends, with a `===== session started` banner per run.
 - `peacedump` prints the full weapon/loadout state. `F11` = `peacedump; condump`.
+  Its `clock` line is the client's clock against its snapshots: the frame's
+  time, the last command predicted, the next snapshot and the newest one read.
+  On your own host at 57 a second the newest is 65ms ahead on the frame it is
+  read (MW2's snapshot interval and 16), up to 82 while the clock drifts back
+  after a server frame that came a frame early, and a frame's length less on
+  each frame after; a command is the frame's length, one in three a
+  millisecond off (`dev/MACROS.md`, "How often a line lands").
 - In-game: `cg_weaponDebug 1`, `g_debugMove 1`, `devmap <map>` (not `map`).
 - `cl_debugButtons 1` prints which command each X (use/reload) and RT press
   went out in. X must go out a command before RT for a fake bullet.
@@ -1399,14 +1406,31 @@ read it in a session, never commit it.
   frame regardless (0x48ff84, 0x490033). Peace's server does the same
   (`sv_onlineGame`, default 1; `SV_ClientSnapshotMsec`,
   `SV_SnapshotEveryFrame`, `SV_SnapshotDue`; a bot or the dummy, sent
-  nothing, keeps every frame); `snaps` has no say. Online,
+  nothing, keeps every frame); `snaps` has no say. One a server frame is
+  also the most: MW2 sends from one place, its server thread's frame
+  (0x627257 moves the server's time on 50, 0x62726d runs the game frame,
+  0x62727a -> 0x626d59 -> 0x4517b0 sends). A listen server's `SV_Frame`, and
+  `SV_SendClientMessages` in it, runs at every frame of the host, so
+  `SV_SnapshotDue` answers a loopback or LAN client only once the server's
+  time has moved since its last snapshot. A second snapshot of one server
+  frame is not harmless: the client's clock drifts at every snapshot it reads
+  (`CL_DriftTimeDelta`), so the host's moved at every frame, no command was
+  the frame's length (16 or 18ms at 57 a second, never 17) and the clock
+  sat 16ms nearer the newest snapshot than MW2's base (49ms behind it as it
+  was read, where MW2's interval and 16 are 65), every own-host window that
+  much narrower. Online,
   half the snapshots make the base older and every window wider, which is
   most of why MW2 felt easier there, though X must now be held across one of
   them to be seen at all; your own host and LAN are unchanged.
   `sv_lanForceRate 0` treats a LAN client (127.0.0.1 included) as an internet
-  one. Never honour `snaps` again or move this into Pmove, the use/reload bit
-  or the clocks; `replay_test.c` checks the rule and the fake reload harness
-  models it for every ping row (`dev/FAKE_RELOAD.md`).
+  one. Never honour `snaps` again, never send one client two snapshots of one
+  server frame, and never move this into Pmove, the use/reload bit
+  or the clocks; `replay_test.c` checks the rule (asked again between two
+  server frames, nothing is due) and the fake reload harness
+  models it for every ping row (`dev/FAKE_RELOAD.md`). What is left on your
+  own host is MW2's own: its clock moves a millisecond a snapshot, so a
+  frame-counted bind lands at most places in that drift and not at all of
+  them (`dev/MACROS.md`, "How often a line lands").
 - **The gun never un-plays an action it showed (owner's rule).**
   `cg_weappicture.c` draws the viewmodel from its own run of the client's
   commands through the real `Pmove` once prediction is corrected away from a

@@ -520,6 +520,13 @@ static void CG_PeaceDump_f( void ) {
 	CG_Printf( "aim      clock %.3f   speed x%.2f\n", cg.adsFrac, BG_AdsSpeedScale( ps ) );
 	CG_Printf( "replay   %i   viewer %i   camera %i   snapshot %i\n",
 		!!CG_Killcam_Active(), cg.clientNum, ps->clientNum, cg.snap ? cg.snap->serverTime : 0 );
+	// The client's clock against its snapshots: the frame's time, the last
+	// command predicted, the snapshot after the one drawn from and the newest
+	// one read. MW2's clock sits a snapshot interval and 16ms behind the newest
+	// as it is read (CL_DriftTimeDelta), a frame or two less by the next.
+	CG_Printf( "clock    time %i   command %i   next %i   latest %i\n",
+		cg.time, ps->commandTime, cg.nextSnap ? cg.nextSnap->serverTime : 0,
+		cg.latestSnapshotTime );
 	CG_Printf( "position %.1f %.1f %.1f   ground %i   health %i\n",
 		ps->origin[0], ps->origin[1], ps->origin[2], ps->groundEntityNum,
 		ps->stats[STAT_HEALTH] );

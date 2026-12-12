@@ -843,13 +843,26 @@ qboolean SV_SnapshotEveryFrame( const client_t *client ) {
 =======================
 SV_SnapshotDue
 
-Whether a client's snapshot interval has run out on this server frame. Any
-other client than loopback or LAN waits it out (and its rate, below).
+Whether a client is due a snapshot now. A loopback or LAN client is due one
+for every server frame and no more: MW2 sends its snapshots from one place,
+the server thread's frame, straight after the game frame that moved the
+server's time on (0x627257 adds 50 to it, 0x62726d runs the game frame,
+0x62727a -> 0x626d59 -> 0x4517b0 sends). A listen server's SV_Frame runs
+every client frame, and so does SV_SendClientMessages, so between two game
+frames the server's time has not moved and nothing is due: a snapshot there
+would be a second one for the same server frame, and the host's clock, which
+drifts on every snapshot it reads (CL_DriftTimeDelta), would be pushed about
+every client frame. Any other client waits out its interval (and its rate,
+below).
 =======================
 */
 qboolean SV_SnapshotDue( const client_t *client ) {
-	return SV_SnapshotEveryFrame( client ) ||
-		svs.time - client->lastSnapshotTime >= client->snapshotMsec * com_timescale->value;
+	int		since = svs.time - client->lastSnapshotTime;
+
+	if ( SV_SnapshotEveryFrame( client ) ) {
+		return since > 0;
+	}
+	return since >= client->snapshotMsec * com_timescale->value;
 }
 
 /*

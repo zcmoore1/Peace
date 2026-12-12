@@ -214,8 +214,14 @@ static void TestSnapshotRate(void) {
     if(last>=0) CHECK(t-last==(kind<2 ? frames[f] : ((online ? 100 : 50)+frames[f]-1)/frames[f]*frames[f]));
     last=c.lastSnapshotTime=t; sent++;
    }
+   /* A listen server's SV_Frame, and so SV_SendClientMessages, runs every
+      client frame: until the server's time moves again nothing more is due,
+      to the host's own client either (MW2 sends from its server frame only) */
+   CHECK(!SV_SnapshotDue(&c)); CHECK(!SV_SnapshotDue(&c));
   }
   CHECK(sent>1);
+  /* a client whose last snapshot time was reset is sent one at once */
+  c.lastSnapshotTime=0; CHECK(SV_SnapshotDue(&c));
  }
  /* a bot is sent nothing; its AI reads a snapshot built every frame */
  memset(&c,0,sizeof(c)); c.netchan.remoteAddress.type=NA_BOT; onlineGame.integer=1;

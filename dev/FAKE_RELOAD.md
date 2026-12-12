@@ -680,7 +680,23 @@ about half, wherever it is let go. For real ping and the online rate against
 your own server, connect through `127.0.0.1` or a LAN address rather than
 `localhost` (the loopback ignores `cl_packetdelay`/`sv_packetdelay`), set
 `sv_lanForceRate 0` so that address counts as an internet one, and set the
-delays (cheats; the dev autoexec sets `sv_cheats 1`).
+delays (cheats; the dev autoexec sets `sv_cheats 1`). Each delay is rounded up
+to a frame of the side that sends, because the queue is emptied once a
+`Com_Frame` (`NET_FlushPacketQueue`): a dedicated server's frame is the
+server's 50ms, so any `sv_packetdelay` from 1 to 49 holds a snapshot 50ms, and
+a client at 57 a second holds `cl_packetdelay 40` for 51.
+
+Played that way in the built game (a dedicated server and a client over UDP on
+one machine, in real time at 57 a second, `cl_maxpackets 30`): a snapshot
+every 100ms and the clock 111 to 128ms behind each as it is read, 118 on
+average, where the interval and 16 are 116; with `sv_onlineGame 0` a snapshot
+every 50ms and the clock 65 to 82 behind (70). With those two delays, about
+100ms in all, the fake bullet was 12, 9, 4, 2 and 0 of 12 with the trigger
+119, 153, 187, 221 and 255ms after X, the presses spread over the snapshot
+interval; the model's 100ms row at 17ms frames
+(`FAKERELOAD_BULLETS=1 FAKERELOAD_CLFRAME=17 FAKERELOAD_MAXPACKETS=30`) gives
+100, 79, 45, 11 and 0%. Real time is not repeatable to the millisecond, so
+this is a measurement and not a test.
 
 ## The cost to ordinary play (as in MW2)
 

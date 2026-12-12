@@ -176,16 +176,26 @@ def read_states(log):
             m = re.match(r'ladder\s+attached (\d)', line)
             if m:
                 s['ladder'] = int(m.group(1))
+            m = re.match(r'clock\s+time (-?\d+)\s+command (-?\d+)\s+next (-?\d+)\s+latest (-?\d+)', line)
+            if m:
+                s['time'], s['command'], s['latest'] = int(m.group(1)), int(m.group(2)), int(m.group(4))
     return states
 
 
-def state_line(frame, s):
+def state_line(frame, s, before=None):
     who = 'before  ' if frame == 0 else 'cmd %3d ' % (frame - 1)
     gun = WEAPONS.get(s.get('weapon'), str(s.get('weapon')))
-    return '%s %-9s %-11s wTime %5s  sprint %s  aim %s  selected %-9s mag %s/%s  action %s%s' % (
+    line = '%s %-9s %-11s wTime %5s  sprint %s  aim %s  selected %-9s mag %s/%s  action %s%s' % (
         who, gun, s.get('state'), s.get('wTime'), s.get('sprint'), s.get('ads'),
         WEAPONS.get(s.get('selection'), str(s.get('selection'))), s.get('mag'), s.get('reserve'),
         s.get('action'), '  on a ladder' if s.get('ladder') else '')
+    # the command's length, and how far the client's clock is behind the
+    # newest snapshot it has read (the dump's clock line)
+    if 'command' in s and before is not None and 'command' in before:
+        line += '  %2dms' % (s['command'] - before['command'])
+    if 'time' in s:
+        line += '  clock %d behind' % (s['latest'] - s['time'])
+    return line
 
 
 def main():
@@ -286,7 +296,7 @@ def main():
     for frame in sorted(states):
         s = states[frame]
         key = tuple(s.get(k) for k in ('weapon', 'state', 'sprint', 'ads', 'selection', 'mag', 'reserve', 'action', 'ladder'))
-        lines.append((state_line(frame, s), key != last))
+        lines.append((state_line(frame, s, states.get(frame - 1)), key != last))
         last = key
     with open(os.path.join(out, 'states.txt'), 'w') as f:
         f.write('\n'.join(l for l, _ in lines) + '\n')

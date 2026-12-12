@@ -625,6 +625,22 @@ success-rate edges are swept over snapshot phase with a packet every frame
 frame whatever it is set to, as ioquake3's loopback does.
 `FAKERELOAD_CLOCK=1` prints the clock frame by frame.
 
+The game itself is held to this model by `dev/tests/run-realgame.sh`, which
+plays lines in the built client on its own listen server
+(`dev/tests/realgame_test.py`, `dev/tools/play_bind.py`). At 57 frames a
+second the model's own-host fake bullet (`FAKERELOAD_BULLETS=1
+FAKERELOAD_CLFRAME=17`) is 100, 100, 80, 46 and 12% with the trigger 17, 34,
+51, 68 and 85ms after X; the real game, at ten places in the clock's drift,
+gives 10, 10, 8, 5 and 1 of 10, and the public zoomload line 10 of 10. That
+agreement is the snapshot rule's: until `SV_SnapshotDue` asked for a new
+server frame, a listen server sent its own client a snapshot at every one of
+its frames (three of one server frame at 57 a second). The client's clock,
+which drifts at every snapshot it reads, then sat a frame nearer the newest
+snapshot (49ms behind it as it was read, where MW2's interval and 16 are 65)
+and the real game's fake bullet was a frame tighter than the model's: 10, 8,
+5, 1 and 0 of 10. MW2 sends from its server's frame only (0x62727a ->
+0x626d59 -> 0x4517b0).
+
 ### Online: why it feels easier (MW2's snapshot rate)
 
 Even with the held frame, the own-host windows are this tight, as on an MW2

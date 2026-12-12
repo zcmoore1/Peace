@@ -27,6 +27,7 @@ on:
       - 'assets/source/m40a3/**'
       - 'assets/source/m16/**'
       - 'dev/tests/**'
+      - 'dev/tools/play_bind.py'
       - 'dev/tools/build_sight_assets.js'
       - 'dev/tools/build_ladder_map.py'
       - 'dev/tools/build_snd_assets.py'
@@ -123,6 +124,14 @@ jobs:
             run: |
               cmake -S . -B out/ci -DBUILD_CLIENT=OFF -DBUILD_SERVER=OFF -DBUILD_RENDERER_GL1=OFF -DBUILD_RENDERER_GL2=OFF -DBUILD_GAME_LIBRARIES=ON -DBUILD_GAME_QVMS=ON
               cmake --build out/ci --parallel 4
+          # The whole game, played with no screen on its own listen server: what
+          # no other check has (the server's frame, the loopback, the host's
+          # snapshots and the client's clock on them).
+          - name: the real game with no screen
+            run: |
+              sudo apt-get update
+              sudo apt-get install -y xvfb xauth libsdl2-dev libgl1 libglx-mesa0 libgl1-mesa-dri
+              sh dev/tests/run-realgame.sh
     steps:
       - uses: actions/checkout@v4
       - name: ${{ matrix.name }}

@@ -2538,6 +2538,27 @@ jump-off with the crouch held). `event_ring_test.c` checks the stance events'
 routing and the hint's arming, `view_test.c` the eye over every command of a
 stance change, and `player_model_test.c` the prone placeholder's pose.
 
+`dev/tests/run-realgame.sh` is the one test of the whole game: it builds the
+client and `realgame_test.py` plays lines in it with no screen
+(`dev/tools/play_bind.py`: xvfb and Mesa's software GL, every frame the frame
+rate's whole length, so the same build gives the same commands on any
+machine), on its own listen server, and reads the game's `peacedump` of every
+command. It is there for what only the whole game has, the listen server's
+frame, the loopback, the host's snapshots and the client's clock on them, and
+holds them to MW2's: at 57, 85 and 125 a second a command is the frame's
+length give or take the drift's millisecond and most are exactly it, each new
+snapshot is the next server frame, and the clock is a snapshot interval and
+16ms behind it on the frame it is read (a listen server that sends its host
+a snapshot at every one of its frames fails there: no command is the frame's
+length, and the clock is a frame nearer the snapshot); `internac` is the
+instant swap at five places in the clock's drift; the trigger a frame after X
+is a shot only the client fires and six frames after X nobody's, the server
+reloading and firing nothing either way; the public zoomload line is a reload
+only the client plays, the rifle aimed after it; and `shotroll` reaches the
+NAC, the sprint in the raise, Y's holster and READY on Y's way back. Linux
+only (xvfb, SDL2's headers, Mesa); `REALGAME_ENGINE` names a client already
+built.
+
 `run-bullets`, `run-kick`, `run-silentshot`, `run-view`, `run-stanceinput`,
 `run-stancecgame`, `run-stanceflow` and `run-iqmpose` have no `.cmd`. They link
 whole game, cgame and client files and rely on GNU ld's `--gc-sections` to

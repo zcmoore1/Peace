@@ -221,7 +221,9 @@ python3 dev/tools/play_bind.py --engine <build dir>/Release/ioquake3 \
 ```
 
 It prints the weapon state each command left where it changes (`--all` for
-every command; all of them are in `states.txt`), and writes `frames/before.jpg`
+every command; all of them are in `states.txt`), with the command's length and
+how far the client's clock is behind the newest snapshot it has read (the
+dump's `clock` line), and writes `frames/before.jpg`
 and `frames/cmd000.jpg` on, each named for the command it shows, the game's
 log and, with `--gif N`, the frames N times slower. `shotroll` gives:
 
@@ -259,7 +261,10 @@ What it does and does not show:
   (a one-triangle player) into its own scratch homepath, under `--out`, which
   it refuses to put inside the repository. The HUD is off (`--hud`): its
   fonts and icons are Quake 3's too.
-- It is a way to look, not a test: nothing in CI runs it.
+- It is a way to look. The test that uses it is `dev/tests/run-realgame.sh`
+  (`realgame_test.py`): the host's clock, a NAC with room in its frame, the
+  fake shot, the zoomload line and the roll's line, played in the built
+  client and read from its dumps.
 
 ## How often a line lands
 
@@ -307,6 +312,16 @@ A miss is a frame early or late, a whole drop. The clock's rule is MW2's and
 so is the frame a line counts in, so nothing in Peace is there to change: a
 line that has to land every time needs more of its frame than its numbers give
 it, which is the line's own business (its waits, or another frame rate).
+
+Where the frame's length divides the server's 50ms nothing drifts. At
+`com_maxfps 100` every command in the real game is 10ms and the clock stays
+66ms behind each new snapshot: a SPAS NAC counted for it
+(`+attack;-attack;+usereload;-usereload;wait 91;weapnext`, the settle 449ms
+into the reload and so 45 commands after its first) lands wherever in the
+server's frame it is pressed. Peace's default 85 (11ms) drifts as 57 does, four
+commands in five the frame's length. The lines that turn on a snapshot, the
+fake shot and the zoomload, depend on where in the server's frame they are
+pressed at any rate.
 
 What was Peace's own, and is gone: until `SV_SnapshotDue` asked for a new
 server frame, a listen server sent its own client (and every LAN client) a

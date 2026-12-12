@@ -24,7 +24,7 @@ typedef struct {
 	classRow_t rows[CLASS_ROWS], edit, back;
 	classRow_t editSlot[BG_CUSTOM_CLASS_COUNT];
 	bg_class_t classes[CLASS_ROWS];
-	int choice;
+	int choice, deadweightTicket;
 	char status[80];
 } classSelect_t;
 
@@ -258,8 +258,8 @@ static void UI_ClassSelectRefresh( void ) {
 	int i, selected = UI_ClassSelected();
 	for ( i = 0; i < CLASS_ROWS; i++ ) {
 		Q_strncpyz(classSelect.rows[i].title, classSelect.classes[i].name, sizeof(classSelect.rows[i].title));
-		classSelect.rows[i].selected = i == selected;
-		Q_strncpyz(classSelect.rows[i].tag, i == selected ? "EQ" : "", sizeof(classSelect.rows[i].tag));
+		classSelect.rows[i].selected = !classSelect.deadweightTicket && i == selected;
+		Q_strncpyz(classSelect.rows[i].tag, classSelect.rows[i].selected ? "EQ" : "", sizeof(classSelect.rows[i].tag));
 	}
 	if ( classSelect.choice < BG_ClassCount() ) classSelect.edit.generic.flags |= QMF_GRAYED;
 	else classSelect.edit.generic.flags &= ~QMF_GRAYED;
@@ -269,16 +269,18 @@ static void UI_ClassSelectDraw( void ) {
 	const bg_class_t *loadout = &classSelect.classes[classSelect.choice];
 	char line[80];
 	int i;
-	UI_ClassBackdrop("CHANGE CLASS", "Choose a class for your next spawn or S&D round.");
+	if (classSelect.deadweightTicket)
+		UI_ClassBackdrop("DEADWEIGHT", "Choose a loadout for this life.");
+	else UI_ClassBackdrop("CHANGE CLASS", "Choose a class for your next spawn or S&D round.");
 	UI_DrawString(28, 96, "CUSTOM CLASSES", UI_SMALLFONT, classMuted);
 	UI_DrawString(28, 274, "PRESET CLASSES", UI_SMALLFONT, classMuted);
 	UI_FillRect(304, 116, 308, 286, classPanel);
 	UI_DrawString(320, 130, loadout->name, UI_SMALLFONT, classAccent);
-	UI_DrawString(320, 154, classSelect.choice == UI_ClassSelected() ? "EQUIPPED FOR NEXT SPAWN" : "A / ENTER TO EQUIP", UI_SMALLFONT, classMuted);
+	UI_DrawString(320, 154, classSelect.deadweightTicket ? "A / ENTER TO CHANGE LOADOUT" : classSelect.choice == UI_ClassSelected() ? "EQUIPPED FOR NEXT SPAWN" : "A / ENTER TO EQUIP", UI_SMALLFONT, classMuted);
 	UI_DrawString(320, 188, "PRIMARY", UI_SMALLFONT, classMuted);
 	UI_DrawString(320, 208, BG_ClassWeaponName(loadout->slot[0]), UI_SMALLFONT, color_white);
 	UI_DrawString(320, 236, "SECONDARY", UI_SMALLFONT, classMuted);
-	UI_DrawString(320, 256, BG_ClassWeaponName(loadout->slot[1]), UI_SMALLFONT, color_white);
+	UI_DrawString(320, 256, BG_ClassWeaponName(BG_ClassSlotWeapon(loadout, SLOT_SECONDARY)), UI_SMALLFONT, color_white);
 	Com_sprintf(line, sizeof(line), "%s x%i / %s x%i", loadout->lethal == WP_SEMTEX ? "Semtex" : loadout->lethal == WP_THROWING_KNIFE ? "Knife" : loadout->lethal == WP_TACTICAL_INSERTION ? "Insertion" : loadout->lethal ? "Frag" : "None", loadout->lethalCount, loadout->tactical ? "Flash" : "None", loadout->tacticalCount);
 	UI_DrawString(320, 290, line, UI_SMALLFONT, color_white);
 	for ( i = 0; i < BG_PERK_SLOTS; i++ ) {
@@ -286,7 +288,7 @@ static void UI_ClassSelectDraw( void ) {
 		UI_DrawString(320, 322 + i * 22, line, UI_SMALLFONT, classMuted);
 	}
 	Menu_Draw(&classSelect.menu);
-	UI_ClassFooter(classSelect.status[0] ? classSelect.status :
+	UI_ClassFooter(classSelect.deadweightTicket ? "A / Enter: choose    B / Esc: put away bag" : classSelect.status[0] ? classSelect.status :
 		classSelect.choice < BG_ClassCount() ? "Presets are fixed. Choose a custom class to edit." : "A / Enter: equip    X / E: edit    B / Esc: back");
 }
 
@@ -309,7 +311,12 @@ static void UI_ClassSelectEvent( void *ptr, int event ) {
 		UI_ClassSelectRefresh();
 	}
 	if ( event != QM_ACTIVATED ) return;
-	if ( item->id == CLASS_BACK ) { UI_PopMenu(); return; }
+	if ( item->id == CLASS_BACK ) {
+		if (classSelect.deadweightTicket)
+			trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i back\n", classSelect.deadweightTicket));
+		UI_PopMenu();
+		return;
+	}
 	if ( item->id == CLASS_EDIT ) {
 		if ( classSelect.choice >= BG_ClassCount() ) UI_CreateClassMenu(classSelect.choice - BG_ClassCount());
 		return;
@@ -317,6 +324,11 @@ static void UI_ClassSelectEvent( void *ptr, int event ) {
 	if ( item->id < 0 || item->id >= CLASS_ROWS ) return;
 	classSelect.choice = item->id;
 	if ( !BG_SerializeClass(&classSelect.classes[item->id], text, sizeof(text)) ) return;
+	if (classSelect.deadweightTicket) {
+		trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i \"%s\"\n", classSelect.deadweightTicket, text));
+		UI_ForceMenuOff();
+		return;
+	}
 	trap_Cvar_Set("peace_loadout", text);
 	trap_Cvar_SetValue("peace_classSelected", item->id);
 	UI_ClassSelectRefresh();
@@ -326,7 +338,11 @@ static void UI_ClassSelectEvent( void *ptr, int event ) {
 
 static sfxHandle_t UI_ClassSelectKey( int key ) {
 	sfxHandle_t sound;
-	if ( key == 'e' || key == 'E' || key == K_PAD0_X ) {
+	if (classSelect.deadweightTicket && (key == K_ESCAPE || key == K_MOUSE2 || key == K_PAD0_B)) {
+		UI_ClassSelectEvent(&classSelect.back, QM_ACTIVATED);
+		return menu_out_sound;
+	}
+	if (!classSelect.deadweightTicket && (key == 'e' || key == 'E' || key == K_PAD0_X)) {
 		UI_ClassSelectEvent(&classSelect.edit, QM_ACTIVATED);
 		return menu_move_sound;
 	}
@@ -339,29 +355,39 @@ static sfxHandle_t UI_ClassSelectKey( int key ) {
 	return sound;
 }
 
-void UI_ClassesMenu( void ) {
+static void UI_OpenClassList(int ticket) {
 	int i, index;
 	UI_ClassCvars();
 	memset(&classSelect, 0, sizeof(classSelect));
+	classSelect.deadweightTicket = ticket;
 	UI_ReadClasses();
 	classSelect.choice = UI_ClassSelected();
-	classSelect.menu.fullscreen = qtrue;
+	// A live picker must keep cgame consuming snapshots and death/round-end commands.
+	classSelect.menu.fullscreen = ticket == 0;
 	classSelect.menu.wrapAround = qtrue;
 	classSelect.menu.draw = UI_ClassSelectDraw;
 	classSelect.menu.key = UI_ClassSelectKey;
 	/* Customs first visually and in keyboard order; stored indices stay stable. */
 	for ( i = 0; i < BG_CUSTOM_CLASS_COUNT; i++ ) {
 		index = BG_ClassCount() + i;
-		UI_ClassRow(&classSelect.menu, &classSelect.rows[index], index, "", "", 28, 116 + i * 30, 188, 26, UI_ClassSelectEvent);
-		UI_ClassRow(&classSelect.menu, &classSelect.editSlot[i], CLASS_EDIT_SLOT - i, "EDIT", "", 220, 116 + i * 30, 60, 26, UI_ClassSelectEvent);
+		UI_ClassRow(&classSelect.menu, &classSelect.rows[index], index, "", "", 28, 116 + i * 30, ticket ? 252 : 188, 26, UI_ClassSelectEvent);
+		if (!ticket) UI_ClassRow(&classSelect.menu, &classSelect.editSlot[i], CLASS_EDIT_SLOT - i, "EDIT", "", 220, 116 + i * 30, 60, 26, UI_ClassSelectEvent);
 	}
 	for ( i = 0; i < BG_ClassCount(); i++ )
 		UI_ClassRow(&classSelect.menu, &classSelect.rows[i], i, "", "", 28, 296 + i * 27, 252, 25, UI_ClassSelectEvent);
-	UI_ClassRow(&classSelect.menu, &classSelect.edit, CLASS_EDIT, "EDIT LOADOUT", "", 28, 414, 252, 30, UI_ClassSelectEvent);
+	if (!ticket) UI_ClassRow(&classSelect.menu, &classSelect.edit, CLASS_EDIT, "EDIT LOADOUT", "", 28, 414, 252, 30, UI_ClassSelectEvent);
 	UI_ClassRow(&classSelect.menu, &classSelect.back, CLASS_BACK, "BACK", "", 304, 414, 308, 30, UI_ClassSelectEvent);
 	UI_PushMenu(&classSelect.menu);
 	Menu_SetCursorToItem(&classSelect.menu, &classSelect.rows[UI_ClassSelected()]);
 	UI_ClassSelectRefresh();
+}
+
+void UI_ClassesMenu(void) { UI_OpenClassList(0); }
+
+void UI_DeadweightMenu(int ticket) {
+	if (ticket > 0) UI_OpenClassList(ticket);
+	else if (uis.activemenu == &classSelect.menu && classSelect.deadweightTicket)
+		UI_ForceMenuOff();
 }
 
 static int UI_ClassAttachmentLimit( void ) {
@@ -393,7 +419,16 @@ static void UI_ClassEditRefresh( void ) {
 	int i;
 	Q_strncpyz(classEdit.name.title, classEdit.draft.name, sizeof(classEdit.name.title));
 	for ( i = 0; i < SLOT_COUNT; i++ ) {
-		Q_strncpyz(classEdit.gun[i].title, BG_ClassWeaponName(classEdit.draft.slot[i]), sizeof(classEdit.gun[i].title));
+		int weapon = BG_ClassSlotWeapon(&classEdit.draft, i);
+		Q_strncpyz(classEdit.gun[i].title, BG_ClassWeaponName(weapon), sizeof(classEdit.gun[i].title));
+		classEdit.gun[i].generic.flags &= ~QMF_GRAYED;
+		classEdit.attachment[i].generic.flags &= ~QMF_GRAYED;
+		if (weapon == WP_DEADWEIGHT) {
+			classEdit.gun[i].generic.flags |= QMF_GRAYED;
+			classEdit.attachment[i].generic.flags |= QMF_GRAYED;
+			Q_strncpyz(classEdit.attachment[i].title, "Perk equipment", sizeof(classEdit.attachment[i].title));
+			continue;
+		}
 		if ( !BG_WeaponAttachmentMask(classEdit.draft.slot[i]) )
 			Q_strncpyz(classEdit.attachment[i].title, "Integral scope", sizeof(classEdit.attachment[i].title));
 		else Com_sprintf(classEdit.attachment[i].title, sizeof(classEdit.attachment[i].title), "Attachments %i/%i", BG_AttachmentCount(classEdit.draft.attachments[i]), UI_ClassAttachmentLimit());
@@ -558,9 +593,10 @@ static void UI_ClassPageInit( classPage_t *page, int kind, int slot,
 static classRow_t *UI_ClassPageRow( classPage_t *page, int value, const char *title,
 	const char *description, qboolean selected, qboolean disabled ) {
 	classRow_t *row;
+	int spacing = page->kind == CLASS_PERKS ? 42 : 48;
 	if ( page->count >= CLASS_PAGE_ROWS ) return NULL;
 	row = &page->rows[page->count];
-	UI_ClassRow(&page->menu, row, page->count, title, "", 28, 108 + page->count * 48, 260, 42, UI_ClassPageEvent);
+	UI_ClassRow(&page->menu, row, page->count, title, "", 28, 108 + page->count * spacing, 260, spacing - 6, UI_ClassPageEvent);
 	row->value = value;
 	row->selected = selected;
 	if ( selected ) Q_strncpyz(row->tag, "SET", sizeof(row->tag));
@@ -618,7 +654,7 @@ static void UI_ClassOpenPicker( int kind, int slot, int category ) {
 		for ( i = 0; i < BG_ClassWeaponCount(); i++ ) {
 			weapon = BG_ClassWeapon(i);
 			if ( UI_ClassWeaponCategory(weapon) != category ) continue;
-			used = weapon == classEdit.draft.slot[1 - slot];
+			used = weapon == BG_ClassSlotWeapon(&classEdit.draft, 1 - slot);
 			UI_ClassPageRow(&classPicker, weapon, BG_ClassWeaponName(weapon), UI_ClassWeaponDescription(weapon), weapon == classEdit.draft.slot[slot], used);
 		}
 		Q_strncpyz(classPicker.note, "IN USE = equipped in the other slot. Pick a gun to return to your loadout.", sizeof(classPicker.note));
@@ -662,6 +698,14 @@ static void UI_ClassPageEvent( void *ptr, int event ) {
 		UI_ClassOpenPicker(CLASS_WEAPONS, page->slot, row->value);
 		return;
 	case CLASS_WEAPONS:
+		// With a bag equipped, the saved sidearm is available as a primary.
+		// Exchange both slots so removing the perk still gives a valid pair.
+		if (page->slot == SLOT_PRIMARY && row->value == classEdit.draft.slot[SLOT_SECONDARY]) {
+			mask = classEdit.draft.attachments[SLOT_SECONDARY];
+			classEdit.draft.slot[SLOT_SECONDARY] = classEdit.draft.slot[SLOT_PRIMARY];
+			classEdit.draft.attachments[SLOT_SECONDARY] = classEdit.draft.attachments[SLOT_PRIMARY];
+			classEdit.draft.attachments[SLOT_PRIMARY] = mask;
+		}
 		classEdit.draft.slot[page->slot] = row->value;
 		UI_ClassNormalizeAttachments();
 		UI_PopMenu(); /* weapon list */

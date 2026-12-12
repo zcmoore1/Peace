@@ -1083,6 +1083,25 @@ void ClientBegin( int clientNum ) {
 	CalculateRanks();
 }
 
+void G_EquipClass(gentity_t *ent, const bg_class_t *loadout) {
+	gclient_t *client = ent->client;
+	char userinfo[MAX_INFO_STRING];
+	int slot, legacySight;
+
+	trap_GetUserinfo(ent - g_entities, userinfo, sizeof(userinfo));
+	legacySight = atoi(Info_ValueForKey(userinfo, "cg_sight")) == 1 ? BG_ATTACHMENT_REDDOT : 0;
+	BG_ApplyClass(&client->ps, loadout);
+	client->knifeMax = client->ps.ammo[WP_THROWING_KNIFE];
+	client->useHold = ENTITYNUM_NONE;
+	memset(&client->activate, 0, sizeof(client->activate));
+	for (slot = 0; slot < SLOT_COUNT; slot++) {
+		if (loadout->attachments[slot] < 0)
+			client->ps.slotAttachments[slot] = legacySight &
+				BG_WeaponAttachmentMask(client->ps.stats[STAT_SLOT_PRIMARY + slot]);
+		client->ps.slotFlags[slot] = BG_GUN_FIRST_DRAW;
+	}
+}
+
 /*
 ===========
 ClientSpawn
@@ -1113,6 +1132,8 @@ void ClientSpawn(gentity_t *ent) {
 	index = ent - g_entities;
 	client = ent->client;
 	if ( G_SNDWaitForRound( ent ) ) return;
+	if (client->ps.deadweightEnd < 0 && !(client->ps.pm_flags & PMF_FOLLOW))
+		trap_SendServerCommand(index, "dwclose");
 
 	VectorClear(spawn_origin);
 
@@ -1225,27 +1246,7 @@ void ClientSpawn(gentity_t *ent) {
 
 	client->ps.clientNum = index;
 
-	// Whole loadout comes from the chosen class - two weapon slots, melee,
-	// underbarrel and equipment counts. One shared function so the server and
-	// any future loadout-change path can never disagree.
-	BG_ApplyClass( &client->ps, &client->pers.selectedLoadout );
-	// MW2's room for a knife taken back: the weapon is owned this life, and
-	// throwingknife_mp's maxAmmo (1) less what is carried.
-	client->knifeMax = client->ps.ammo[WP_THROWING_KNIFE] > 0 ? BG_ClassEquipmentCount( WP_THROWING_KNIFE ) : 0;
-	client->useHold = ENTITYNUM_NONE;
-	{
-		int attachments;
-		// The existing sight preference seeds the spawn loadout. Thereafter
-		// attachments belong to each gun, including when looted or spectated.
-		trap_GetUserinfo(index, userinfo, sizeof(userinfo));
-		attachments = atoi(Info_ValueForKey(userinfo, "cg_sight")) == 1 ? BG_ATTACHMENT_REDDOT : 0;
-		for (i = 0; i < SLOT_COUNT; i++) {
-			if ( client->pers.selectedLoadout.attachments[i] < 0 )
-				client->ps.slotAttachments[i] = attachments &
-					BG_WeaponAttachmentMask(client->ps.stats[STAT_SLOT_PRIMARY+i]);
-			client->ps.slotFlags[i] = BG_GUN_FIRST_DRAW;
-		}
-	}
+	G_EquipClass(ent, &client->pers.selectedLoadout);
 
 	// health will count down towards max_health
 	ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH] + 25;

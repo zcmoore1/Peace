@@ -1861,6 +1861,8 @@ void ClientCommand( int clientNum ) {
 		Cmd_FollowCycle_f (ent, -1);
 	else if (Q_stricmp (cmd, "team") == 0)
 		Cmd_Team_f (ent);
+	else if (!Q_stricmp(cmd, "dwselect"))
+		G_DeadweightChoice(ent);
 	else if (Q_stricmp (cmd, "class") == 0)
 		Cmd_Class_f (ent);
 	else if (Q_stricmp (cmd, "where") == 0)

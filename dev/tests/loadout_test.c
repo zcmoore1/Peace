@@ -1120,9 +1120,9 @@ static void TestTacticalInsertion(void) {
  /* appended after the throwing knife in both numberings, inside the wire's
   * 5-bit weapon and 32-bit masks; everything that classifies equipment knows it */
 #ifdef MISSIONPACK
- CHECK(WP_THROWING_KNIFE==19 && WP_TACTICAL_INSERTION==20 && WP_G19==23 && WP_NUM_WEAPONS==24);
+ CHECK(WP_THROWING_KNIFE==19 && WP_TACTICAL_INSERTION==20 && WP_G19==23 && WP_DEADWEIGHT==24 && WP_NUM_WEAPONS==25);
 #else
- CHECK(WP_THROWING_KNIFE==16 && WP_TACTICAL_INSERTION==17 && WP_G19==20 && WP_NUM_WEAPONS==21);
+ CHECK(WP_THROWING_KNIFE==16 && WP_TACTICAL_INSERTION==17 && WP_G19==20 && WP_DEADWEIGHT==21 && WP_NUM_WEAPONS==22);
 #endif
  CHECK(WP_TACTICAL_INSERTION==WP_THROWING_KNIFE+1 && WP_NUM_WEAPONS<=MAX_WEAPONS && WP_NUM_WEAPONS<=32);
  CHECK(BG_IsActionWeapon(WP_TACTICAL_INSERTION) && BG_OffhandHeldToThrow(WP_TACTICAL_INSERTION));

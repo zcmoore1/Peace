@@ -1120,7 +1120,7 @@ typedef struct {
 #define	MAX_STATS				16
 #define	MAX_PERSISTANT			16
 #define	MAX_POWERUPS			16
-#define	MAX_WEAPONS				24
+#define	MAX_WEAPONS				25
 // Shared with bg_public.h: this inventory mask has a full-width wire value.
 #define PS_STAT_WEAPONS 2
 #define PS_STAT_UNCHAMBERED 12
@@ -1148,7 +1148,7 @@ typedef struct {
 // playerState_t is a full superset of entityState_t as it is used by players,
 // so if a playerState_t is transmitted, the entityState_t can be fully derived
 // from it.
-#define PS_PERK_BITS 5
+#define PS_PERK_BITS 6
 #define PS_MOVECLASS_BITS 4	// moveClass_t (bg_public.h): MW2's nine weapon classes
 #define PS_CURSOR_HINT_BITS 3	// cursorHint_t (bg_public.h): six types
 #define PS_EYE_LEG_BITS 10	// viewHeightLerpTime: ms into a running eye leg, always below BG_PRONE_LERP_MS (400)
@@ -1213,6 +1213,7 @@ typedef struct playerState_s {
 	// notes; stowed variants of the same base gun keep independent magazines.
 	int             slotAmmo[2], slotReserve[2], slotAttachments[2], slotFlags[2];
 	int             slotAltAmmo[2], slotAltReserve[2]; // integral underbarrel's independent ammunition
+	int             deadweightEnd; // zero when inactive, negative picker token or positive server deadline
 	int             pickupTarget, pickupSerial, pickupTime, pickupSlot, pickupHeld;
 	int             cursorHintEntIndex;	// MW2's sticky use hint, written only by the server
 	int             cursorHint;	// MW2's cursorHint: what that hint is usable as now (cursorHint_t), rewritten every end-frame

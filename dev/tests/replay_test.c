@@ -84,6 +84,7 @@ static void Play(int t) {
  players[0].viewHeightLerpDown=1; players[0].viewHeightLerpTime=t%BG_PRONE_LERP_MS;
  players[0].viewheight=CROUCH_VIEWHEIGHT-(t%BG_PRONE_LERP_MS)*.0625f;
  players[0].proneDirection=t*.07f; players[0].proneTorsoPitch=-(t%45)*.5f;
+ players[0].deadweightEnd=12000;
  players[0].powerups[PW_QUAD]=15000;
  players[0].powerups[PW_REDFLAG]=INT_MAX;
  entities[1].s.pos.trBase[1]=t*.02f;
@@ -134,6 +135,7 @@ static void TestLobby(int step) {
   CHECK(expected.ps.viewheight==CROUCH_VIEWHEIGHT-((expected.serverTime-offset)%BG_PRONE_LERP_MS)*.0625f);
   CHECK(expected.ps.proneDirection==(expected.serverTime-offset)*.07f);
   CHECK(expected.ps.proneTorsoPitch==-((expected.serverTime-offset)%45)*.5f);
+  CHECK(expected.ps.deadweightEnd==12000+offset);
   CHECK(expected.ps.powerups[PW_QUAD]==15000+offset);
   CHECK(expected.ps.powerups[PW_REDFLAG]==INT_MAX);
   CHECK(expected.ps.weaponAnimTime+expected.ps.weaponTime==1000);

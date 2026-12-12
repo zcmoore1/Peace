@@ -1007,6 +1007,11 @@ void ClientThink_real( gentity_t *ent ) {
 	}
 
 	// Bomb use, the knife and reload-to-pickup have independent clocks and buttons.
+	if (client->ps.weapon == WP_DEADWEIGHT) {
+		// Release any prior interaction, including planting or defusing.
+		pm.cmd.buttons = 0;
+		ucmd = &pm.cmd;
+	}
 	usedAtOnce = G_UseThink(ent, ucmd);
 
 	// NOTE: now copy the exact origin over otherwise clients can be snapped into solid
@@ -1142,6 +1147,67 @@ void SpectatorClientEndFrame( gentity_t *ent ) {
 	}
 }
 
+static qboolean G_DeadweightAvailable(gentity_t *ent) {
+	playerState_t *ps = &ent->client->ps;
+	return ent->health > 0 && ps->pm_type == PM_NORMAL && !(ps->pm_flags & PMF_FOLLOW) &&
+		ent->client->sess.sessionTeam != TEAM_SPECTATOR && !level.intermissiontime &&
+		!level.intermissionQueued && !ClientFrozen(ent) &&
+		(g_gametype.integer != GT_SND || G_SNDCanDamage(ent)) &&
+		ps->weapon == WP_DEADWEIGHT && BG_HasPerk(ps, PERK_DEADWEIGHT);
+}
+
+static void G_DeadweightReturn(gentity_t *ent) {
+	playerState_t *ps = &ent->client->ps;
+	ps->deadweightEnd = 0;
+	BG_SelectSlot(ps, SLOT_PRIMARY);
+	ps->weapon = BG_ActiveSlotWeapon(ps);
+	BG_BeginWeaponDraw(ps);
+	trap_SendServerCommand(ent->s.number, "dwclose");
+}
+
+void G_DeadweightChoice(gentity_t *ent) {
+	gclient_t *client = ent->client;
+	char arg[BG_CLASS_STRING_SIZE];
+	if (client->ps.deadweightEnd >= 0 || trap_Argc() != 3 || !G_DeadweightAvailable(ent)) return;
+	trap_Argv(1, arg, sizeof(arg));
+	if (strcmp(arg, va("%i", -client->ps.deadweightEnd))) return;
+	trap_Argv(2, arg, sizeof(arg));
+	if (!strcmp(arg, "back")) {
+		client->ps.slotFlags[SLOT_SECONDARY] ^= BG_GUN_GENERATION;
+		G_DeadweightReturn(ent);
+		return;
+	}
+	if (!BG_ParseClass(arg, &client->deadweightLoadout)) return;
+	client->ps.deadweightEnd = level.time + DEADWEIGHT_SWAP_MSEC;
+}
+
+static void G_DeadweightThink(gentity_t *ent) {
+	gclient_t *client = ent->client;
+	playerState_t *ps = &client->ps;
+	int slot, generation[SLOT_COUNT];
+
+	// Spectators inherit the followed player's entire state every frame.
+	if (ps->pm_flags & PMF_FOLLOW) return;
+	if (!ps->deadweightEnd && ps->weapon != WP_DEADWEIGHT) return;
+	if (!G_DeadweightAvailable(ent)) {
+		if (ps->deadweightEnd) {
+			ps->deadweightEnd = 0;
+			trap_SendServerCommand(ent->s.number, "dwclose");
+		}
+		return;
+	}
+	if (!ps->deadweightEnd && ps->weaponstate == WEAPON_READY) {
+		ps->deadweightEnd = -MAX(1, level.time);
+		trap_SendServerCommand(ent->s.number, va("dwmenu %i", -ps->deadweightEnd));
+	} else if (ps->deadweightEnd > 0 && level.time >= ps->deadweightEnd) {
+		for (slot = 0; slot < SLOT_COUNT; slot++)
+			generation[slot] = (ps->slotFlags[slot] ^ BG_GUN_GENERATION) & BG_GUN_GENERATION;
+		G_EquipClass(ent, &client->deadweightLoadout);
+		for (slot = 0; slot < SLOT_COUNT; slot++) ps->slotFlags[slot] |= generation[slot];
+		G_DeadweightReturn(ent);
+	}
+}
+
 /*
 ==============
 ClientEndFrame
@@ -1153,6 +1219,7 @@ while a slow client may have multiple ClientEndFrame between ClientThink.
 */
 void ClientEndFrame( gentity_t *ent ) {
 	int			i;
+	G_DeadweightThink(ent);
 	if ( G_SNDClientEndFrame( ent ) ) return;
 
 	if ( ent->client->sess.sessionTeam == TEAM_SPECTATOR ) {

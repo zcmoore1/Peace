@@ -41,7 +41,8 @@ static const bg_perkDef_t perks[BG_PERK_COUNT] = {
 	{ "Second Nature", "Allows up to two compatible attachments per gun.", 100, 2, 100, 1.0f },
 	// MW2's Lightweight (_perkfunctions.gsc setLightWeight): moveSpeedScaler
 	// 1.07, which multiplies the class speed, so it is the walk's alone.
-	{ "Lightweight", "7% faster on the ground. Air, ladder, swim and weapon speeds unchanged.", 100, 1, 107, 1.0f }
+	{ "Lightweight", "7% faster on the ground. Air, ladder, swim and weapon speeds unchanged.", 100, 1, 107, 1.0f },
+	{ "Deadweight", "Carry a bag in place of your secondary. Draw it to change or refill your class in six seconds.", 100, 1, 100, 1.0f }
 };
 typedef char perkMaskFitsWire[(BG_PERK_COUNT - 1 <= PS_PERK_BITS) ? 1 : -1];
 
@@ -298,6 +299,15 @@ const bg_class_t *BG_Class( int index ) {
 	if ( index < 0 || index >= BG_ClassCount() ) index = 0;
 	return &bg_classes[index];
 }
+// Keep the configured secondary in the saved class so removing the perk restores it.
+int BG_ClassSlotWeapon(const bg_class_t *loadout, int slot) {
+	int i;
+	if (slot == SLOT_SECONDARY)
+		for (i = 0; i < BG_PERK_SLOTS; i++)
+			if (loadout->perk[i] == PERK_DEADWEIGHT) return WP_DEADWEIGHT;
+	return loadout->slot[slot];
+}
+
 int BG_ClassWeaponCount( void ) { return ARRAY_LEN(classWeapons); }
 int BG_ClassWeapon( int index ) {
 	if ( index < 0 || index >= BG_ClassWeaponCount() ) return WP_NONE;
@@ -305,6 +315,7 @@ int BG_ClassWeapon( int index ) {
 }
 const char *BG_ClassWeaponName( int weapon ) {
 	int i;
+	if (weapon == WP_DEADWEIGHT) return "Deadweight Bag";
 	for ( i = 0; i < BG_ClassWeaponCount(); i++ )
 		if ( classWeapons[i].weapon == weapon ) return classWeapons[i].name;
 	return "None";

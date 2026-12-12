@@ -911,8 +911,9 @@ static qboolean G_MeleeTrace( gentity_t *ent, const vec3_t eye, trace_t *best ) 
 Weapon_Knife
 
 MW2's MeleeHit (0x5FCCF0) on the knife's hit: what G_MeleeTrace finds from
-the eye (MW2's G_GetPlayerViewOrigin, 0x4B6D00; its view bob and clamp are
-not ported) along the view. Nothing that cannot take damage is damaged
+the eye (MW2's G_GetPlayerViewOrigin, 0x4B6D00, without its view bob; its
+lean, 0x406F80, and its floor 8 above the feet, 0x47ED55-0x47ED7A, change
+nothing for a living player who cannot lean) along the view. Nothing that cannot take damage is damaged
 (0x5FCE03-0x5FCE16); the rest takes meleeDamage + rand() % 5
 (0x5FCE37-0x5FCE48), flat, toward forward + (0, 0, 0.25), not normalised
 (0x5FCE1C-0x5FCE33). Peace's MOD_GAUNTLET and its blood temp entity stand in

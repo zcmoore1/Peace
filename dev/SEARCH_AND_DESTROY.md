@@ -66,7 +66,13 @@ side.
   first round's countdown is the same freeze. Whatever is held when it lifts
   is no new press: a knife, grenade or jump held through the countdown waits
   to be pressed again, and Y pressed during it does nothing. A sprint held
-  through it starts as soon as it lifts, as MW2's does.
+  through it starts as soon as it lifts, as MW2's does. A knife's lunge into
+  the freeze stops where it is: the freeze zeroes the velocity every command
+  (MW2's 0x57440D-0x57445D, after the lunge forces the command forward), the
+  lunge's time runs out on its own command, and the knife's hit still comes on
+  that command, out of where the player stopped (`knife_lunge_test.c`'s
+  `TestFreeze`). The client sends no new lunge while frozen: MW2's auto melee
+  is not asked with a frozen snapshot (0x5A626B).
 - **An elimination is decided in the death itself**, as MW2's is
   (`PlayerKilled` -> `removeFromAliveCount` -> `onDeadEvent` -> endGame,
   postgame before anything else). So nothing later in the same frame - a

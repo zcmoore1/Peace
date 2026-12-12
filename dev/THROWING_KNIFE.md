@@ -61,7 +61,7 @@ provenance and regeneration are in `assets/source/throwingknife/README.md`.
 - **Recovery** is the ONE equipment recovery: `BG_QUICK_ACTION_HOLD`, whole
   from the throw's command (its pull is 0, so nothing ever carried into it),
   the rapid drop, then the gun's quick raise (OFFHAND_END). (The melee knife has
-  no hold or drop: it ends at `BG_MELEE_TIME` straight into the quick raise.) From an empty hand it
+  no hold or drop: it ends at `BG_MeleeTime`, 800ms or a charge's 1159, straight into the quick raise.) From an empty hand it
   goes back to an empty hand. With no knives left, `BG_LethalWeapon` falls back
   to the frag, which has none, so a press asks for nothing.
 - **Out of a busy gun.** The pull also comes straight out of a reload, a shot
@@ -228,7 +228,11 @@ Not yet done:
   and checks the real first-person renderer through the pull (of no length:
   the pullout's last frame at once), hold, slash, cancel and release, including unchanged Semtex placement and no playerstate mutation.
   Real `PM_Weapon` drives the hit at 79 ms, the gun's return at 800 ms, and
-  equipment interrupting melee before contact without a hit or spent knife.
+  equipment interrupting melee before contact without a hit or spent knife;
+  `TestCharge` fits the same slash to a lunge's 100 and 1059 ms (the plain
+  knife's at the same fraction, no snap at the hit), plays optional
+  `charge_raise` and `charge_fire` clips when a config has them, and drives a
+  lunge through the real `PM_Weapon`.
 - `dev/tests/knife_missile_test.c` (in `run-loadouts.*`) covers launch (1400
   along the aim and 40 up, the thrower's component along it, negative when
   backpedalling, nothing across it), spin,

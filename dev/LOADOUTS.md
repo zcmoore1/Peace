@@ -392,8 +392,17 @@ raise (`BG_WeaponQuickRaiseTime`) starts with nothing put down in between -
 unless the trigger is down there and the gun's pull has fired (a knife pressed
 in a single-shot gun's shot, or with the trigger held since it): then MW2's
 held-trigger lock leaves the gun READY in hand at once, with no quick raise,
-and an owed pump or bolt starts there. Both
-numbers are MW2 weapon data, the same for every MW2 MP gun. Equipment (frag,
+and an owed pump or bolt starts there. A knife pressed with a lunge (MW2's
+auto melee puts the target's distance less 30 and its yaw into the press's
+command; the client's `cg_automelee.c`) carries the player toward the target
+over the knife's draw: further than `BG_MELEE_RANGE` (64) it is the charge,
+whose hit lands `BG_MELEE_CHARGE_DELAY` (100ms) after the press and whose end
+is `BG_MELEE_CHARGE_TIME` (1159ms) after it; nearer, it lunges over the plain
+knife's 79ms and ends at 800ms. Sprint and aim are out of the knife all the
+while, a jump pressed while the lunge moves is spent, and nothing but its time
+ends the lunge (CLAUDE.md, "The knife's reach and lunge are MW2's"). The hit is MW2's nine rays, 64 ahead of the eye and 10 to
+each side and up and down, a player first, corpses passed, 135 to 139. All four
+times are MW2 weapon data, the same for every MW2 MP gun with a knife. Equipment (frag,
 flash, Semtex, throwing knife, Tactical Insertion) goes the other way, through
 MW2's offhand machine with each item's own weapon data (the IW4 dump's
 `weapons/mp` files; the table in `bg_loadout.c` and the raise table in

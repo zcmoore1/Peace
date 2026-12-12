@@ -174,8 +174,9 @@ from an enemy, the owner or the world counts (FFA: anyone's); in a team game a
 teammate's, the owner's aside, is given back. Peace keeps the counted damage
 in `count` and holds `health` at 5000, so no refund or huge hit can wrap it.
 The real `G_Damage` reaches it through its `pain`/`die` callbacks (a
-non-client with `takedamage`); bullets, the railgun, the knife and missiles hit
-its box, and `G_RadiusDamage` reaches it as any damageable entity. Destroyed,
+non-client with `takedamage`); bullets, the railgun, the knife's rays
+(`MASK_MELEE`, which takes its `CONTENTS_CLIPSHOT`) and missiles hit its box,
+and `G_RadiusDamage` reaches it as any damageable entity. Destroyed,
 it is freed at once; the railgun no longer relinks an entity its beam freed.
 
 ## Spawn (`ClientSpawn`, `G_InsertionSpawn`)
@@ -287,5 +288,7 @@ or `weaponAction` bit is used.
   real `G_Damage` that the spawn neither gibs nor credits (FFA and team games),
   S&D, a reused slot, and cleanup through the real `SetTeam` and
   `ClientDisconnect`).
+- `run-bullets.sh`: `knife_server_test.c`'s `TestInsertion`, another player's TI
+  smashed by the knife's rays through the real `FireWeapon` and `G_Damage`.
 - `run-snd.sh` (`snd_test.c`): freed by the round reset and by waiting for
   players.

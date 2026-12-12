@@ -686,21 +686,24 @@ static void TestFlow(weapAnimDef_t *def) {
 /* The knife puts nothing down (MW2's MeleeInit and MeleeEnd write over the
  * gun's state): the press takes the gun away on that command, no drop is ever
  * fitted for it or after it, and the gun comes back up its draw clip fitted to
- * the quick raise pmove stamped at BG_MELEE_TIME, arriving with that lock. */
-static void TestKnifePicture(weapAnimDef_t *def) {
+ * the quick raise pmove stamped at BG_MELEE_TIME, arriving with that lock. A
+ * lunge's knife (the command's charge past player_meleeRange) is the same at
+ * its own time, BG_MELEE_CHARGE_TIME. */
+static void TestKnifePicture(weapAnimDef_t *def,int chargeDist) {
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE];
  float raise=CG_WeapAnim_ClipLength(def,WANIM_RAISE),last=0;
- int t,since;
+ int t,since,end=chargeDist>BG_MELEE_RANGE ? BG_MELEE_CHARGE_TIME : BG_MELEE_TIME;
  FlowBegin(); FlowSlot(SLOT_SECONDARY);
  for(t=0;t<10000 && !(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_READY && move->weight==0);t+=8) FlowStep();
- flow.cmd.buttons=BUTTON_MELEE; FlowStep(); flow.cmd.buttons=0;
+ flow.cmd.buttons=BUTTON_MELEE; flow.cmd.meleeChargeDist=chargeDist; FlowStep(); flow.cmd.buttons=0; flow.cmd.meleeChargeDist=0;
  CHECK(flowPs.weapon==WP_KNIFE && flowPs.weaponstate==WEAPON_RAISING && (flowPs.weaponAction&WA_TYPE_MASK)==WA_MELEE);
+ CHECK(flowPs.weaponDraw==(chargeDist>BG_MELEE_RANGE ? WDRAW_MELEE_CHARGE : WDRAW_NORMAL) && flowPs.weaponTime==BG_MeleeDelay(&flowPs));
  for(since=0;since<10000 && flowPs.weapon==WP_KNIFE;) {
   FlowStep(); since+=8;
   CHECK(flowPs.weaponstate!=WEAPON_DROPPING && !(move->fit==MOVE_FIT_FORWARD && move->clip==WANIM_DROP));
  }
- /* the first 8ms command at or past meleeTime: straight into the quick raise */
- CHECK(since>=BG_MELEE_TIME && since-8<BG_MELEE_TIME);
+ /* the first 8ms command at or past the knife's time: straight into the quick raise */
+ CHECK(since>=end && since-8<end);
  CHECK(flowPs.weapon==WP_SHOTGUN && flowPs.weaponstate==WEAPON_RAISING &&
   flowPs.weaponTime==BG_WeaponQuickRaiseTime(WP_SHOTGUN) && BG_WeaponDrawTime(&flowPs)==flowPs.weaponTime);
  CHECK(move->clip==WANIM_RAISE && move->fit==MOVE_FIT_FORWARD);
@@ -2471,7 +2474,7 @@ static void KnifeOrdinary(float hold,float carry) {
 /* POSE_KNIFE_TURNS=1 prints what TestKnifeTracks measured, for tuning weapon.json's support_wrist. */
 static void TestKnifeTracks(void) {
  static const char *names[WANIM_COUNT]={"idle","fire","raise","drop","reload_start","reload_loop","reload_end",
-  "sprint_in","sprint_loop","sprint_out","first_raise","alt_raise","select_auto","select_semi"};
+  "sprint_in","sprint_loop","sprint_out","first_raise","alt_raise","select_auto","select_semi","charge_raise","charge_fire"};
  static const char *ways[KNIFE_WAYS]={"carry, stick up","carry, sprint pressed again","carry, sprint still on","no sprint",
   "sprint entry","draw, a sixth up","draw, a third up","draw, five sixths up"};
  const weapAnimDef_t *def;
@@ -3002,7 +3005,7 @@ int main(void) {
  TestOwnership(def); TestExclusions(def); TestRelease(def); TestContext(def);
  TestFirstDraw(def,WP_SHOTGUN);
  TestReloadPerk(def,WP_SHOTGUN);
- TestFlow(def); TestCutIn(def); TestKnifePicture(def); TestKeptHolster(def);
+ TestFlow(def); TestCutIn(def); TestKnifePicture(def,0); TestKnifePicture(def,BG_MELEE_RANGE+34); TestKeptHolster(def);
  TestLadderKeepsDrop(def,WP_SHOTGUN); TestRetainedKeptHolster(); TestSnapshotRestamp(def);
  TestLadderHeldPicture(def,WP_SHOTGUN);
  TestShortDropKept();

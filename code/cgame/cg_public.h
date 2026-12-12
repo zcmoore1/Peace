@@ -186,7 +186,8 @@ typedef enum {
 	CG_R_BUILDMODELPOSE,
 	CG_R_BLENDMODELPOSES,
 	CG_KEY_GETBINDINGNAME,	// appended: the numbers above stay as they are
-	CG_SETUSERCMDKICKANGLES	// MW2's view kick into the next command's angles (cl.cgameKickAngles)
+	CG_SETUSERCMDKICKANGLES,	// MW2's view kick into the next command's angles (cl.cgameKickAngles)
+	CG_SETAUTOMELEE	// MW2's auto melee: its answer to CG_AUTO_MELEE (cl.autoMelee*)
 } cgameImport_t;
 
 
@@ -235,8 +236,16 @@ typedef enum {
 
 	CG_MOUSE_EVENT,
 //	void	(*CG_MouseEvent)( int dx, int dy );
-	CG_EVENT_HANDLING
+	CG_EVENT_HANDLING,
 //	void (*CG_EventHandling)(int type);
+
+	CG_AUTO_MELEE
+//	void (*CG_AutoMelee)( int buttons, int frameMsec );
+	// MW2's AimAssist_ApplyAutoMelee (0x56A360), asked by the command builder
+	// once for each command it builds (as MW2's CL_MouseMove asks, 0x5A64DB),
+	// with the command's buttons and the frame's msec. cgame answers through
+	// trap_SetAutoMelee: the view pull for cl.viewangles and the lunge's yaw
+	// and distance for the command.
 } cgameExport_t;
 
 //----------------------------------------------

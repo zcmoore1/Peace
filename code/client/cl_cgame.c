@@ -403,6 +403,8 @@ void CL_ShutdownCGame( void ) {
 	cls.cgameStarted = qfalse;
 	// no cgame, no kick: commands made without one aim where the player does
 	VectorClear( cl.cgameKickAngles );
+	// and no auto melee pulling the view, so the pad's look is its own
+	cl.autoMeleePulling = qfalse;
 	if ( !cgvm ) {
 		return;
 	}
@@ -732,6 +734,10 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 
 	case CG_SETUSERCMDKICKANGLES:
 		CL_SetUserCmdKickAngles( VMF(1), VMF(2), VMF(3) );
+		return 0;
+
+	case CG_SETAUTOMELEE:
+		CL_SetAutoMelee( VMF(1), VMF(2), args[3], args[4], args[5] != 0 );
 		return 0;
 
 	default:

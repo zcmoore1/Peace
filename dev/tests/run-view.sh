@@ -18,7 +18,7 @@ cd "$(dirname "$0")/../.."
 mkdir -p out/tests
 ${CC:-cc} -std=c99 -O0 -g -ffunction-sections -fdata-sections ${VIEW_TEST_FLAGS:-} \
  dev/tests/view_test.c dev/tests/view_sights.c dev/tests/fake_reload_pmove.c \
- code/cgame/cg_kick.c code/client/cl_gamepadaim.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c \
+ code/cgame/cg_kick.c code/cgame/cg_automelee.c code/client/cl_gamepadaim.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c \
  code/qcommon/q_math.c code/qcommon/q_shared.c -Wl,--gc-sections -lm -o out/tests/view-test
 out/tests/view-test
 ${CC:-cc} -std=c99 -O0 -g -ffunction-sections -fdata-sections ${VIEW_TEST_FLAGS:-} \

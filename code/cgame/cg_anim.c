@@ -41,7 +41,9 @@ Each layer has:
 #define WANIM_ALT_RAISE      11      // MW2's alt switch: the raise that ends a mode change
 #define WANIM_SELECT_AUTO    12
 #define WANIM_SELECT_SEMI    13
-#define WANIM_COUNT          14
+#define WANIM_CHARGE_RAISE   14      // MW2's lunge (weapAnim 9): the knife's draw, optional (raise)
+#define WANIM_CHARGE_FIRE    15      // and the rest of its time after the hit, optional (fire)
+#define WANIM_COUNT          16
 
 #define ANIM_LAYER_COUNT    4
 #define LAYER_BASE          0
@@ -912,12 +914,20 @@ qboolean CG_WeapAnim_ActionFrame(const playerState_t *ps, refEntity_t *entity) {
 	def = &bg_weapAnimDefs[ps->weapon];
 	memset(&sample, 0, sizeof(sample));
 	sample.clip = WANIM_IDLE;
+	// The knife's kind (MW2's weapAnim 8 or 9, the lunge's) is its weaponDraw,
+	// and its two times are BG_MeleeDelay and BG_MeleeTime: the draw and the
+	// rest after the hit are fitted to them, a lunge's to 100 and 1059. MW2
+	// plays its own clip for each kind (meleeAnim and meleeChargeAnim); the
+	// charge clips are optional data, and without them the knife's own raise
+	// and fire are fitted to the lunge's times.
 	if (ps->weaponstate == WEAPON_RAISING) {
-		sample.clip = WANIM_RAISE;
+		sample.clip = ps->weaponDraw == WDRAW_MELEE_CHARGE && def->clips[WANIM_CHARGE_RAISE].numFrames > 0 ?
+			WANIM_CHARGE_RAISE : WANIM_RAISE;
 		duration = BG_WeaponDrawTime(ps);
 	} else if (ps->weaponstate == WEAPON_FIRING) {
-		sample.clip = WANIM_FIRE;
-		duration = BG_QuickActionInPlace(ps->weapon) ? BG_MELEE_TIME - BG_MELEE_DELAY : BG_QUICK_ACTION_HOLD;
+		sample.clip = ps->weaponDraw == WDRAW_MELEE_CHARGE && def->clips[WANIM_CHARGE_FIRE].numFrames > 0 ?
+			WANIM_CHARGE_FIRE : WANIM_FIRE;
+		duration = BG_QuickActionInPlace(ps->weapon) ? BG_MeleeTime(ps) - BG_MeleeDelay(ps) : BG_QUICK_ACTION_HOLD;
 	} else if (ps->weaponstate == WEAPON_DROPPING) {
 		sample.clip = WANIM_DROP;
 		duration = BG_HolsterTime(ps);
@@ -1237,7 +1247,8 @@ void CG_WeapAnim_RegisterClips( int weapon, qhandle_t hModel, const char *cfgPat
 	static const char *names[WANIM_COUNT] = {
 		"idle", "fire", "raise", "drop",
 		"reload_start", "reload_loop", "reload_end",
-		"sprint_in", "sprint_loop", "sprint_out", "first_raise", "alt_raise", "select_auto", "select_semi"
+		"sprint_in", "sprint_loop", "sprint_out", "first_raise", "alt_raise", "select_auto", "select_semi",
+		"charge_raise", "charge_fire"
 	};
 	weapAnimDef_t *def;
 	fileHandle_t   file;

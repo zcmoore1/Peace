@@ -705,11 +705,18 @@ static int CG_CalcViewValues( void ) {
 	}
 
 	if ( cg.renderingThirdPerson ) {
+		// MW2's aim assist keeps the eye and view the third-person camera
+		// moves away from (0x59A5E5-0x59A631, before 0x5961F0)
+		vec3_t eye;
+		VectorCopy( cg.refdef.vieworg, eye );
+		eye[2] += cg.predictedPlayerState.viewheight;
+		CG_AutoMeleeView( eye, cg.refdefViewAngles );
 		// back away from character
 		CG_OffsetThirdPersonView();
 	} else {
 		// offset for local bobbing and kicks
 		CG_OffsetFirstPersonView();
+		CG_AutoMeleeView( cg.refdef.vieworg, cg.refdefViewAngles );
 	}
 
 	// position eye relative to origin
@@ -863,6 +870,10 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 		CG_AddParticles ();
 		CG_AddLocalEntities();
 	}
+
+	// MW2's auto melee targets, from this frame's view and entity positions:
+	// the next command's knife press picks from them
+	CG_AutoMeleeFrame();
 	{
 		// The gun picture may run on past a correction; aim and camera never do.
 		playerState_t picture = *CG_WeapPicture_State( &cg.predictedPlayerState );

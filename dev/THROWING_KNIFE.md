@@ -16,7 +16,14 @@ holds its last frame (the held pose). Gameplay is ready all along, and a throw
 or anything else that moves the knife takes the picture at once. Regular melee uses this same knife and hand with a
 horizontal right-to-left slash. Contact remains at `BG_MELEE_DELAY` (79 ms),
 follow-through ends at `BG_MELEE_TIME` (800 ms), and the gun returns on its
-existing quick raise. These are visual clips, not new gameplay events.
+existing quick raise. A lunge past `BG_MELEE_RANGE` (MW2's charge, weapAnim
+9) has the charge's times, contact at `BG_MELEE_CHARGE_DELAY` (100 ms) and the
+end at `BG_MELEE_CHARGE_TIME` (1159 ms); the picture reads them through
+`BG_MeleeDelay`/`BG_MeleeTime` and fits the same slash to them. MW2 plays
+another clip for it (`viewmodel_knife_melee_stab`); a clip config may give
+optional `charge_raise` and `charge_fire` lines for that, and without them the
+`raise` and `fire` clips are used. The shipped `melee.cfg` has none yet.
+These are visual clips, not new gameplay events.
 `CG_EquipmentView` samples the generated clip tables through
 `CG_WeapAnim_ActionFrame`. It draws the throwing blade while held, and only
 the hand after `WA_FIRED`/`WA_RECOVERING`; melee keeps its blade through the

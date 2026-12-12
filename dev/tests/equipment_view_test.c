@@ -200,6 +200,67 @@ static void TestSlash(void) {
  }
  CHECK(rendered[1].origin[2]<-30); /* hand clears the screen for the gun's raise */
 }
+/* MW2's lunge on the knife's picture: the knife's kind (WDRAW_MELEE_CHARGE,
+ * MW2's weapAnim 9) fits its draw and the rest after the hit to the charge's
+ * times, BG_MeleeDelay and BG_MeleeTime (100 and 1059), so with no charge
+ * clips the slash is the plain knife's at the same fraction of each, whole
+ * from the draw's first frame to the hand clearing the screen, no snap at
+ * the hit. With charge clips in the config (charge_raise, charge_fire: the
+ * loader names no weapon), those are played instead, the plain knife keeping
+ * its own. */
+static void HandClip(int first,int count) {
+ CHECK(rendered[0].frame>=first && rendered[0].frame<first+count);
+ CHECK(rendered[0].oldframe>=first && rendered[0].oldframe<first+count);
+}
+static void TestCharge(void) {
+ playerState_t ps,plain; refEntity_t contact; vec3_t previous; int t;
+ const int draw=BG_MELEE_CHARGE_DELAY, rest=BG_MELEE_CHARGE_TIME-BG_MELEE_CHARGE_DELAY;
+ const int plainDraw=BG_MELEE_DELAY, plainRest=BG_MELEE_TIME-BG_MELEE_DELAY;
+ FILE *cfg;
+ memset(&ps,0,sizeof(ps)); ps.weapon=WP_KNIFE; ps.weaponAction=WA_MELEE; ps.weaponDraw=WDRAW_MELEE_CHARGE;
+ ps.meleeChargeDist=BG_MELEE_RANGE+1;
+ CHECK(BG_MeleeDelay(&ps)==draw && BG_MeleeTime(&ps)==BG_MELEE_CHARGE_TIME && BG_WeaponDrawTime(&ps)==draw);
+ plain=ps; plain.weaponDraw=WDRAW_NORMAL; plain.meleeChargeDist=0;
+ ps.weaponstate=plain.weaponstate=WEAPON_RAISING;
+ for(t=draw;t>=0;t--) {
+  vec3_t charged;
+  ps.weaponTime=t; Draw(&ps,2); VectorCopy(rendered[1].origin,charged);
+  if(t<draw) CHECK(Distance(previous,charged)<1);
+  VectorCopy(charged,previous);
+  /* the plain knife at the same fraction of its own draw, to the nearest ms */
+  plain.weaponTime=(int)floor((double)t*plainDraw/draw+0.5); Draw(&plain,2);
+  CHECK(Distance(rendered[1].origin,charged)<.5f);
+ }
+ ps.weaponTime=0; Draw(&ps,2); contact=rendered[1];
+ ps.weaponstate=plain.weaponstate=WEAPON_FIRING; ps.weaponAction|=WA_FIRED; plain.weaponAction|=WA_FIRED;
+ ps.weaponTime=rest; Draw(&ps,2); SameBlade(&contact,&rendered[1]);	/* the hit: no snap */
+ for(t=rest;t>=0;t--) {
+  vec3_t charged;
+  ps.weaponTime=t; Draw(&ps,2); VectorCopy(rendered[1].origin,charged);
+  if(t<rest) CHECK(Distance(previous,charged)<1);
+  VectorCopy(charged,previous);
+  plain.weaponTime=(int)floor((double)t*plainRest/rest+0.5); Draw(&plain,2);
+  CHECK(Distance(rendered[1].origin,charged)<.5f);
+ }
+ CHECK(previous[2]<-30);	/* the hand clears the screen for the gun's raise */
+ /* charge clips: the slash's frames swapped round, so each is told apart */
+ cfg=fopen("out/charge-melee.cfg","w"); CHECK(cfg!=NULL);
+ fprintf(cfg,"idle 0 1 1 0\nraise 14 7 88.607595 0\nfire 21 37 51.317614 0\n"
+  "charge_raise 21 37 51.317614 0\ncharge_fire 14 7 88.607595 0\n");
+ fclose(cfg);
+ CG_WeapAnim_RegisterClips(WP_KNIFE,2,"out/charge-melee.cfg");
+ for(t=draw;t>=0;t-=draw/4) {
+  ps.weaponstate=WEAPON_RAISING; ps.weaponTime=t; Draw(&ps,2); HandClip(21,37);
+  plain.weaponstate=WEAPON_RAISING; plain.weaponTime=t*plainDraw/draw; Draw(&plain,2); HandClip(14,7);
+ }
+ ps.weaponstate=WEAPON_RAISING; ps.weaponTime=draw; Draw(&ps,2); CHECK(rendered[0].oldframe==21 && rendered[0].backlerp==1);
+ ps.weaponTime=0; Draw(&ps,2); CHECK(rendered[0].frame==21+36 && rendered[0].oldframe==21+36);
+ for(t=rest;t>=0;t-=rest/8) {
+  ps.weaponstate=WEAPON_FIRING; ps.weaponTime=t; Draw(&ps,2); HandClip(14,7);
+  plain.weaponstate=WEAPON_FIRING; plain.weaponTime=t*plainRest/rest; Draw(&plain,2); HandClip(21,37);
+ }
+ CG_WeapAnim_RegisterClips(WP_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/melee.cfg");
+}
 void PickupWeaponStep(pmove_t *move,int msec);
 static void TestGameplay(void) {
  playerState_t ps; pmove_t move; bg_class_t cl=*BG_Class(0);
@@ -223,6 +284,31 @@ static void TestGameplay(void) {
   CHECK(hit==!cancel && ps.ammo[WP_THROWING_KNIFE]==1);
   if(cancel) CHECK(ps.weapon==WP_THROWING_KNIFE && ps.weaponstate==WEAPON_READY);
   else CHECK(ps.weapon==WP_SHOTGUN && ps.weaponstate==WEAPON_RAISING && ps.weaponTime==BG_WeaponQuickRaiseTime(WP_SHOTGUN));
+ }
+ /* a lunge (the command's auto melee answer past player_meleeRange): its
+  * draw 100 to the hit, the knife 1159 from the press, drawn every ms with
+  * the blade never jumping */
+ {
+  vec3_t previous;
+  memset(&ps,0,sizeof(ps));memset(&move,0,sizeof(move)); BG_ApplyClass(&ps,&cl);
+  ps.stats[STAT_HEALTH]=100;ps.weapon=WP_SHOTGUN;ps.weaponstate=WEAPON_READY;
+  move.ps=&ps;move.cmd.weapon=BG_SlotCommand(&ps,SLOT_PRIMARY);move.cmd.buttons=BUTTON_MELEE;
+  move.cmd.meleeChargeDist=BG_MELEE_RANGE+34;
+  PickupWeaponStep(&move,1);
+  CHECK(ps.weapon==WP_KNIFE && ps.weaponDraw==WDRAW_MELEE_CHARGE && ps.weaponTime==BG_MELEE_CHARGE_DELAY);
+  Draw(&ps,2); VectorCopy(rendered[1].origin,previous); hit=0;
+  move.cmd.buttons=0; move.cmd.meleeChargeDist=0;
+  for(t=1;t<=BG_MELEE_CHARGE_TIME;t++) {
+   seq=ps.eventSequence; PickupWeaponStep(&move,1);
+   for(;seq<ps.eventSequence;seq++) if(ps.events[seq&(MAX_PS_EVENTS-1)]==EV_FIRE_WEAPON) {
+    CHECK(t==BG_MELEE_CHARGE_DELAY && ps.weapon==WP_KNIFE);hit++;
+   }
+   if(t<BG_MELEE_CHARGE_TIME) {
+    CHECK(ps.weapon==WP_KNIFE && ps.weaponDraw==WDRAW_MELEE_CHARGE);
+    Draw(&ps,2); CHECK(Distance(previous,rendered[1].origin)<1); VectorCopy(rendered[1].origin,previous);
+   }
+  }
+  CHECK(hit==1 && ps.weapon==WP_SHOTGUN && ps.weaponDraw!=WDRAW_MELEE_CHARGE);
  }
 }
 /* The real CG_AddViewWeapon on a ladder, with the SPAS's own clips, the real
@@ -563,8 +649,8 @@ int main(void) {
  fclose(file); AxisClear(cg.refdef.viewaxis);weapon.weaponModel=1;weapon.handsModel=2;
  CG_WeapAnim_RegisterClips(WP_THROWING_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/throw.cfg");
  CG_WeapAnim_RegisterClips(WP_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/melee.cfg");
- TestHeld(WP_THROWING_KNIFE);TestHeld(WP_SEMTEX);TestSlash();TestGameplay();
+ TestHeld(WP_THROWING_KNIFE);TestHeld(WP_SEMTEX);TestSlash();TestCharge();TestGameplay();
  TestLadderView(); TestLadderViewEdges(); TestLadderPlainGun(); TestSelectorModel();
- printf("PASS: %i equipment/slash pose, tag, hit/release/cancel, ladder view, fitted mode model and gameplay-immutability checks\n",checks);
+ printf("PASS: %i equipment/slash and lunge pose, tag, hit/release/cancel, ladder view, fitted mode model and gameplay-immutability checks\n",checks);
  return 0;
 }

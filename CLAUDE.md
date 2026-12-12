@@ -610,7 +610,7 @@ read it in a session, never commit it.
   `tracks` there says the exporter wrote each clip's rotations as a continuous
   track ("The turns emerge from the mix", above).
 - **cgame is picture only.** It never touches ammo or weapon state. The owner
-  has approved two exceptions. The first is MW2's view kick, and only the
+  has approved three exceptions. The first is MW2's view kick, and only the
   kick: cgame authors it and the client adds it into the command's aim. The
   second is MW2's `CL_SetStance`, and only it: on the player's own
   `EV_STANCE_FORCE_STAND/CROUCH/PRONE` (MW2's 6-8, 0x4DD48F-0x4DD4EB), and
@@ -622,7 +622,28 @@ read it in a session, never commit it.
   player's own view only (never a demo, a killcam or a followed player), and a
   held stance key refuses it as MW2's does; it never touches the `+stance`
   hold, and pmove alone decides the body. Never let cgame write the stance
-  anywhere else.
+  anywhere else. The third is MW2's auto melee, and only it
+  (`cg_automelee.c`): once for each command it builds, the client's
+  `CL_AutoMelee` asks cgame (the export `CG_AUTO_MELEE`, with the command's
+  buttons and the frame's msec), and cgame's answer (`trap_SetAutoMelee`) is
+  the knife's lunge, its yaw as a 16-bit angle and its distance, which the
+  client writes into the command (`meleeChargeYaw`, `meleeChargeDist`), and
+  the view pull, which it adds into `cl.viewangles`, as MW2's `CL_MouseMove`
+  writes `AimAssist_ApplyAutoMelee`'s answer (0x56A360, 0x5A64E0-0x5A6502).
+  The target comes from cgame's picture, MW2's screen list (0x47A040,
+  0x455F80: every living enemy drawn on the screen and in sight, with no
+  distance limit), mouse and pad alike (the pad's look waits while the pull
+  runs, IW4x's), and its cvars are MW2's cheat dvars at their defaults. The
+  player's own live view only: the client never asks on a frame of 0 msec or
+  with a frozen or killcam snapshot (0x5A6243, 0x5A626B), cgame answers
+  nothing in a demo or a killcam and finds no target while following
+  (0x56B193). Pmove alone decides whether the knife and its lunge happen. The
+  owner's stored lunge emerges from MW2's kept target: a press Pmove refuses
+  (in a raise or a drop, aimed through a scope) leaves it TARGETED, and the
+  next fresh press Pmove takes sends that target's distance less 30, held to
+  255, however far, while it is still on the screen list (0x56A400 ->
+  0x56A0F0, a plain search; only a reset forgets it). Never name it, and
+  never let cgame write any other part of a command.
 - **The view kick is MW2's, and the tilt emerges (owner's rule).** The
   predicted player's own `EV_FIRE_WEAPON` assigns the kick's angular velocity
   (`BG_WeaponFireRecoil`'s view part, MW2's 0x4a5fe0, ADS data only at
@@ -1649,12 +1670,16 @@ read it in a session, never commit it.
 - cgame imports are appended after `CG_KEY_GETBINDINGNAME`:
   `CG_SETUSERCMDKICKANGLES` (115, QVM stub -116 in `cg_syscalls.asm`) passes
   the view kick as three floats by value, which the engine reads as
-  `VMF(1..3)`. Keep the trap's parameters scalar: a QVM call has no C
+  `VMF(1..3)`, and `CG_SETAUTOMELEE` (116, QVM stub -117) the auto melee's
+  answer as two floats and three ints by value (`VMF(1..2)`, `args[3..5]`).
+  Keep the traps' parameters scalar: a QVM call has no C
   wrapper, so a `vec3_t` parameter would push one word, the pointer, and the
-  engine would read garbage. `run-kick.sh` checks it through a q3lcc-built
-  QVM. The import numbers above it never change. A new
+  engine would read garbage. `run-kick.sh` checks both through q3lcc-built
+  QVMs. The import numbers above them never change. The one cgame export
+  added is `CG_AUTO_MELEE`, appended after `CG_EVENT_HANDLING`, two ints. A new
   cgame on an older client calls an import that client does not have, which
-  is one more reason protocol 86 needs the client rebuilt with the modules.
+  is one more reason protocol 86 (and 96, the auto melee's) needs the client
+  rebuilt with the modules.
 - The pose traps (`CG_R_BUILDMODELPOSE`, `CG_R_BLENDMODELPOSES`) and
   `refEntity_t` with its pose (`cl_vm.c`) take their QVM pointers through
   `VM_ExplicitArgBlock`, which drops the game when the block runs past the
@@ -2427,8 +2452,49 @@ jump-off with the crouch held). `event_ring_test.c` checks the stance events'
 routing and the hint's arming, `view_test.c` the eye over every command of a
 stance change, and `player_model_test.c` the prone placeholder's pose.
 
+`dev/tests/run-automelee.sh` (`AUTOMELEE_TEST_FLAGS=-DMISSIONPACK`) runs MW2's
+auto melee end to end: the real `cl_input.c` command builder (`CL_CreateCmd`,
+`CL_AutoMelee`, the mouse and the pad's look; `automelee_client.c`), the real
+`cg_automelee.c` over the cgame state a frame leaves (`automelee_cgame.c`) and
+the real Pmove on every command, at 8, 16 and 33 ms frames, every number from
+the cvars' defaults (cg_local.h's `AIM_*`), the melee constants and the FOV,
+every expectation worked out from MW2's rules apart from the code: the target
+nearest the crosshair, not in space; the range at exactly
+`AIM_AUTOMELEE_RANGE` and past it; the region's edge at the hip and zoomed (the
+same place: MW2's FOV scale); the distance less 30 truncated, 0 at 30 or
+nearer; the yaw's rounding to the codec's 16-bit angle; a teammate, a player
+behind, out of sight or dead refused; a held press, an empty hand,
+`aim_automelee_enabled` 0, prone, a demo, a killcam and following sending
+nothing; frozen and killcam snapshots asking nothing (the press held into the
+first command after is fresh to the auto melee, as MW2's skip leaves its
+record); the pull TARGETED on the press, UPDATING from the knife's draw,
+closing `AIM_AUTOMELEE_LERP` * dt of the angle left per command (all of it at
+33ms), 15 degrees less pitch in third person, followed off the list while the
+target is in the snapshot, reset at the hit; the pad's look held back and the
+mouse not; a second press in the pull picking nothing; and the owner's stored
+lunge: a press refused in the M300's raise or through its scope, the target
+walked 600 away (or off to one side, out of the region), and the next press
+Pmove takes lunging 255 toward it, its numbers MW2's; a kept target behind a
+wall, out of the snapshot or off the screen forgotten (the search takes one in
+range, or nothing); a plain knife leaving nothing stored. `run-kick.sh` also
+builds the real `cg_automelee.c` into a QVM with q3lcc
+(`automelee_qvm_cgame.c`) and checks that its answers reach the real
+`CL_CgameSystemCalls` and `CL_SetAutoMelee` exactly (`automelee_qvm_test.c`).
+`run-fakereload.sh`'s `Lunges` predicts a lunge command for command (position
+and velocity, at 0, 50 and 100ms of ping, every knife time over a snapshot
+interval), and `WildScopes` runs the owner's fake lunge on the M300: the
+client, not aiming through the fake reload, lunges with a stored 255; the
+server, scoped, never moves; prediction is corrected back to it (it prints how
+far the client went at each ping); the picture never runs alone with a lunge
+(`Record`). `equipment_view_test.c`'s `TestCharge` fits the knife's slash to a
+lunge's 100 and 1059 through the real `CG_EquipmentView` (the plain knife's
+at the same fraction, no snap at the hit), plays optional `charge_raise` and
+`charge_fire` clips when the config has them, and drives a lunge through the
+real `PM_Weapon`; `weapon_pose_test.c`'s `TestKnifePicture` runs the gun's
+quick raise after a lunge's 1159 as after the plain knife's 800.
+
 `run-bullets`, `run-kick`, `run-silentshot`, `run-view`, `run-stanceinput`,
-`run-stancecgame`, `run-stanceflow` and `run-iqmpose` have no `.cmd`. They link
+`run-stancecgame`, `run-stanceflow`, `run-automelee` and `run-iqmpose` have no `.cmd`. They link
 whole game, cgame and client files and rely on GNU ld's `--gc-sections` to
 drop the functions that reach engine code they do not build, and MSVC's
 linker resolves every external of every object first. Run them under WSL or

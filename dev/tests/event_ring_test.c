@@ -95,6 +95,7 @@ qboolean CG_Killcam_Active( void ) { return cg.snap && ( cg.snap->snapFlags & SN
 void CG_Killcam_Transition( const snapshot_t *previous, const snapshot_t *next ) { (void)previous; (void)next; }
 void CG_ExecuteNewServerCommands( int latestSequence ) { (void)latestSequence; }
 void CG_BuildSolidList( void ) { }
+void CG_AutoMeleeInit( void ) { }	/* the auto melee's start (cg_automelee.c): no knife here */
 void CG_ResetPlayerEntity( centity_t *cent ) { (void)cent; }
 void CG_SetEntitySoundPosition( centity_t *cent ) { (void)cent; }
 void CG_AddBufferedSound( sfxHandle_t sfx ) { (void)sfx; abort(); }

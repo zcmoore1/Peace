@@ -48,7 +48,10 @@ is unchanged.
    `cmd.angles = ANGLE2SHORT(cl.viewangles + cl.cgameKickAngles)` on all
    three axes, as MW2's does (5a6740-5a677b). It never adds the kick into
    `cl.viewangles`, so the kick runs out without moving the player's own aim.
-   `CL_ShutdownCGame` clears it.
+   `CL_ShutdownCGame` clears it. MW2's auto melee pull is the other way
+   round: it is added into `cl.viewangles` (MW2's `CL_MouseMove`,
+   0x5A64E0-0x5A64F5; `CL_AutoMelee`, `cg_automelee.c`), so it does turn the
+   player's aim, and the kick still goes only into the command's angles.
 4. **Everything else follows from the aim.**
    - The real `PM_UpdateViewAngles` turns the command into `ps.viewangles`,
      roll included, so the view shows the kick only through the predicted

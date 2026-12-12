@@ -123,6 +123,13 @@ typedef struct {
 	float		cgameSensitivity;
 	float		cgameAimFraction;	// how far into aim down sights, 0..1 (MW2's adsLerp)
 	vec3_t		cgameKickAngles;	// MW2's view kick, added into each usercmd_t's angles only
+	// MW2's auto melee: cgame's answer to CG_AUTO_MELEE for the command being
+	// built (CL_AutoMelee): the pull added into cl.viewangles, the lunge's yaw
+	// (a 16-bit angle) and distance written into the command, and MW2's
+	// UPDATING, while which the pad's look waits (IW4x's)
+	float		autoMeleePitch, autoMeleeYaw;
+	int			autoMeleeChargeYaw, autoMeleeChargeDist;
+	qboolean	autoMeleePulling;
 
 	// cmds[cmdNumber] is the predicted command, [cmdNumber-1] is the last
 	// properly generated command
@@ -524,6 +531,7 @@ typedef struct {
 void CL_InitInput(void);
 void CL_ShutdownInput(void);
 void CL_SendCmd (void);
+void CL_SetAutoMelee( float pitchDelta, float yawDelta, int chargeYaw, int chargeDist, qboolean pulling );	// cgame's auto melee answer
 void CL_ClearState (void);
 void CL_ReadPackets (void);
 

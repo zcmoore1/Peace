@@ -2554,10 +2554,12 @@ length, and the clock is a frame nearer the snapshot); `internac` is the
 instant swap at five places in the clock's drift; the trigger a frame after X
 is a shot only the client fires and six frames after X nobody's, the server
 reloading and firing nothing either way; the public zoomload line is a reload
-only the client plays, the rifle aimed after it; and `shotroll` reaches the
-NAC, the sprint in the raise, Y's holster and READY on Y's way back. Linux
-only (xvfb, SDL2's headers, Mesa); `REALGAME_ENGINE` names a client already
-built.
+only the client plays, the rifle aimed after it; `shotroll` reaches the NAC,
+the sprint in the raise, Y's holster and READY on Y's way back; and `Tacflip`
+and `glide` are Y's holster begun in the sprint and READY on Y's way back
+with the sprint over (ended in the holster for the tac flip, on Y's own
+command for the glide). Linux only (xvfb, SDL2's headers, Mesa);
+`REALGAME_ENGINE` names a client already built.
 
 `run-bullets`, `run-kick`, `run-silentshot`, `run-view`, `run-stanceinput`,
 `run-stancecgame`, `run-stanceflow` and `run-iqmpose` have no `.cmd`. They link

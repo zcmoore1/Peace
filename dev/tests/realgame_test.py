@@ -25,6 +25,9 @@ What it holds the game to, on your own host:
   begins, at every place.
 - the barrel roll's line: the NAC, the sprint in the raise, Y's holster and
   the gun READY on Y's way back, in that order.
+- the tac flip's line and the glide's: Y's holster begun in the sprint and
+  the gun READY on Y's way back with the sprint over (ended in the holster for
+  the tac flip, on Y's own command for the glide).
 
 Every frame is the frame rate's whole length (fixedtime), so a run does not
 depend on how fast the machine is, and the same build gives the same commands
@@ -208,6 +211,29 @@ def test_roll(args):
         check(row[4] == 'n' and row[6] == 'SPAS', 'shotroll: READY with the sprint over and the SPAS selected')
 
 
+def test_sprint_lines(args):
+    """The tac flip's line and the glide's: Y's holster begun in a sprint, and
+    the gun READY on Y's way back with the sprint over."""
+    for name, cls, gun, ended in (('Tacflip', 'class_tacflip', 'G19', 'n'), ('glide', 'class_spas', 'SPAS', 'Y')):
+        for lead in LEADS[::2]:
+            run = Run(args, '%s_%d' % (name.lower(), lead), config_line(name), cls, lead=lead, tail=20)
+            entry = run.first(gun, 'SPRINT_IN')
+            check(entry is not None, '%s, lead %d: the sprint begins' % (name, lead))
+            drop = run.first(gun, 'DROPPING', entry or 0)
+            at = dict((r[0], r) for r in run.rows)
+            check(drop is not None and at[drop][4] == 'Y', '%s, lead %d: Y holsters the gun in the sprint' % (name, lead))
+            ready = run.first(gun, 'READY', drop or 0)
+            check(ready is not None and drop is not None and ready - drop <= 3 and at[ready][4] == 'n'
+                  and at[ready][6] == gun,
+                  '%s, lead %d: Y back readies it at once, the sprint over' % (name, lead))
+            # the tac flip's sprint ends a command before Y is back, in the
+            # holster; the glide's on Y's own command
+            check(ready is not None and at.get(ready - 1, (0, '', '', 0, ''))[2] == 'DROPPING'
+                  and at[ready - 1][4] == ended,
+                  '%s, lead %d: the sprint ends %s' % (
+                      name, lead, 'in the holster, before Y is back' if ended == 'n' else 'on the command Y is back'))
+
+
 def main():
     ap = argparse.ArgumentParser(description='Checks on the real game, played with no screen.')
     ap.add_argument('--engine', required=True, help='the built client (ioquake3)')
@@ -228,11 +254,12 @@ def main():
     test_fake_shot(args)
     test_zoomload(args)
     test_roll(args)
+    test_sprint_lines(args)
 
     if failures:
         print('%d of %d real game checks failed' % (len(failures), checks))
         sys.exit(1)
-    print('PASS: %d real game checks (the host\'s clock, a NAC, the fake shot, the zoomload, the roll\'s line)' % checks)
+    print('PASS: %d real game checks (the host\'s clock, a NAC, the fake shot, the zoomload, the roll, tac flip and glide lines)' % checks)
 
 
 if __name__ == '__main__':

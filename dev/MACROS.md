@@ -263,8 +263,8 @@ What it does and does not show:
   fonts and icons are Quake 3's too.
 - It is a way to look. The test that uses it is `dev/tests/run-realgame.sh`
   (`realgame_test.py`): the host's clock, a NAC with room in its frame, the
-  fake shot, the zoomload line and the roll's line, played in the built
-  client and read from its dumps.
+  fake shot, the zoomload line and the roll's, the tac flip's and the glide's
+  lines, played in the built client and read from its dumps.
 
 ## How often a line lands
 
@@ -351,5 +351,5 @@ at 2 places of 10. MW2 sends from one place, its server's frame.
   (`TestGunTracks`, `TestKnifeTracks`).
 - `dev/tests/run-realgame.sh` (`realgame_test.py`, Linux): the built client
   itself, with no screen, on its own listen server. The host's clock at 57, 85
-  and 125 a second, then `internac`, the fake shot, `zoomloadtk` and
-  `shotroll`, each read from the game's own dump of every command.
+  and 125 a second, then `internac`, the fake shot, `zoomloadtk`, `shotroll`,
+  `Tacflip` and `glide`, each read from the game's own dump of every command.

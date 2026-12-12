@@ -25,7 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // because games can change separately from the main system version, we need a
 // second version that must match between game and cgame
 
-#define	GAME_VERSION		BASEGAME "-26"
+#define	GAME_VERSION		BASEGAME "-27"
 
 #define	DEFAULT_GRAVITY		800
 #define	GIB_HEALTH			(-40)
@@ -695,6 +695,7 @@ typedef enum {
 	WP_MASTERKEY,          // M16 alternate firing mode, never a separate loadout slot
 
 	WP_G19,
+	WP_DEADWEIGHT,
 	WP_NUM_WEAPONS
 } weapon_t;
 
@@ -903,6 +904,7 @@ qboolean BG_UpdateWeaponPickup(playerState_t *ps, const usercmd_t *cmd,
 
 #define BG_CUSTOM_CLASS_COUNT 5
 #define BG_CLASS_NAME_SIZE    24
+#define DEADWEIGHT_SWAP_MSEC 6000
 #define BG_CLASS_STRING_SIZE 160
 #define BG_PERK_SLOTS         3
 
@@ -911,7 +913,7 @@ qboolean BG_UpdateWeaponPickup(playerState_t *ps, const usercmd_t *cmd,
 // MW2's Sleight of Hand Pro aim.
 typedef enum {
 	PERK_NONE, PERK_MUSCLE_MEMORY, PERK_NO_FALL_DAMAGE, PERK_SILENT_FOOTSTEPS,
-	PERK_SECOND_NATURE, PERK_LIGHTWEIGHT, BG_PERK_COUNT
+	PERK_SECOND_NATURE, PERK_LIGHTWEIGHT, PERK_DEADWEIGHT, BG_PERK_COUNT
 } bg_perk_t;
 // MW2's Sleight of Hand Pro, specialty_quickdraw (code perk 26, 0x795B68; the
 // upgrade of Sleight of Hand in perkTable.csv row 2, its own row 19):
@@ -956,6 +958,7 @@ int                 BG_ClassEquipmentCount( int weapon );
 qboolean            BG_ValidateClass( const bg_class_t *loadout );
 qboolean            BG_ParseClass( const char *text, bg_class_t *loadout );
 qboolean            BG_SerializeClass( const bg_class_t *loadout, char *text, int size );
+int                 BG_ClassSlotWeapon(const bg_class_t *loadout, int slot);
 int                 BG_ClassWeaponCount( void );
 int                 BG_ClassWeapon( int index );
 const char          *BG_ClassWeaponName( int weapon );

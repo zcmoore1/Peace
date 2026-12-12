@@ -7,6 +7,7 @@ static struct { char name[40], value[BG_CLASS_STRING_SIZE]; int flags; } vars[32
 static int varCount, checks, keyCatcher, clearKeys, drawCalls, commands;
 static connstate_t connection = CA_DISCONNECTED;
 static qboolean overstrike;
+static char lastCommand[BG_CLASS_STRING_SIZE+40];
 #define CHECK(x) do { checks++; if (!(x)) { \
  fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while(0)
 
@@ -32,7 +33,7 @@ void trap_Cvar_VariableStringBuffer(const char *name,char *buffer,int size) {
 float trap_Cvar_VariableValue(const char *name) { return atof(vars[Find(name)].value); }
 void trap_GetClientState(uiClientState_t *state) { memset(state,0,sizeof(*state)); state->connState=connection; }
 int trap_GetConfigString(int index,char *buffer,int size) { (void)index; Q_strncpyz(buffer,"",size); return 0; }
-void trap_Cmd_ExecuteText(int when,const char *text) { (void)when; (void)text; commands++; }
+void trap_Cmd_ExecuteText(int when,const char *text) { (void)when; Q_strncpyz(lastCommand,text,sizeof(lastCommand)); commands++; }
 void trap_Key_SetCatcher(int catcher) { keyCatcher=catcher; }
 int trap_Key_GetCatcher(void) { return keyCatcher; }
 void trap_Key_ClearStates(void) { clearKeys++; }
@@ -219,7 +220,15 @@ int main(void) {
  ChooseWeapon(0,WP_M40A3); CHECK(!classEdit.draft.attachments[0]);
  Activate(&classEdit.attachment[0]); CHECK(classPicker.count==1 && !classPicker.rows[0].value);
  CHECK(strstr(classPicker.rows[0].description,"built-in")); Key(K_ESCAPE);
+ ChoosePerk(2,PERK_DEADWEIGHT);
+ CHECK(classEdit.gun[1].generic.flags&QMF_GRAYED);
+ CHECK(classEdit.attachment[1].generic.flags&QMF_GRAYED);
+ CHECK(!strcmp(classEdit.gun[1].title,"Deadweight Bag") && classEdit.draft.slot[1]==WP_SHOTGUN);
+ ChooseWeapon(0,WP_SHOTGUN);
+ CHECK(classEdit.draft.slot[1]==WP_M40A3 && BG_ValidateClass(&classEdit.draft));
+ ChooseWeapon(0,WP_M40A3);
  ChoosePerk(2,PERK_LIGHTWEIGHT);
+ CHECK(!(classEdit.gun[1].generic.flags&QMF_GRAYED) && classEdit.draft.slot[1]==WP_SHOTGUN);
 
  /* Actual name widget, cancel and validation; Save Only versus equip. */
  Activate(&classEdit.name); Screen(&className.menu,3);
@@ -291,6 +300,13 @@ int main(void) {
  Click(&classSelect.rows[1]); CHECK(!uis.activemenu && UI_ClassSelected()==1);
  cl=ReadClass("peace_loadout"); CHECK(!strcmp(cl.name,"Sniper"));
  CHECK(commands==0);
+ UI_DeadweightMenu(1200); Screen(&classSelect.menu,1); CHECK(!classSelect.menu.fullscreen);
+ Click(&classSelect.rows[BG_ClassCount()]); CHECK(!uis.activemenu && commands==1);
+ CHECK(!strcmp(lastCommand,va("dwselect 1200 \"%s\"\n",vars[Find("peace_class_0")].value)));
+ CHECK(UI_ClassSelected()==1 && !strcmp(ReadClass("peace_loadout").name,"Sniper"));
+ UI_DeadweightMenu(1400); Key(K_PAD0_B);
+ CHECK(!uis.activemenu && !strcmp(lastCommand,"dwselect 1400 back\n"));
+ UI_DeadweightMenu(1600); UI_DeadweightMenu(0); CHECK(!uis.activemenu && commands==2);
  printf("PASS: %d class UI checks (real input, navigation, pause entry, drafts and persistence)\n",checks);
  return 0;
 }

@@ -2323,7 +2323,7 @@ static void CG_DrawAmmoWarning( void ) {
 	const char	*s;
 	int			w;
 
-	if ( cg_drawAmmoWarning.integer == 0 ) {
+	if ( cg_drawAmmoWarning.integer == 0 || cg.predictedPlayerState.weapon == WP_DEADWEIGHT ) {
 		return;
 	}
 
@@ -2497,6 +2497,8 @@ static void CG_DrawLoadoutHud( void ) {
 				( i == SLOT_PRIMARY ) ? "1" : "2",
 				(gun.attachments & BG_ATTACHMENT_SWITCH) ? ((gun.flags & BG_GUN_AUTO) ? " AUTO" : " SEMI") : (alternate ? " MK" : ""),
 				alternate ? gun.altAmmo : gun.ammo, alternate ? gun.altReserve : gun.reserve );
+		} else if (slotWpn == WP_DEADWEIGHT) {
+			Q_strncpyz(line, "2  KIT BAG", sizeof(line));
 		} else {
 			Com_sprintf( line, sizeof( line ), "%s  --",
 				( i == SLOT_PRIMARY ) ? "1" : "2" );
@@ -3074,6 +3076,13 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 			CG_DrawAmmoCount();
 			CG_DrawLoadoutHud();
 			CG_DrawWeaponPickup();
+			if (cg.snap->ps.deadweightEnd > 0) {
+				float progress = 1.0f - (cg.snap->ps.deadweightEnd - cg.time) / (float)DEADWEIGHT_SWAP_MSEC;
+				progress = Com_Clamp(0, 1, progress);
+				CG_DrawSmallString(248, 309, "Changing loadout", 1);
+				CG_FillRect(248, 327, 144, 6, colorBlack);
+				CG_FillRect(249, 328, 142 * progress, 4, colorWhite);
+			}
 			CG_DrawWeaponDebug();
 
 #ifdef MISSIONPACK

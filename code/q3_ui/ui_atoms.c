@@ -1021,6 +1021,10 @@ qboolean UI_ConsoleCommand( int realTime ) {
 
 	// ensure minimum menu data is available
 	Menu_Cache();
+	if (!Q_stricmp(cmd, "ui_deadweight") || !Q_stricmp(cmd, "ui_enddeadweight")) {
+		UI_DeadweightMenu(!Q_stricmp(cmd, "ui_deadweight") ? atoi(UI_Argv(1)) : 0);
+		return qtrue;
+	}
 	if ( !Q_stricmp(cmd, "ui_classes") || !Q_stricmp(cmd, "ui_createclass") ) {
 		qboolean edit = !Q_stricmp(cmd, "ui_createclass");
 		int selected = trap_Cvar_VariableValue("peace_classSelected") - BG_ClassCount();

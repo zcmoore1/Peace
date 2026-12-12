@@ -229,7 +229,7 @@ int main(void) {
   * Tactical Insertion types, the top one included, each from every other.
   * Protocol 85 adds grenadeTimeLeft; protocol 87 adds moveClass, 88 stance,
   * and 89 the underbarrel inventory fields. */
- CHECK(CURSOR_HINT_COUNT==6 && PS_CURSOR_HINT_BITS==3 && CURSOR_HINT_INSERTION_ENEMY==5 && PROTOCOL_VERSION==95);
+ CHECK(CURSOR_HINT_COUNT==6 && PS_CURSOR_HINT_BITS==3 && CURSOR_HINT_INSERTION_ENEMY==5 && PROTOCOL_VERSION==96);
  /* MW2's shot count in its three bits: every value it takes (to BG_SHOT_COUNT_MAX, MW2's cap
   * of 4) and the rest of the field, each from every other and alone in a delta; and the three
   * low weapFlags bits used by the trigger and reload. */
@@ -322,6 +322,14 @@ int main(void) {
     CHECK(!msg.overflowed); MSG_BeginReading(&msg);
     MSG_ReadDeltaPlayerstate(&msg,&from,&decoded);
     CHECK(decoded.grenadeTimeLeft==fuses[j]);
+   } }
+ { const int timers[]={0,-170000,176000};
+   for(i=0;i<3;i++) for(j=0;j<3;j++) {
+    memset(&from,0,sizeof(from)); to=from;
+    from.deadweightEnd=timers[i]; to.deadweightEnd=timers[j];
+    to.perks=1<<(PERK_DEADWEIGHT-1); to.ammo[MAX_WEAPONS-1]=1;
+    to.stats[STAT_WEAPONS]=1<<WP_DEADWEIGHT;
+    decoded=RoundTrip(&from,&to); CHECK(!memcmp(&decoded,&to,sizeof(to)));
    } }
  TestStanceWire();
  TestStanceUsercmd();

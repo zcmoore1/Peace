@@ -119,7 +119,12 @@ void trap_GetUserinfo(int n,char *b,int s) { (void)n; if(s>0) b[0]=0; }
 void trap_SetUserinfo(int n,const char *b) { (void)n;(void)b; }
 void trap_SetConfigstring(int n,const char *s) { (void)n;(void)s; }
 void trap_GetConfigstring(int n,char *b,int s) { (void)n; if(s>0) b[0]=0; }
-void trap_SendServerCommand(int n,const char *s) { (void)n;(void)s; }
+static char lastBagCommand[64], bagTicket[24], bagChoice[BG_CLASS_STRING_SIZE];
+int trap_Argc(void) { return 3; }
+void trap_Argv(int n,char *out,int size) { Q_strncpyz(out,n==1 ? bagTicket : bagChoice,size); }
+void trap_SendServerCommand(int n,const char *s) {
+ if(n==0 && !strncmp(s,"dw",2)) Q_strncpyz(lastBagCommand,s,sizeof(lastBagCommand));
+}
 void trap_LocateGameData(gentity_t *g,int n,int s,playerState_t *c,int cs) { (void)g;(void)n;(void)s;(void)c;(void)cs; }
 void trap_SnapVector(float *v) { v[0]=rintf(v[0]); v[1]=rintf(v[1]); v[2]=rintf(v[2]); }
 void trap_DropClient(int n,const char *r) { (void)n;(void)r; }
@@ -799,9 +804,70 @@ static void TestProne(void) {
  World();
 }
 
+/* Real server and movement from weapon swap through class delivery. */
+static void DrawBag(void) {
+ int i;
+ cmdWeapon=BG_SlotCommand(ps,SLOT_SECONDARY);
+ for(i=0;i<500 && !ps->deadweightEnd;i++) Frame(0);
+ CHECK(ps->weapon==WP_DEADWEIGHT && ps->deadweightEnd==-level.time);
+ CHECK(!strcmp(lastBagCommand,va("dwmenu %i",level.time)));
+ Com_sprintf(bagTicket,sizeof(bagTicket),"%i",level.time);
+}
+static void TestDeadweight(void) {
+ gentity_t *player=&g_entities[THROWER];
+ bg_class_t *spawn=&cl[THROWER].pers.selectedLoadout;
+ int deadline, ticket;
+ Reset(TKNIFE);
+ spawn->perk[0]=PERK_DEADWEIGHT;
+ G_EquipClass(player,spawn);
+ ps->ammo[WP_SHOTGUN]=2;
+ ps->ammo[WP_THROWING_KNIFE]=0;
+ player->health=ps->stats[STAT_HEALTH]=47;
+ ps->persistant[PERS_SCORE]=5;
+ DrawBag();
+ ticket=ps->deadweightEnd;
+ Q_strncpyz(bagChoice,"invalid",sizeof(bagChoice));
+ G_DeadweightChoice(player);
+ CHECK(ps->deadweightEnd==ticket);
+ Q_strncpyz(bagChoice,"back",sizeof(bagChoice));
+ G_DeadweightChoice(player);
+ CHECK(!ps->deadweightEnd && !strcmp(lastBagCommand,"dwclose"));
+ CHECK(ps->weapon==WP_SHOTGUN && ps->ammo[WP_SHOTGUN]==2 && !ps->ammo[WP_THROWING_KNIFE]);
+
+ DrawBag();
+ CHECK(BG_SerializeClass(spawn,bagChoice,sizeof(bagChoice)));
+ Com_sprintf(bagTicket,sizeof(bagTicket),"%i",-ticket);
+ G_DeadweightChoice(player);
+ CHECK(ps->deadweightEnd==-level.time);
+ Com_sprintf(bagTicket,sizeof(bagTicket),"%i",level.time);
+ G_DeadweightChoice(player);
+ deadline=level.time+6000;
+ CHECK(ps->deadweightEnd==deadline);
+ CHECK(BG_SerializeClass(BG_Class(0),bagChoice,sizeof(bagChoice)));
+ G_DeadweightChoice(player); /* cannot change the selected kit during the countdown */
+ cmdWeapon=BG_SlotCommand(ps,SLOT_PRIMARY);
+ forwardMove=127;
+ Frames(BUTTON_ATTACK|BUTTON_MELEE|BUTTON_LETHAL|BUTTON_TACTICAL|BUTTON_ADS|BUTTON_USE_RELOAD,6000-CMD_MSEC);
+ CHECK(ps->weapon==WP_DEADWEIGHT && ps->deadweightEnd==deadline && ps->origin[0]>0);
+ CHECK(!ps->weaponAction && ps->ammo[WP_SHOTGUN]==2 && !ps->ammo[WP_THROWING_KNIFE]);
+ Frame(0);
+ CHECK(level.time==deadline && !ps->deadweightEnd && ps->weapon==WP_SHOTGUN);
+ CHECK(ps->ammo[WP_SHOTGUN]==BG_WeaponMagSize(WP_SHOTGUN) && ps->ammo[WP_THROWING_KNIFE]==1);
+ CHECK(player->health==47 && ps->persistant[PERS_SCORE]==5 && ps->origin[0]>0);
+ CHECK(BG_HasPerk(ps,PERK_DEADWEIGHT));
+
+ DrawBag();
+ G_DeadweightChoice(player);
+ CHECK(ps->deadweightEnd==level.time+6000);
+ g_gametype.integer=GT_SND; sndCanDamage=qfalse; EndFrames();
+ CHECK(!ps->deadweightEnd && !strcmp(lastBagCommand,"dwclose"));
+ CHECK(BG_HasPerk(ps,PERK_DEADWEIGHT));
+}
+
 int main(void) {
  TestData(); TestThrow(); TestCook(); TestChoppedCookOut(); TestDeathDrop(); TestReleaseOnFatalFall();
  TestProne();
  TestEventRing();
+ TestDeadweight();
  printf("PASS: %d offhand server checks\n",checks); return 0;
 }

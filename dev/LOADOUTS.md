@@ -28,13 +28,19 @@ and **CREATE A CLASS** entries and the existing console commands remain availabl
 
 The editor uses a private draft. Back from a changed loadout asks whether to
 **KEEP EDITING** or **DISCARD CHANGES**; Back from a picker preserves the draft.
-Selecting or editing a class never refills the current life's ammo.
+Changes made through the pause menu take effect on spawn.
 
 Melee is always a button action. It is not selectable as a primary/secondary.
 Each of the three perk slots can select **None**, **Muscle Memory**, **9 Lives**,
-**Inaudible**, **Second Nature**, or **Lightweight**. Perks must
-be distinct; choose any three of the five, or leave slots empty. Existing presets
-are unchanged.
+**Inaudible**, **Second Nature**, **Lightweight**, or **Deadweight**. Choose up to
+three distinct perks.
+
+- Deadweight replaces the secondary with a kit bag. Use the normal weapon swap
+  to draw it, then choose any saved class or preset. Back puts the bag away.
+  The swap takes six seconds. You can move during that time. On completion you
+  receive the selected weapons, full starting ammo, equipment and perks. Pick
+  the same class for a refill. A class with Deadweight can use the bag again.
+  The change lasts for this life. Your next spawn uses your equipped class.
 
 - Muscle Memory is MW2's Sleight of Hand with its Pro. It was Quick Reload,
   and keeps that perk's saved ID, so existing classes keep it.

@@ -1144,6 +1144,7 @@ netField_t	playerStateFields[] =
 { PSF(weaponShotCount), 3 },	// MW2's netfield 0x742600 {0x200, 3}
 { PSF(reloadSettleClock), 16 },	// the reload's re-armed delay; MW2 nets weaponDelay in 16 bits (0x7422F0)
 { PSF(perks), PS_PERK_BITS },
+{ PSF(deadweightEnd), 32 },
 { PSF(moveClass), PS_MOVECLASS_BITS },
 { PSF(jumpLand), -12 },
 { PSF(jumpWait), 10 },

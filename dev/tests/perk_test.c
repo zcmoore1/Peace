@@ -38,6 +38,7 @@ static void TestCatalog(void) {
   CHECK(BG_SerializeClass(&cl,text,sizeof(text)) && BG_ParseClass(text,&copy));
   CHECK(!memcmp(&cl,&copy,sizeof(cl)));
   BG_ApplyClass(&ps,&copy);
+  CHECK(ps.stats[STAT_SLOT_SECONDARY]==((a==PERK_DEADWEIGHT || b==PERK_DEADWEIGHT || c==PERK_DEADWEIGHT) ? WP_DEADWEIGHT : copy.slot[1]));
   for(i=1;i<BG_PERK_COUNT;i++) CHECK(BG_HasPerk(&ps,i)==(i==a || i==b || i==c));
   /* Lightweight multiplies the spawn class's speed (the Assault preset's
    * Machinegun: rifle, 0.95), as MW2's setMoveSpeedScale(0.95 * 1.07) */

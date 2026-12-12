@@ -284,6 +284,7 @@ struct gclient_s {
 	int			oldbuttons;
 	int			latched_buttons;
 	bg_activate_t	activate;		// MW2's use and use/reload history (BG_UpdateActivate)
+	bg_class_t      deadweightLoadout; // destination for this life only
 	int				knifeMax;		// throwing knives this life started with: a pickup's room
 	int				useHold;		// MW2's useHoldEntity: the knife or Tactical Insertion a held use is taking
 	int				useHoldSpawn;	// its timestamp, so a reused entity number is not it
@@ -655,6 +656,8 @@ void CopyToBodyQue( gentity_t *ent );
 void ClientRespawn(gentity_t *ent);
 void BeginIntermission (void);
 void InitBodyQue (void);
+void G_EquipClass(gentity_t *ent, const bg_class_t *loadout);
+void G_DeadweightChoice(gentity_t *ent);
 void ClientSpawn( gentity_t *ent );
 void player_die (gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int mod);
 void AddScore( gentity_t *ent, vec3_t origin, int score );

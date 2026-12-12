@@ -1003,6 +1003,22 @@ static void CG_ServerCommand( void ) {
 		return;
 	}
 
+	if (!strcmp(cmd, "dwmenu")) {
+		if (cg.demoPlayback) return;
+#ifdef MISSIONPACK
+		CG_CenterPrint("Deadweight\nUse class 0-8 to choose a kit or class back to cancel.", SCREEN_HEIGHT / 3, SMALLCHAR_WIDTH);
+#else
+		trap_SendConsoleCommand(va("ui_deadweight %i\n", atoi(CG_Argv(1))));
+#endif
+		return;
+	}
+	if (!strcmp(cmd, "dwclose")) {
+#ifndef MISSIONPACK
+		trap_SendConsoleCommand("ui_enddeadweight\n");
+#endif
+		CG_DeadweightPrimary();
+		return;
+	}
 	if ( !strcmp( cmd, "cp" ) ) {
 		CG_CenterPrint( CG_Argv(1), SCREEN_HEIGHT * 0.30, BIGCHAR_WIDTH );
 		return;

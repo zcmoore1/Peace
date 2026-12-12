@@ -1011,6 +1011,9 @@ Only in One Flag CTF games
 	{ "weapon_g19", "sound/misc/w_pkup.wav",
 	  { "models/weapons2/g19/world.md3", NULL, NULL, NULL },
 	  "icons/peace_g19", "G19", 15, IT_WEAPON, WP_G19, "", "" },
+	{ "weapon_deadweight", NULL,
+	  { "models/weapons2/deadweight/bag.md3", NULL, NULL, NULL },
+	  "icons/peace_deadweight", "Deadweight Bag", 0, IT_WEAPON, WP_DEADWEIGHT, "", "" },
 	{NULL}
 };
 

@@ -704,6 +704,7 @@ void CG_RegisterWeapon( int weaponNum ) {
 
 	weaponInfo->weaponIcon = trap_R_RegisterShader( item->icon );
 	weaponInfo->ammoIcon = trap_R_RegisterShader( item->icon );
+	if (weaponNum == WP_DEADWEIGHT) return;
 
 	for ( ammo = bg_itemlist + 1 ; ammo->classname ; ammo++ ) {
 		if ( ammo->giType == IT_AMMO && ammo->giTag == weaponNum ) {
@@ -1620,6 +1621,16 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	VectorMA( hand.origin, cg_gun_y.value, cg.refdef.viewaxis[1], hand.origin );
 	VectorMA( hand.origin, cg_gun_z.value, cg.refdef.viewaxis[2], hand.origin );
 
+	if (ps->weapon == WP_DEADWEIGHT) {
+		AnglesToAxis(angles, hand.axis);
+		VectorMA(hand.origin, 18, hand.axis[0], hand.origin);
+		VectorMA(hand.origin, -3, hand.axis[1], hand.origin);
+		VectorMA(hand.origin, -7, hand.axis[2], hand.origin);
+		hand.hModel = weapon->weaponModel;
+		hand.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT;
+		trap_R_AddRefEntityToScene(&hand);
+		return;
+	}
 	if ( weapon->viewModel ) {
 		refEntity_t flash;
 		qboolean knifeFitted = qfalse;
@@ -1890,6 +1901,10 @@ static void CG_SelectWeaponSlotMode( const playerState_t *ps, int slot, qboolean
 static void CG_SelectWeaponSlot( const playerState_t *ps, int slot ) {
 	if (slot < 0 || slot >= SLOT_COUNT) slot = SLOT_PRIMARY;
 	CG_SelectWeaponSlotMode( ps, slot, (ps->slotFlags[slot] & BG_GUN_ALTERNATE) != 0 );
+}
+
+void CG_DeadweightPrimary(void) {
+	if (cg.snap) CG_SelectWeaponSlot(&cg.snap->ps, SLOT_PRIMARY);
 }
 
 // MW2's CycleWeapPrimary (59ed40), which weapnext and weapprev both run. From

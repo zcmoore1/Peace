@@ -331,6 +331,7 @@ extern void InGame_Cache( void );
 extern void UI_InGameMenu(void);
 void UI_ClassCvars(void);
 void UI_ClassesMenu(void);
+void UI_DeadweightMenu(int ticket);
 void UI_CreateClassMenu(int slot);
 
 //

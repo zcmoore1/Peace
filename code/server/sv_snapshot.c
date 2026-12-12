@@ -577,6 +577,7 @@ static qboolean SV_BuildReplaySnapshot( clientSnapshot_t *out ) {
 	// Rebase absolute clocks onto the live transport timeline. Durations and
 	// elapsed weapon/note clocks stay untouched. No live entity or ps is edited.
 	out->ps.commandTime += offset;
+	if ( out->ps.deadweightEnd > 0 ) out->ps.deadweightEnd += offset;
 	if ( out->ps.externalEventTime ) out->ps.externalEventTime += offset;
 	for ( i = 0; i < MAX_POWERUPS; i++ ) {
 		if ( out->ps.powerups[i] && out->ps.powerups[i] < INT_MAX - offset ) out->ps.powerups[i] += offset;

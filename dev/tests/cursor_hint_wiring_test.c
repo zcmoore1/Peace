@@ -18,6 +18,9 @@ void QDECL G_Error(const char *fmt,...) { (void)fmt; abort(); }
 void QDECL G_Printf(const char *fmt,...) { (void)fmt; }
 void QDECL G_LogPrintf(const char *fmt,...) { (void)fmt; }
 void ClientBegin(int n) { (void)n; }
+qboolean G_SNDCanDamage(gentity_t *e) { (void)e; return qtrue; }
+void trap_SendServerCommand(int n,const char *s) { (void)n; (void)s; }
+void G_EquipClass(gentity_t *e,const bg_class_t *c) { (void)e; (void)c; abort(); }
 void G_Damage(gentity_t *t,gentity_t *i,gentity_t *a,vec3_t d,vec3_t p,int damage,int flags,int mod) {(void)t;(void)i;(void)a;(void)d;(void)p;(void)damage;(void)flags;(void)mod;}
 qboolean G_SNDClientEndFrame(gentity_t *e) { (void)e; return qfalse; }
 qboolean G_SNDFrozen(gentity_t *e) { (void)e; return qfalse; }

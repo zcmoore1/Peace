@@ -4102,6 +4102,7 @@ float BG_WeaponPickupDistance(const playerState_t *ps, const entityState_t *item
 	vec3_t origin, delta;
 	float distance;
 	if (ps->stats[STAT_HEALTH] <= 0 || ps->pm_type != PM_NORMAL ||
+		BG_ActiveSlotWeapon(ps) == WP_DEADWEIGHT ||
 		!BG_WeaponItem(item, &gun) || BG_MatchingWeaponSlot(ps, &gun) >= 0) return -1;
 	if (item->modelindex2 && item->clientNum == ps->clientNum && time < item->time + BG_PICKUP_OWNER_DELAY) return -1;
 	// MW2's player_useRadius, from the eye to the item's centre
@@ -4629,7 +4630,7 @@ void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
 
 	// Two weapon slots.
 	for ( i = 0; i < SLOT_COUNT; i++ ) {
-		w = cl->slot[i];
+		w = BG_ClassSlotWeapon(cl, i);
 		if ( w <= WP_NONE || w >= WP_NUM_WEAPONS ) {
 			w = WP_MACHINEGUN;
 		}
@@ -4645,7 +4646,7 @@ void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
 			ps->ammoReserve[BG_AlternateWeapon(w)] = ps->slotAltReserve[i];
 		}
 		ps->slotFlags[i] = 0;
-		ps->slotAttachments[i] = cl->attachments[i] < 0 ? 0 : cl->attachments[i];
+		ps->slotAttachments[i] = w == WP_DEADWEIGHT || cl->attachments[i] < 0 ? 0 : cl->attachments[i];
 	}
 	ps->stats[STAT_ACTIVE_SLOT] = SLOT_PRIMARY;
 	// MW2's class speed is the primary's at spawn (_class.gsc sets
@@ -4670,6 +4671,9 @@ void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
 	ps->stats[STAT_USE_TARGET]   = -1;
 	ps->stats[STAT_USE_PROGRESS] = 0;
 
+	ps->deadweightEnd = 0;
+	ps->weaponShotCount = ps->grenadeTimeLeft = 0;
+	ps->pm_flags &= ~(PMF_PENDING_MAG | PMF_ADS);
 	ps->weapon      = cl->slot[SLOT_PRIMARY];
 	ps->weaponstate = WEAPON_READY;
 	ps->weaponTime = 0;
@@ -7507,6 +7511,15 @@ void PmoveSingle (pmove_t *pmove) {
 	float	oldViewYaw;
 
 	pm = pmove;
+
+	// Keep walking, jumping and changing stance while handling the bag. A
+	// confirmed selection holds this slot until the server delivers the kit.
+	if (pm->ps->weapon == WP_DEADWEIGHT) {
+		pm->cmd.buttons &= BUTTON_STANCE_MASK | BUTTON_TALK | BUTTON_WALKING;
+		pm->ps->weapFlags &= ~PWF_USE_RELOAD;
+		if (pm->ps->deadweightEnd)
+			pm->cmd.weapon = BG_SlotCommand(pm->ps, SLOT_SECONDARY);
+	}
 
 	// this counter lets us debug movement problems with a journal
 	// by setting a conditional breakpoint fot the previous frame

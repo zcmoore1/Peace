@@ -1714,8 +1714,9 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		oldcmd = cmd;
 	}
 
-	// save time for ping calculation
-	cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked = svs.time;
+	// save time for ping calculation: the first packet to acknowledge the
+	// message, as MW2's does
+	SV_MessageAcked( cl );
 
 	// TTimo
 	// catch the no-cp-yet situation before SV_ClientEnterWorld

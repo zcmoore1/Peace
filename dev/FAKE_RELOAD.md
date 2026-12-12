@@ -698,6 +698,19 @@ interval; the model's 100ms row at 17ms frames
 100, 79, 45, 11 and 0%. Real time is not repeatable to the millisecond, so
 this is a measurement and not a test.
 
+The ping the server shows for a client is measured as MW2's is (a message
+stamped on the real clock as it is sent and by the first packet that
+acknowledges it, and the middle one of those times; `SV_ClientPing`): in those
+runs it read 8 or 9ms with no delay set (a message waits up to a client frame
+for the client's next packet), 60 with `sv_packetdelay 25`, 61 with
+`cl_packetdelay 40` and 111 with both, which is what each setting holds a
+packet for. ioquake3's stamps, a message stamped again by every packet that
+still named it and in the server frame's time, read 53, 101, 107 and about
+160: half a 100ms snapshot interval too many. Your own host reads two of its
+frames, 34 at 57 a second: its snapshot is read a frame after it was sent
+("The clock and the host", above) and the server reads the packet that
+acknowledges it a frame after that.
+
 ## The cost to ordinary play (as in MW2)
 
 - On use/reload, the server decides the reload, so online every X reload starts

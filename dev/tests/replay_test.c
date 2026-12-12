@@ -234,8 +234,95 @@ static void TestSnapshotRate(void) {
  lanForceRate.integer=1;
 }
 
+/* MW2's ping. A message is stamped with the real clock as it is sent
+ * (SV_SendMessageToClient, 0x48ff43-0x48ff55) and again by the first packet
+ * of the client's that acknowledges it, and only by that one (the user move
+ * reader, 0x4b9f31-0x4b9f70); the ping is the middle one of those times
+ * (SV_CalcPings, 0x626b40: sorted, of an even count the mean of the middle
+ * two, 999 at most and with none). Quake 3 stamped a message again with every
+ * packet that still named it, in server frame time, and took the mean. */
+static int realClock;
+int Sys_Milliseconds(void) { return realClock; }
+void SV_Netchan_Transmit(client_t *client,msg_t *msg) { (void)msg; client->netchan.outgoingSequence++; }
+static client_t pinged;
+static int PingOf(const int *deltas,int count) {
+ int i;
+ memset(&pinged,0,sizeof(pinged));
+ /* spread over the ring, so the order they are found in is not the sorted one */
+ for(i=0;i<count;i++) {
+  clientSnapshot_t *f=&pinged.frames[(i*13+5)&PACKET_MASK];
+  f->messageSent=70000+i*100; f->messageAcked=f->messageSent+deltas[i];
+ }
+ return SV_ClientPing(&pinged);
+}
+static void TestPing(void) {
+ static const int one[]={40}, two[]={60,40}, three[]={200,10,30}, four[]={41,10,30,20}, odd[]={31,10,41,20};
+ static const int outlier[]={10,900,10,10,10}, zero[]={50,0,0}, late[]={1000,1000,1000}, lateTwo[]={990,1010};
+ static const int nearly[]={999,5,999};
+ msg_t msg; client_t *c=&pinged; clientSnapshot_t *f;
+ int latency, frame, interval, phase, t, seq, i, sentAt[256], sends, low, high;
+ /* the middle one, worked out by hand */
+ CHECK(PingOf(one,1)==40); CHECK(PingOf(two,2)==50); CHECK(PingOf(three,3)==30);
+ CHECK(PingOf(four,4)==25);	/* (20 + 30) / 2 */
+ CHECK(PingOf(odd,4)==25);	/* (20 + 31) / 2, rounded down */
+ CHECK(PingOf(outlier,5)==10);	/* the mean would be 190 */
+ CHECK(PingOf(zero,3)==0);	/* a message acknowledged in the millisecond it was sent counts */
+ CHECK(PingOf(late,3)==999); CHECK(PingOf(lateTwo,2)==999); CHECK(PingOf(nearly,3)==999);
+ /* nothing acknowledged: 999. A message sent and not acknowledged is not counted */
+ memset(c,0,sizeof(*c)); memset(&msg,0,sizeof(msg)); msg.cursize=77;
+ CHECK(SV_ClientPing(c)==999);
+ realClock=5000; SV_SendMessageToClient(&msg,c);
+ f=&c->frames[0];
+ CHECK(c->netchan.outgoingSequence==1 && f->messageSize==77 && f->messageSent==5000 && f->messageAcked==-1);
+ CHECK(SV_ClientPing(c)==999);
+ /* a packet that names a message never sent stamps nothing */
+ realClock=5010; c->messageAcknowledge=7; SV_MessageAcked(c);
+ CHECK(!c->frames[7].messageAcked && SV_ClientPing(c)==999);
+ /* the first packet to name the message stamps it; the packets after it, which
+    name it until the next message arrives, do not move the stamp */
+ realClock=5038; c->messageAcknowledge=0; SV_MessageAcked(c);
+ CHECK(f->messageAcked==5038 && SV_ClientPing(c)==38);
+ for(t=5055;t<5140;t+=17) { realClock=t; SV_MessageAcked(c); CHECK(f->messageAcked==5038); }
+ CHECK(SV_ClientPing(c)==38);
+ /* the slot's next message starts over */
+ c->netchan.outgoingSequence=PACKET_BACKUP; realClock=9000; SV_SendMessageToClient(&msg,c);
+ CHECK(f->messageSent==9000 && f->messageAcked==-1 && SV_ClientPing(c)==999);
+ realClock=9021; c->messageAcknowledge=PACKET_BACKUP; SV_MessageAcked(c);
+ CHECK(f->messageAcked==9021 && SV_ClientPing(c)==21);
+ /* A client `latency` ms away each way that sends a packet every `frame` ms,
+    each naming the newest message it has: a message sent at s reaches it at
+    s + latency, the next packet leaves within a frame of that and reaches the
+    server latency later. So every time is from twice the latency to a frame
+    less a millisecond over it, and so is the ping: whatever the snapshot
+    interval, and wherever in it the client's frames fall. */
+ for(latency=0;latency<=100;latency+=25) for(frame=8;frame<=33;frame+=(frame==8 ? 9 : 16))
+ for(interval=50;interval<=100;interval+=50) for(phase=0;phase<frame;phase++) {
+  memset(c,0,sizeof(*c)); sends=0; low=9999; high=-1;
+  for(t=1000;t<1000+interval*60;t++) {
+   realClock=t;
+   if((t-1000)%interval==0 && sends<(int)ARRAY_LEN(sentAt)) {
+    CHECK(c->netchan.outgoingSequence==sends);
+    sentAt[sends++]=t; SV_SendMessageToClient(&msg,c);
+   }
+   /* the packet that left the client at t - latency arrives */
+   if(t-latency-phase>=1000 && (t-latency-phase)%frame==0) {
+    for(seq=-1,i=0;i<sends;i++) if(sentAt[i]+latency<=t-latency) seq=i;
+    if(seq>=0) { c->messageAcknowledge=seq; SV_MessageAcked(c); }
+   }
+  }
+  CHECK(sends>PACKET_BACKUP);	/* the ring went round */
+  for(i=0;i<PACKET_BACKUP;i++) if(c->frames[i].messageAcked>0) {
+   t=c->frames[i].messageAcked-c->frames[i].messageSent;
+   if(t<low) low=t;
+   if(t>high) high=t;
+  }
+  CHECK(low>=2*latency && high<2*latency+frame);
+  CHECK(SV_ClientPing(c)>=low && SV_ClientPing(c)<=high);
+ }
+}
+
 int main(void) {
- TestLobby(8); TestLobby(25); TestLobby(50); TestLobby(100); TestBoundaries(); TestSnapshotRate();
- printf("PASS: %i replay visibility, timing, lobby, isolation, reset and snapshot rate checks\n",checks);
+ TestLobby(8); TestLobby(25); TestLobby(50); TestLobby(100); TestBoundaries(); TestSnapshotRate(); TestPing();
+ printf("PASS: %i replay visibility, timing, lobby, isolation, reset, snapshot rate and ping checks\n",checks);
  return 0;
 }

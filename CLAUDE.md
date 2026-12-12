@@ -1430,7 +1430,16 @@ read it in a session, never commit it.
   models it for every ping row (`dev/FAKE_RELOAD.md`). What is left on your
   own host is MW2's own: its clock moves a millisecond a snapshot, so a
   frame-counted bind lands at most places in that drift and not at all of
-  them (`dev/MACROS.md`, "How often a line lands").
+  them (`dev/MACROS.md`, "How often a line lands"). The scoreboard's ping is
+  measured as MW2's is: a message is stamped on the
+  real clock as it is sent (`SV_SendMessageToClient`, MW2's 0x48ff43) and by
+  the first packet of the client's that acknowledges it, that one only
+  (`SV_MessageAcked`, 0x4b9f31-0x4b9f70), and the ping is the middle one of
+  those times (`SV_ClientPing`, MW2's `SV_CalcPings` 0x626b40). Quake 3
+  stamped a message again with every packet that still named it, in server
+  frame time, and took the mean: with a snapshot every 100ms an internet
+  client's ping read about 50ms high. Nothing in the game reads the ping;
+  `replay_test.c`'s `TestPing` checks it.
 - **The gun never un-plays an action it showed (owner's rule).**
   `cg_weappicture.c` draws the viewmodel from its own run of the client's
   commands through the real `Pmove` once prediction is corrected away from a

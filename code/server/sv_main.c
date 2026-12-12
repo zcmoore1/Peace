@@ -893,10 +893,8 @@ Updates the cl->ping variables
 ===================
 */
 static void SV_CalcPings( void ) {
-	int			i, j;
+	int			i;
 	client_t	*cl;
-	int			total, count;
-	int			delta;
 	playerState_t	*ps;
 
 	for (i=0 ; i < sv_maxclients->integer ; i++) {
@@ -914,24 +912,8 @@ static void SV_CalcPings( void ) {
 			continue;
 		}
 
-		total = 0;
-		count = 0;
-		for ( j = 0 ; j < PACKET_BACKUP ; j++ ) {
-			if ( cl->frames[j].messageAcked <= 0 ) {
-				continue;
-			}
-			delta = cl->frames[j].messageAcked - cl->frames[j].messageSent;
-			count++;
-			total += delta;
-		}
-		if (!count) {
-			cl->ping = 999;
-		} else {
-			cl->ping = total/count;
-			if ( cl->ping > 999 ) {
-				cl->ping = 999;
-			}
-		}
+		// MW2's: the middle one of the acknowledged messages' times
+		cl->ping = SV_ClientPing( cl );
 
 		// let the game dll know about the ping
 		ps = SV_GameClientNum( i );

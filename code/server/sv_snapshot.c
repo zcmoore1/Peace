@@ -751,13 +751,74 @@ Called by SV_SendClientSnapshot and SV_SendClientGameState
 */
 void SV_SendMessageToClient(msg_t *msg, client_t *client)
 {
-	// record information about the message
-	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSize = msg->cursize;
-	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSent = svs.time;
-	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageAcked = -1;
+	clientSnapshot_t	*frame = &client->frames[client->netchan.outgoingSequence & PACKET_MASK];
+
+	// record information about the message. The time sent is the real
+	// clock's, as MW2 stamps it (0x48ff43-0x48ff55), not the server frame's:
+	// the ping is measured from it (SV_MessageAcked, SV_ClientPing)
+	frame->messageSize = msg->cursize;
+	frame->messageSent = Sys_Milliseconds();
+	frame->messageAcked = -1;
 
 	// send the datagram
 	SV_Netchan_Transmit(client, msg);
+}
+
+/*
+=======================
+SV_MessageAcked
+
+A packet of the client's acknowledges a message. The first packet to name a
+message stamps it, on the real clock, and a message never sent is not
+stamped: MW2's user move reader, 0x4b9f31-0x4b9f70. Quake 3 stamped it again
+with every packet that still named it, in the server frame's time: with a
+snapshot only every 100ms (SV_ClientSnapshotMsec) and a packet every client
+frame, that read a ping about half a snapshot interval too high.
+=======================
+*/
+void SV_MessageAcked( client_t *client ) {
+	clientSnapshot_t	*frame = &client->frames[client->messageAcknowledge & PACKET_MASK];
+
+	if ( frame->messageSent != 0 && frame->messageAcked <= 0 ) {
+		frame->messageAcked = Sys_Milliseconds();
+	}
+}
+
+/*
+=======================
+SV_ClientPing
+
+MW2's SV_CalcPings for one client (0x626b40): the time from sent to
+acknowledged of every message a packet has acknowledged, sorted, and the
+middle one of them (of an even count, the mean of the middle two); 999 at
+most, and 999 with none acknowledged. Quake 3 took the mean of them all.
+=======================
+*/
+static int QDECL SV_PingCompare( const void *a, const void *b ) {
+	return *(const int *)a - *(const int *)b;
+}
+
+int SV_ClientPing( const client_t *client ) {
+	int		deltas[PACKET_BACKUP];
+	int		i, count, ping;
+
+	count = 0;
+	for ( i = 0 ; i < PACKET_BACKUP ; i++ ) {
+		if ( client->frames[i].messageAcked <= 0 ) {
+			continue;
+		}
+		deltas[count++] = client->frames[i].messageAcked - client->frames[i].messageSent;
+	}
+	if ( !count ) {
+		return 999;
+	}
+	qsort( deltas, count, sizeof( deltas[0] ), SV_PingCompare );
+	if ( count & 1 ) {
+		ping = deltas[count / 2];
+	} else {
+		ping = ( deltas[count / 2 - 1] + deltas[count / 2] ) / 2;
+	}
+	return ping > 999 ? 999 : ping;
 }
 
 

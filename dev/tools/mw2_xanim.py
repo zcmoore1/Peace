@@ -17,7 +17,13 @@
 SOURCE is a zone file (.ff), an inflated zone, or the report dev/tools/mw2_animdump.ps1 writes
 from the owner's own install. Nothing here is MW2's data: it only reads it.
 
-A zone file is 21 bytes of header (IWffu100, version 276) and one zlib stream. In the inflated
+A zone file is 21 bytes of header (version 276) and one zlib stream. In an unsigned zone
+(IWffu100: single player's and IW4x's) the stream follows the header. A signed zone (IWff0100:
+multiplayer's, common_mp.ff among them) is taken from there in blocks of 0x2000 bytes, as MW2's
+own loader takes it (iw4x.exe 0x5BA560 and its twin 0x5B9870; the first block, 0x5BA3E0 and
+0x5B96F0): first the auth header, which starts IWffs100, then groups of one block of 0x100
+hashes and up to 0x100 blocks of the stream. Nothing is encrypted, and no hash or signature is
+checked here. In the inflated
 zone an asset's struct is followed at once by what its pointers name, in the order the game's
 loader takes them, with no padding. Layouts and that order are IW4x's (iw4x-client
 src/Game/Structs.hpp: XAnimParts, 88 bytes; XModel, 304; AssetInterfaces/IXAnimParts.cpp and
@@ -45,6 +51,10 @@ MODEL_SIZE = 304                # XModel
 Q = 1.0 / 32767.0               # iw4x.exe 0x719BB8
 IDENTITY = (0.0, 0.0, 0.0, 1.0)
 NAME = re.compile(rb'[A-Za-z0-9_@\-\.\$\+/]{3,100}')
+
+BLOCK = 0x2000                  # a signed zone is taken in blocks of this many bytes, iw4x.exe 0x5BA560
+GROUP_BLOCKS = 0x100            # blocks of its stream that follow each block of their hashes
+AUTH_START = b'IWffs100'        # what a signed zone's first block starts with, 0x5BA3E0
 
 FORCED_IDLE_TIME = 0.5          # WeaponRunXModelAnims, iw4x.exe 0x59B5E0
 FIRST_WEIGHT = 0.001            # a weight of exactly 0 starts at this much of its goal, 0x652380
@@ -437,12 +447,38 @@ def script_strings(z):
     return out
 
 
+def signed_stream(data):
+    """The zlib stream of a signed zone: what follows its 21 bytes of header, less the auth
+    block and each group's block of hashes."""
+    body = memoryview(data)[21:]
+    if len(body) < BLOCK:
+        raise SystemExit('a signed zone file that ends inside its first block, %d bytes in' % len(body))
+    group = BLOCK * (1 + GROUP_BLOCKS)
+    return b''.join(body[at + BLOCK:at + group] for at in range(BLOCK, len(body), group))
+
+
 def inflate(data):
-    """The zone inside a .ff."""
+    """The zone inside a .ff. A zone whose body starts IWffs100 is a signed one, whatever its
+    header's first eight letters (the dump tool takes it the same way)."""
+    if len(data) < 29:
+        raise SystemExit('not an MW2 zone file: %d bytes' % len(data))
     magic, version = data[:8], struct.unpack_from('<I', data, 8)[0]
-    if magic != b'IWffu100' or version != 276:
-        raise SystemExit('not an MW2 zone file: %r, version %d' % (magic, version))
-    return zlib.decompressobj().decompress(data[21:])
+    signed = version == 276 and data[21:29] == AUTH_START
+    if not signed and (version != 276 or magic != b'IWffu100'):
+        raise SystemExit('not an MW2 zone file this reads: %r, version %d, then %r' % (magic, version, data[21:29]))
+    stream = signed_stream(data) if signed else data[21:]
+    kind = 'a signed zone file' if signed else 'a zone file'
+    if signed and stream[:1] != b'\x78':
+        raise SystemExit('%s whose stream starts %s, which is not how zlib\'s does' %
+                         (kind, ' '.join('%02X' % b for b in stream[:16])))
+    z = zlib.decompressobj()
+    try:
+        zone = z.decompress(stream)
+    except zlib.error as ex:
+        raise SystemExit('%s whose stream is damaged: %s' % (kind, ex))
+    if signed and not z.eof:
+        raise SystemExit('%s that ends before its stream does, %d bytes into the zone' % (kind, len(zone)))
+    return zone
 
 
 def load_zone(z, name, lib):

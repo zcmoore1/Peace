@@ -11,6 +11,7 @@ from pathlib import Path
 
 import build_m40a3 as art
 import build_throwingknife as knife_art
+from build_spas_sprint import keyed
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'assets/source/g19/weapon.json'
@@ -83,42 +84,42 @@ def tactical_knife(m, zero):
 
 def wrist_pitch(clip, t, data):
     """Where a clip shows the wrist, in degrees of pitch from where it rests."""
-    # The hand comes into view with the wrist cocked and settles as the draw
-    # ends. The sprint carry tucks it the other way. Every other clip rests.
+    # The hand comes into view with the wrist cocked right over, the blade's
+    # point up and back, and the draw swings it forward into its hold:
+    # support_wrist.draw's keys, a fraction of the draw and the pitch there,
+    # with a smooth curve through them (keyed). The holster is the draw run
+    # backwards. The sprint carry tucks the wrist the other way, from rest and
+    # back to it. Every other clip rests.
     wrist = data['support_wrist']
     if clip in ('raise', 'drop'):
-        phase = t if clip == 'raise' else 1 - t
-        for (a, start), (b, end) in zip(wrist['draw'], wrist['draw'][1:]):
-            if phase <= b:
-                return start + (end - start) * art.ease((phase - a) / (b - a))
-    elif clip.startswith('sprint'):
-        # A sprint clip never shows the hand quite at rest: its first frame is
-        # already sprint_lead into the tuck (and the exit's last still that far
-        # out), as an exported animation's is. See knife_zero.
+        return keyed(wrist['draw'], t if clip == 'raise' else 1 - t, True)[0]
+    if clip.startswith('sprint'):
         carry = 1 if clip == 'sprint_loop' else art.ease(t if clip == 'sprint_in' else 1 - t)
-        lead = data['support_knife']['sprint_lead']
-        return lead + (wrist['sprint_pitch'] - lead) * carry
+        return wrist['sprint_pitch'] * carry
     return 0
 
 
 def knife_zero(data):
     """The blade's joint's zero: the pitch its mesh is built at, counted from
     where the blade rests, which every clip's rotation is counted from. It is
-    just short of half a turn from the rest, the other way from the sprint's
-    tuck. art.iqm stores a clip's first key within half a turn of the zero and
-    every later key on the side of the one before (art.tracks), so the zero
-    decides which side of idle a clip is stored on: idle, the draw, the drop,
-    the shot, the reload and the SF start at the rest or cocked back from it,
-    inside the half turn, and the sprint's three start a little into the tuck
-    (sprint_lead), past it, so they are stored on the far side of idle, all of
-    them. That is how MW2's plain Desert Eagle holds tag_knife: idle 1.3
-    degrees short of half a turn from the joint's own pose and the sprint
-    entry's first frame 1.2 past it (dev/MW2_VIEWMODEL_ANIM.md).
-    Nothing shows it until MW2's forced idle adds a sprint clip to idle without
-    asking (cg_anim.c): then the blade goes the rest of a full turn, the way
-    the tuck was taking it, while the hand, whose joint rests at its own zero,
-    comes back the short way. Provisional: MW2's USP tactical knife clips have
-    not been read (dev/MW2_VIEWMODEL_ANIM.md)."""
+    just short of half a turn from the rest. art.iqm stores a clip's first key
+    within half a turn of the zero and every later key on the side of the one
+    before (art.tracks), so the zero decides which side of idle a clip is
+    stored on. Idle, the holster, the shot, the reload, the SF and the sprint's
+    three start at the rest, inside the half turn, and none of them takes the
+    blade as far again from there: they are stored on idle's side throughout.
+    The draw starts cocked right over, past the half turn from the zero, so
+    its first key is stored the other way round and every key after follows
+    it: the draw is on the far side of idle on every frame, and ends in
+    idle's hold written the other way. That is how MW2's tactical knife
+    pistol stores tag_knife: usp_tactical_mp's pullout on the far side of its
+    idle on every frame, the last one idle's hold written the other way, and
+    its putaway, its sprint's three, its shot and its reload on idle's side
+    (dev/MW2_VIEWMODEL_ANIM.md).
+    Nothing shows it until MW2's forced idle adds the draw to idle without
+    asking (cg_anim.c): then the blade goes the rest of a full turn, on round
+    the way the cock took it, while the hand, whose joint rests at its own
+    zero, comes home the short way. That is MW2's tac flip."""
     return data['support_knife']['zero']
 
 
@@ -252,26 +253,36 @@ def icon_pixel(x, y):
 
 
 def check_knife_sides(animations):
-    """The blade is stored on the far side of idle through all of the sprint's
-    three clips and on idle's side in every other, and no other joint is ever
-    on the far side. A retune that loses any of it stops here."""
+    """The blade is stored on the far side of idle on every frame of the draw,
+    which ends in idle's hold written the other way, and on idle's side in
+    every other clip, and no other joint is ever on the far side. A retune
+    that loses any of it stops here."""
     stored = {name: art.tracks(frames) for name, frames, _, _ in animations}
     rest = stored['idle'][0]
     for name, frames in stored.items():
         for joint in range(len(rest)):
             far = [art.dot(frame[joint][3:7], rest[joint][3:7]) < 0 for frame in frames]
-            want = joint == KNIFE_JOINT and name.startswith('sprint')
+            want = joint == KNIFE_JOINT and name in ('raise', 'first_raise')
             if want and not all(far):
-                raise SystemExit(f'G19 knife: {name} does not store the blade on the far side of idle')
+                raise SystemExit(f'G19 knife: {name} does not store the blade on the far side of idle on every frame')
             if not want and any(far):
                 raise SystemExit(f'G19 knife: {name} stores joint {joint} on the far side of idle')
+            if want and art.dot(frames[-1][joint][3:7], rest[joint][3:7]) > -.9999:
+                raise SystemExit(f'G19 knife: {name} does not end in idle\'s hold')
 
 
 def build():
     data = json.loads((ROOT / SOURCE).read_text())
+    # A clip's length here is the time it is authored over. The draw and the
+    # holster are authored over the lengths of MW2's tactical USP's pullout and
+    # putaway (28 and 30 frames at 30 a second), not the 550 and 449 they are
+    # played in: the game fits a clip to its state's time, as MW2 does
+    # (GetWeaponAnimRate, iw4x 0x59B1F0), and a forced idle lets it run on at
+    # the speed it was authored at (StartWeaponAnim's rate of 1). Every other
+    # clip is authored over its own time.
     clips = {
-        'idle': 1000, 'raise': data['raise_ms'], 'fire': data['fire_ms'],
-        'drop': data['drop_ms'], 'reload_loop': data['reload_ms'],
+        'idle': 1000, 'raise': data['raise_clip_ms'], 'fire': data['fire_ms'],
+        'drop': data['drop_clip_ms'], 'reload_loop': data['reload_ms'],
         'sprint_in': data['sprint_in_ms'], 'sprint_loop': data['sprint_loop_ms'],
         'sprint_out': data['sprint_out_ms'],
         'select_auto': data['switch_ms'], 'select_semi': data['switch_ms'],

@@ -126,7 +126,7 @@ there.
 | `zoomloadtk` | `-ads;+lethal;wait 2;weapnext;wait 7;-lethal;+ads;wait 20;+usereload;wait 5;-usereload;wait 33;-ads` | M300, the throwing knife as lethal, a magazine that is not full | Y cancels the knife; X is let go on the command the rifle is back: the server never reloads and aims, your screen plays the reload (the zoomload) |
 | `shotroll` | `+attack;-attack;wait 2;+usereload;-usereload;wait 37;weapnext;wait 4;+forward;wait 2;+sprint;wait 15;weapnext;wait 10;weapnext;wait 2;-forward;-sprint` | M300 in hand, SPAS, MM | a NAC to the SPAS, a sprint two commands into its raise, Y eleven in, Y back five later as the stick is let go: the SPAS is ready on that command and its picture goes the long way round (the barrel roll) |
 | `glide` | `+forward;wait 2;+sprint;wait 10;weapnext;wait 5;weapnext;wait 2;-forward;-sprint` | any gun | a holster begun in a sprint and taken back as the sprint ends: ready on that command (the glide) |
-| `Tacflip` | `+forward;+sprint;weapnext;wait 5;-forward;-sprint;weapnext` | G19 with the Tactical Knife | the same out of the sprint's entry: the blade goes round (the tac flip) |
+| `Tacflip` | `+forward;+sprint;weapnext;wait 5;-forward;-sprint;weapnext` | G19 with the Tactical Knife, pressed while it is still coming up (swap to it, then press) | its sprint lands in the pistol's draw, the holster begun in it keeps the draw on screen, and Y back as the sprint ends readies the pistol with the draw still playing: the blade goes round (the tac flip). Pressed with the pistol at rest it is the same out of the sprint's entry, which turns nothing |
 
 `fakeshot`'s text is its start; the configs' copies are cut short after it.
 
@@ -347,8 +347,9 @@ at 2 places of 10. MW2 sends from one place, its server's frame.
   file goes through the real console, its class variables and its keys
   included.
 - `dev/tests/weapon_pose_test.c`: the picture on `shotroll`'s own commands (the
-  SPAS goes round the long way, in view on every frame) and on `Tacflip`'s
-  (`TestGunTracks`, `TestKnifeTracks`).
+  SPAS goes round the long way, on screen from when it comes on) and on
+  `Tacflip`'s, with the pistol at rest (the blade stays in the hand) and
+  coming up (it goes round) (`TestGunTracks`, `TestKnifeTracks`).
 - `dev/tests/run-realgame.sh` (`realgame_test.py`, Linux): the built client
   itself, with no screen, on its own listen server. The host's clock at 57, 85
   and 125 a second, then `internac`, the fake shot, `zoomloadtk`, `shotroll`,

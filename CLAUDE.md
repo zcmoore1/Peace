@@ -111,10 +111,16 @@ is stored as, and the skeletons are in the game's zone files
 copies them out of the owner's own install and `dev/tools/mw2_xanim.py` reads
 that report, or a `.ff`, and works out MW2's mix of any two clips
 (`dev/MW2_VIEWMODEL_ANIM.md`, "Reading MW2's animations"). What has been read
-so far is IW4x's public zone, which holds the Desert Eagle's clips under
-MW2's own names (with and without the tactical knife) and CoD4's guns, but
-not the SPAS. The report is the game's data and this repository is public:
-read it in a session, never commit it.
+so far: IW4x's public zone, which holds the Desert Eagle's clips under MW2's
+own names (with and without the tactical knife) and CoD4's guns; and, from
+the owner's install, the game's unsigned zones, which hold the tactical
+USP's clips (`viewmodel_uspmgs_*`, the ones multiplayer's `usp_tactical_mp`
+names) and single-player's SPAS clips (`viewmodel_spas12_*`). Multiplayer's
+SPAS clips (`viewmodel_spas12_HB_*`) are in the signed zones (`IWff0100`),
+which the dump tool reads since that first run (`dev/tests/mw2_zone_test.py`
+holds the layout); they wait for the owner's next run. The report is the
+game's data and this repository is public: read it in a session, never
+commit it.
 
 ## Design invariants — do not violate
 
@@ -192,8 +198,13 @@ read it in a session, never commit it.
   the retained layer keeps through a holster that began with the sprint over
   (Y in the sprint's exit, or the sprint ended on Y's own command; MW2 skips
   the drop animation only while sprinting). Both are treated as that drop:
-  their forced idle is blended the short way even over tracks (next), where
-  the drop animation would stand on idle's side, and a sprint begun in the
+  their forced idle goes the short way even over tracks (next), where
+  the drop animation would stand on idle's side: the same sum, each joint
+  added on the side nearer idle's as the forced idle begins and on that side
+  from then on (`MIX_SIDE_PICK`, then held; taken again on every frame, the
+  nearer side changes where a clip that is playing on passes half a turn from
+  idle, as the SPAS's pullout does, and the picture jumped there). A sprint
+  begun in the
   reversed draw's holster leaves it going down (the retained layer never
   carries a draw run backwards; MW2's sprint check does nothing in DROPPING,
   0x578060). One-shots stop at their end and hold it. A
@@ -202,9 +213,10 @@ read it in a session, never commit it.
   entry, a reload) starts over, as MW2 starts every animation but idle with
   no transition; Peace releases it from the pose on screen (the 100ms pose
   release) where MW2 cuts, and a shot fades it out over the move layer's
-  40ms, each rotation of that fade taken on the side nearer the shot's
-  (`CG_WeapAnim_MixTracks`'s `nearest`): MW2 cuts to the fire animation, so
-  a turn the forced idle was making is not made. A sprint still running through the swap still requests sprint: YY
+  40ms, each rotation of that fade added on the side nearer the shot's, taken
+  on the shot's own frame and kept (`CG_WeapAnim_MixTracks`'s `flip`): MW2
+  cuts to the fire animation, so a turn the forced idle was making is not
+  made. A sprint still running through the swap still requests sprint: YY
   readies the gun on its command and the next command lowers it again (MW2's
   double-tap cancel comes after its sprint check, 0x44C4D7), so the blend is
   only seen once the sprint is over (a fresh press, aim, letting go of
@@ -228,65 +240,80 @@ read it in a session, never commit it.
   before and chose each clip's first key by its own rule. The generated guns'
   (`dev/tools/build_m40a3.py`, `tracks`) writes the first key with w >= 0; the
   SPAS's baker (`dev/tools/build_spas_sprint.py`, `tracks`) within half a turn
-  of its joint's zero, which is where idle's first frame holds the joint,
-  except the gun's own joint, whose zero is `assets/source/spas12/gun.json`'s.
-  Every other blend, and every model without the line, is Peace's,
-  the short way. The G19's tactical knife: the blade has a joint of its own
+  of where idle's first frame holds the joint. Every other blend, and every
+  model without the line, is Peace's, the short way (the two stand-ins for
+  the drop, above, are that sum too, taken on the side nearer idle's).
+  Both of the owner's turns are MW2's own, read from its clips
+  (`dev/MW2_VIEWMODEL_ANIM.md`, "MW2's SPAS and tactical USP"), and they are
+  one thing: a forced idle out of a raise kept through a holster begun in a
+  sprint (the gun coming up: sprint, Y, end the sprint, Y), where the pullout
+  stores a joint on the far side of idle.
+  The G19's tactical knife: the blade has a joint of its own
   under the gun's (`support_knife`, as MW2's `tag_knife` hangs under
   `j_gun`), keyed on every frame into the left hand, which hangs on the wrist
   (`support_wrist`; the placement is the owner's, `weapon.json`'s
   `support_wrist`). The blade's zero is just short of half a turn from where
-  it rests, the other way from the sprint's tuck (`build_g19.py`,
-  `knife_zero`; `weapon.json`'s `support_knife`), and the sprint's three clips
-  start a little into the tuck (`sprint_lead`), past that half turn: so
-  `sprint_in`, `sprint_loop` and `sprint_out` store the blade on the far side
-  of idle, all of them, and every other clip, and every other joint in every
-  clip, is on idle's side. That is how MW2's plain Desert Eagle stores
-  `tag_knife` (idle 1.3 degrees short of half a turn from the joint's own
-  pose, the sprint entry's first frame 1.2 past it). A forced idle out of a
-  sprint clip kept through a holster begun in the sprint (the pistol out:
-  sprint and Y, end the sprint, Y; the tac flip, the community macro's
-  `+forward; +sprint; weapnext; wait; -forward; -sprint; weapnext`) takes the
-  blade on round the way the tuck was taking it, the rest of a full turn, out
-  of the hand and back into it, while the hand under it comes back the short
-  way: nearly a whole turn out of the entry's start, 260 degrees out of the
-  carry, and nothing once the entry has run out under the holster (a finished
-  clip is not blended). A holster begun with the sprint over (above), a
-  sprint still on at the second Y, Y, Y with no sprint and the draw (kept
-  through a sprint holster, or run back down by Y, Y) go the short way, the
-  blade in the hand. The knife's sprint clips are
-  Peace's invention and provisional, as the SPAS's draw is: the owner's rule
-  is that MW2's tac flip is the USP's, and the USP's tactical knife clips are
-  only in the owner's install, not yet read. The SPAS's pullout (`assets/source/spas12/draw.json`, Peace's own)
-  brings the gun up canted over, more than half a turn from its joint's zero,
-  so `raise` and `first_raise` store the gun's joint on the far side of idle
-  and every other clip starts every joint on idle's: a forced idle out of a
-  raise kept through a sprint holster (the gun coming up: sprint, Y, end the
-  sprint, Y; the owner's barrel roll) takes the gun the rest of a full turn
-  about its barrel, READY from the second Y's command. The earlier in the
-  raise and the sooner the second Y, the longer and wider the turn (done at
-  once the muzzle comes over the top: the flip); once the raise would end
-  before idle has half the weight, about three quarters of the way up,
-  nothing turns; a shot stops it (above); and Y, Y with no sprint, a sprint
+  it rests (`build_g19.py`, `knife_zero`; `weapon.json`'s `support_knife`),
+  and the draw starts with the wrist cocked right over, past that half turn:
+  so `raise` stores the blade on the far side of idle on every frame and ends
+  in idle's hold written the other way, and every other clip (the holster,
+  the sprint's three, the shot, the reload, the SF's), and every other joint
+  in every clip, is on idle's side. That is how MW2's tactical USP stores
+  `tag_knife` (`usp_tactical_mp`'s `viewmodel_USPMGS_pullout`: the far side on
+  every frame, 132 degrees out on the first; its putaway, its sprint's three,
+  its shot and its reload store nothing there). So the tac flip is the
+  pistol's draw kept through a sprint holster: the forced idle takes the
+  blade on round the way the cock took it, the rest of a full turn, out of
+  the hand and back into it, while the hand under it comes home the short
+  way; the later in the draw, the later and faster the turn, and once the
+  draw would end before idle has half the weight nothing turns. The draw and
+  the holster are authored over the lengths of MW2's pullout and putaway
+  (`raise_clip_ms` 933, `drop_clip_ms` 1000) and fitted to their 550 and 449,
+  as MW2 fits its clips (`GetWeaponAnimRate`, 0x59B1F0): a forced idle lets a
+  clip run on at the speed it was authored at. The community macro's line
+  (`+forward; +sprint; weapnext; wait; -forward; -sprint; weapnext`) pressed
+  with the pistol at rest keeps the sprint's entry, which turns nothing;
+  pressed while the pistol is still coming up, its sprint lands in the draw
+  and the blade goes round. A forced idle out of a sprint clip, a holster
+  begun with the sprint over (above), a sprint still on at the second Y, Y, Y
+  with no sprint and Y, Y from rest all leave the blade in the hand.
+  The SPAS's pullout (`assets/source/spas12/draw.json`: Peace's own keys on
+  the path of MW2's `viewmodel_spas12_pullout`) brings the gun up from behind
+  the right shoulder, upside down and pointing back, over the top and down
+  into idle's hold, more than half a turn in all, turning about the grip,
+  where the gun's joint is (`gun.json`). The gun's joint passes half a turn
+  from idle's hold an eighth of the way up `raise` and `first_raise` and is
+  stored on the far side from there to their end, which is idle's hold
+  written the other way (MW2's passes it between frames 3 and 4 of 32 and
+  ends the same way), and in `drop`'s last frames; no other joint ever is. So
+  a forced idle out of a raise kept through a sprint holster (the owner's
+  barrel roll), begun after that eighth, takes the gun the rest of a full
+  turn, READY from the second Y's command. The gun hangs about where the
+  raise has it while the raise has the weight, and the turn is made around
+  the moment the two weights are level, about whatever axis the raise has
+  the gun turned about by then: early, the swing (the muzzle over the top:
+  the flip); from a quarter of the way up, the cant about the barrel (the
+  roll). The later, the less there is to see: half way up the turn is over
+  within a frame, and once the raise would end before idle has half the
+  weight, about three quarters of the way up, nothing turns; in the raise's
+  first eighth, the gun still behind the shoulder, it comes home the way it
+  went; a shot stops it (above); and Y, Y with no sprint, a sprint
   begun after the first Y, a sprint ended on the first Y's own command (a
   holster begun with the sprint over, above), YY from rest, the glide and a
-  sprint still on at the second Y go the short way. Some of the gun is on screen throughout
-  (owner's rule: the SPAS never leaves the screen completely). Never add a
-  knife, roll or flip state, a turn weight, extra turn
+  sprint still on at the second Y go the short way. No arm joint passes half
+  a turn, as in MW2's clips: the gun turns in the hands. The pullout starts
+  off the screen, as MW2's does; on the public bind's timing the gun is on
+  screen 68ms after the second Y and does not leave it again, and the
+  earliest rolls whip it out of the bottom of the view for a few frames (the
+  owner's rule was that the SPAS never leaves the screen completely, said of
+  an earlier roll: following MW2's keys here awaits the owner's word). Never
+  add a knife, roll or flip state, a turn weight, extra turn
   poses or a weapon id to cgame for any of it; a gun's turns are its clips.
   `weapon_pose_test.c`'s `TestKnifeTracks` and `TestGunTracks` press only the
-  buttons. The SPAS's zero, and so the long way round its gun goes, is Peace's
-  invention and provisional. MW2's converter, read since from its own data,
-  puts a clip's first key on the side of the joint's rotation in its model's
-  own pose, and the joint that carries the gun (`tag_weapon`) has none: in
-  every pullout read the gun starts 25 to 102 degrees from idle on idle's
-  side, and MW2's forced idle turns it the short way, 21 to 136 degrees, more
-  the earlier. MW2's own long way round is a knife's (the Desert Eagle's
-  tactical knife pullout, frames 0 to 4, about 200 degrees). So MW2's barrel
-  roll is most likely the short way out of a pullout that starts far over;
-  rebuild `draw.json` and drop `gun.json`'s zero from MW2's
-  `viewmodel_spas12_HB_pullout` once the owner's install has been read, and
-  do not tune the present roll further before that.
+  buttons. What was read of the SPAS is MW2's single-player set; multiplayer's
+  `spas12_mp` names `viewmodel_spas12_HB_*`, in the signed zones, which
+  `dev/tools/mw2_animdump.ps1` now reads: hold the path to that set once the
+  owner has run it again, and do not tune the roll further before then.
 - **Base-action releases preserve the last picture.** Fire/bolt/reload completion
   and interruption into a holster use a 100ms pose release in native and
   frame-only rendering. It never overlays a forced idle with a second
@@ -2035,23 +2062,38 @@ read it in a session, never commit it.
   666, 1000), the pack's fire and reload clips stretched to them, the owner's
   call until the art is re-made. It will not overwrite a hand-edited
   `view.cfg`.
-- The SPAS's draw is Peace's own, authored in `assets/source/spas12/draw.json`
-  and baked by `build_spas_sprint.py` (no Blender); the pack's `draw.smd` is
-  no longer in the IQM, only in the importer's `.blend` preview. The rig as
-  idle holds it comes up from below the view muzzle-up, tips forward and
-  rolls upright into idle's hold, 26 frames over the 1075ms, with some of the
-  gun in view on every frame (owner's rule: the SPAS never leaves the screen
-  completely). The drop is that draw backwards and the first raise is the
-  same pullout (`first_raise.json`). Every clip is baked as continuous tracks
+- The SPAS's draw and holster are Peace's own keys, authored in
+  `assets/source/spas12/draw.json` on the path of MW2's pullout and putaway
+  (measured from the owner's install: `dev/MW2_VIEWMODEL_ANIM.md`, "MW2's SPAS
+  and tactical USP") and baked by `build_spas_sprint.py` (no Blender); the
+  pack's `draw.smd` is no longer in the IQM, only in the importer's `.blend`
+  preview. The gun comes from behind the right shoulder, upside down and
+  pointing back, over the top and down into idle's hold, 26 frames over the
+  1075ms; the holster swings it back over in 829. Each is a list of keys for
+  the gun's joint (how far over, to the side and canted, and where), the
+  trigger hand on the grip as far as the arm reaches and the pump hand coming
+  on, or leaving, over a span. The first raise is the same pullout
+  (`first_raise.json`). The pullout starts off the screen, as MW2's does, for
+  about its first quarter, the holster ends off it, and the earliest rolls
+  whip the gun out of the bottom of the view for a few frames, as MW2's keys
+  have it. (The owner's rule was that the SPAS never leaves the screen
+  completely, said of an earlier roll that took it off: following MW2 here
+  awaits the owner's word.) Every clip is baked as continuous tracks
   and `view.cfg` ends with `tracks`; `gun.json` names the gun's own joint
-  (`Base`, parentless, the model's first) and its zero ("The turns emerge from
-  the mix", above). After tuning either file run the baker, its `--check`,
-  `dev/tests/spas_asset_test.py` and `run-loadouts`: which clips start on the
-  far side of idle (`raise` and `first_raise`, the gun's joint only) is pinned
-  by both tests, and `POSE_GUN_TURNS=1 out/tests/weapon-pose-test` prints the
-  turn each timing gives.
+  (`Base`, parentless, the model's first) and where on the gun it sits
+  (`origin`, the grip: the baker moves the joint there in the bind and in
+  every clip, and nothing drawn moves). After tuning either file run the
+  baker, its `--check`, `dev/tests/spas_asset_test.py` and `run-loadouts`:
+  where the gun's joint is on the far side of idle (from an eighth of the way
+  up `raise` and `first_raise` to their end and in `drop`'s last frames, and
+  no other joint anywhere) is pinned by both tests, and `POSE_GUN_TURNS=1
+  out/tests/weapon-pose-test` prints the turn each timing gives.
 - Clip lengths and the gameplay timers in `bg_pmove.c` are the SAME numbers.
   When they disagree the clip is time-warped to fit and reads as jittery.
+  The G19's draw and holster are the exception, on purpose: authored over
+  MW2's pullout and putaway lengths and fitted to their times, as MW2 fits
+  them, so that a forced idle runs them on at MW2's speed ("The turns emerge
+  from the mix").
 - Material strings are baked into the IQM (`models/weapons2/spas12/...`), so
   moving an asset folder breaks its textures until re-export.
 - Every SPAS time is the dumped MW2 multiplayer `spas12_mp`'s: holster 829ms
@@ -2080,11 +2122,11 @@ read it in a session, never commit it.
   Both renderers, native and QVM alike, blend skeletal poses; the frame-only
   crossfade of the released source is the fallback for a model without poses. The full authored clip coverage currently belongs to SPAS;
   legacy placeholder weapons still need their own animation assets.
-- Known SPAS gaps: the draw is authored from idle's hold, not MW2's pullout
-  (which is in MW2's zone files; `dev/tools/mw2_animdump.ps1` copies it out of
-  the owner's install, not yet run); the drop is the draw reversed
-  (resampled with ease-out progress `f*(2-f)` so a quick YY moves at once),
-  and hands still use a flat placeholder.
+- Known SPAS gaps: the draw and the holster follow single-player's
+  `viewmodel_spas12_pullout` and `_putaway`, the set the owner's first dump
+  held; multiplayer's `spas12_mp` names `viewmodel_spas12_HB_*`, in the
+  signed zones, not yet read. The hands still use a flat placeholder, and
+  the pump hand shows open as it comes on to the gun and leaves it.
   The source mesh references missing `mw2_spas12.bmp`/`v_hands.bmp` atlases;
   other bundled BMPs do not match this model's UV layout. See `dev/SPAS12.md`.
 - ADS reset tracks the player `EF_TELEPORT_BIT` edge, not `thisFrameTeleport`:
@@ -2470,7 +2512,9 @@ defines every symbol `cg_weapons.c` names and is linked without
 The forced idle out of every sprint posture (the loop, an exit under way, a
 partial entry, an entry that has not moved; a finished entry is not blended)
 is compared frame by frame with MW2's mix worked out by hand from the shipped
-poses where its holster began in the sprint, and with the short way's blend
+poses where its holster began in the sprint, and with the short way's (over
+tracks the same sum, each joint on the side nearer idle's from the forced
+idle's first frame on; the renderer's blend for a model without them)
 where it began with the sprint over, in both rendering paths, for SPAS and
 M300 (`TestForcedIdlePicture`, `TestForcedIdleFromUnmovedEntry`), with the
 loop's wrap (`TestLoopWrapIsFinished`) and a raise kept through a sprint
@@ -2482,49 +2526,63 @@ rest shows the sprint's entry from its first frame, as far in as the holster
 is, at the entry's own rate, and Y back with the stick let go is MW2's forced
 idle over it; Y a command or more before the sprint keeps the drop, and in a
 raise the raise. `TestKnifeTracks` is
-the G19's tactical knife through the real Pmove: what its clips store (the
-blade on the far side of idle through all of the sprint's three clips and in
-no other, no other joint ever, the entry starting all but on idle's pose
-written the other way, every frame keying the blade into the hand); out of
-the entry (the public macro's line as the client makes its commands, a frame
-each at its own 57 a second: the sprint, the holster, the stick let go, Y
-back; sprint and Y on one command; or Y half way in) and
-out of the carry (the stick let go, or sprint pressed again), the blade on
-round the tuck's way to the rest of a full turn, half a turn out of the hand
-on the way, the hand home the short way, no command taking it a sixteenth of
-the way round; the entry run out under the holster, nothing blended; the
-short way, the blade in the hand, with the sprint still on, with no sprint,
-out of a draw (kept through a sprint holster, or run back down), and where
-the holster began with the sprint over (Y in the exit, or the stick let go
-on Y's own command); a shot a fifth of the way through
-the turn taking the blade straight back the way it came; and never turned by
-an ordinary raise, drop or sprint.
+the G19's tactical knife through the real Pmove, at 8, 16 and 33ms commands:
+what its clips store (the blade on the far side of idle on every frame of
+the draw, which ends in idle's hold written the other way, and in no other
+clip; no other joint ever; every frame keying the blade into the hand; the
+draw and the holster authored over longer than their times); the flip, out
+of the draw kept through a holster begun in a sprint, the sprint ended by
+the stick or by a fresh press: a sixth of the way up the blade on round the
+way the cock took it, the rest of a full turn, more than a quarter turn out
+of the hand on the way for more than a frame and back in it at the end, the
+hand home the short way, no 8ms command taking it a sixteenth of the way
+round; half way up later and faster (at 33ms commands between two frames);
+nothing turned five sixths up; a shot before the half turn bringing the
+blade straight back the way it went, and one past it stopping the rest;
+the public line's own commands, a frame each at its own 57 a second: with
+the pistol at rest the sprint's entry kept and the blade in the hand, with
+the pistol coming up the draw kept and the blade round; every other way the
+short way, the blade in the hand (out of the sprint's entry, carry and exit,
+the entry run out and nothing blended, the sprint still on, Y, Y from rest,
+and Peace's stand-ins out of the draw: the stick let go on Y's own command,
+the draw run back down, a sprint begun in that holster); never turned by an
+ordinary raise, holster or sprint; and the draw's end handed to idle with
+the blade at rest.
 `POSE_KNIFE_TURNS=1` prints the turns it measured. `TestGunTracks` is the SPAS's barrel roll, only buttons pressed, at
 8, 16 and 33ms commands on the first draw and on a later one: what its clips
-store (every key on the side of the one before; the gun's joint on the far
-side of idle in the raise and the first raise, and nowhere else in a clip a
-forced idle can take); the gun READY on the second Y's command and every
-frame of every forced idle against MW2's mix by hand; the gun gone round
-(through half a turn from rest, which no clip holds it near) at once, a
-sixth of the way up and half way (at 33ms commands the half-way turn falls
-between two frames), longer on its side and its barrel further off its line
-the earlier, and nothing turned five sixths up; less of a turn for a slower
-second Y; the same turn with the sprint ended by a fresh press; the short
-way with the sprint still on, with no sprint, with the sprint begun after
-the first Y, from rest, out of the carry, and for a model that does not say
-`tracks`; a shot before the half turn (the turn not made) and after it (what
-is left not made), the fire clip alone once the crossfade is over; and some
-of the gun's line, from its joint to the muzzle, inside the narrowest view
-on every frame; and the public roll bind's own commands (`shotroll` through
-`macro_player.h`, at its 17ms: the sprint two commands into the raise, Y
-eleven in, Y back five later as the stick is let go), the gun round the long
-way and in view. `POSE_GUN_TURNS=1` prints the turns it measured. Every rule
+store (every key on the side of the one before; every clip's first key on
+idle's side for every joint; the gun's joint on the far side from where the
+raise and the first raise pass half a turn from idle's hold, in their first
+quarter, to their end, and in the drop's last eighth, and no joint anywhere
+else in a clip a forced idle can take; the raise starting more than a
+quarter turn from rest and ending in idle's hold written the other way); the
+gun READY on the second Y's command and every frame of every forced idle
+against MW2's mix by hand; a sixth of the way up the gun gone round (the
+turn, followed from the side the clip stored it on, ending on the other),
+the rest of a full turn at the least, further from rest on the way than it
+began and for more than a frame; done at once, the gun still behind the
+shoulder and off the screen, half a turn; half way up the turn over within a
+frame and nothing off the screen; nothing turned five sixths up; less of a
+turn for a slower second Y; the same turn with the sprint ended by a fresh
+press; the short way with the sprint still on, with no sprint, with the
+sprint begun after the first Y, from rest, out of the carry, and for a model
+that does not say `tracks`; a shot before the half turn (the turn not made)
+and on the frame past it (what is left not made), the fire clip alone once
+the crossfade is over; and the public roll bind's own commands (`shotroll`
+through `macro_player.h`, at its 17ms: the sprint two commands into the
+raise, Y eleven in, Y back five later as the stick is let go), the gun round
+the long way, on screen within six commands and never off it again.
+`POSE_GUN_TURNS=1` prints the turns it measured. Every rule
 in both was mutation-checked. `dev/tests/spas_asset_test.py` (stdlib Python,
 in the workflow) checks the shipped IQM: winding, the clip table, the tracks
-and the far side as above, the draw ending in idle's hold, the first raise
-key for key the raise, every vertex of the gun against the narrowest view on
-every frame of the draw and the drop, the holster's departure, and the
-sprint clips' endpoints and grips.
+and the far side as above, the draw ending in idle's hold and the holster
+starting in it, the first raise key for key the raise, the gun's joint at
+its grip (the muzzle 23.55 ahead of it and 1.32 above), every vertex of the
+gun against the narrowest view on every frame of the draw and the drop (on
+the screen from between a fifth and two fifths of the way up and never off
+it again; off it once, between a quarter of the way down and half), the
+parked shell never in view, each hand's place on the gun, the holster's
+departure, and the sprint clips' endpoints and grips.
 `stance_shared_test.c` checks the shared stance definitions and the hit
 volumes' contract and geometry (`BG_PlayerHitVolumes`, `BG_HitVolumeTrace`);
 `offhand_server_test.c` also checks a prone death drop and a prone throw.
@@ -3178,11 +3236,12 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   mix"): `build_g19.py` authors the wrist's pitch in each clip and keys the
   blade's own joint into the hand on every frame, about a zero just short of
   half a turn from where the blade rests (`weapon.json`'s `support_knife`),
-  the exporter stores the tracks, and the generator stops if any sprint clip
-  does not store the blade on the far side of idle, or any other clip or
-  joint is stored there (`check_knife_sides`). The models share the G19's
-  clip config, which says `tracks`. The sprint clips' side is provisional
-  until MW2's USP tactical knife clips are read from the owner's install.
+  the exporter stores the tracks, and the generator stops unless the draw
+  stores the blade on the far side of idle on every frame and ends in idle's
+  hold, and no other clip or joint is stored there (`check_knife_sides`):
+  MW2's tactical USP's layout. The models share the G19's clip config, which
+  says `tracks`, and whose draw and holster are authored over MW2's pullout
+  and putaway lengths (`raise_clip_ms`, `drop_clip_ms`), not their own times.
   Regenerate with
   `python3 dev/tools/build_g19.py` (`--check` is read-only; CI runs it).
 - The Tactical Insertion (`WP_TACTICAL_INSERTION`) is appended lethal

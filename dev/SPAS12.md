@@ -53,23 +53,33 @@
   is being raised, so the raise runs on; the holster begun in the sprint draws
   nothing, so the raise is still what is on screen; the second Y cancels that
   holster, the gun is READY on that command, and the forced idle adds the
-  raise, still playing, to idle. The pullout stores the gun's joint on the far
-  side of idle's (`gun.json`, below), so that sum takes the gun the long way
-  round: it rolls the rest of a full turn about its barrel while it settles.
+  raise, still playing, to idle. The pullout swings the gun over from behind
+  the shoulder, more than half a turn in all, and from an eighth of the way up
+  (124ms) its track is past half a turn from idle's hold and stored on the far
+  side (below), so that sum takes the gun the long way round: the rest of a
+  full turn. The gun hangs about where the raise has it while the raise still
+  has most of the weight; the turn itself is made in the tenth of a second
+  around the moment the two weights are level, 250ms after the second Y, about
+  whatever axis the raise has the gun turned about by then. Early on that is
+  the swing, and the muzzle goes over the top (the flip); from a quarter of
+  the way up it is the cant about the barrel, the roll.
   The sprint has to be over at the second Y. It latches, as MW2's: let go of
   forward (the stick), press sprint again, or aim; with it still on, the gun
   is ready for one command and then lowered into the sprint. The sprint has to
   be on before the first Y: Y first is the ordinary holster, which runs the
-  draw back down, and that does not roll. The earlier in the raise and the
-  sooner the second Y, the further over the gun still is, and the longer and
-  wider the roll; done at once the muzzle swings over the top (the flip). At
-  125fps, a sixth of the way up: 86 degrees from rest when it is readied, 305
-  turned, past the half turn 232ms later. Past about three quarters of the
-  raise nothing rolls (the raise is over before idle has half the weight).
-  A shot fires on its command, the gun being ready, and stops the roll. Some
-  of the gun stays on screen throughout. Nothing in the code names any of
-  this: it is the raise's stored rotations under MW2's mix
-  (`dev/MW2_VIEWMODEL_ANIM.md`, "Tracks"; `TestGunTracks` in
+  draw back down, and that does not roll. The earlier in the raise, the more
+  of the turn there is to see: on the public bind's commands (`shotroll`, its
+  second Y 272ms into the raise) the gun turns 351 degrees and is more than a
+  quarter turn from rest for 85ms; at 125fps a sixth of the way up, 345
+  degrees and 190ms. By half way up the turn is over within a frame, and past
+  about three quarters of the raise nothing turns (the raise is over before
+  idle has half the weight, and it ends in idle's hold). In the raise's first
+  eighth, the gun still behind the shoulder, it comes home the way it went.
+  A shot fires on its command, the gun being ready, and stops the roll. The
+  pullout starts off the screen, as MW2's does: on the bind's timing the gun
+  is on screen 68ms after the second Y and does not leave it again. Nothing
+  in the code names any of this: it is the raise's stored rotations under
+  MW2's mix (`dev/MW2_VIEWMODEL_ANIM.md`, "Tracks"; `TestGunTracks` in
   `dev/tests/weapon_pose_test.c`, where `POSE_GUN_TURNS=1` prints the turn
   each timing gives).
 - The SPAS is single shot (`spas12_mp`'s fireType): it fires once a pull of
@@ -92,25 +102,24 @@
   loop at once, in the start only past 0.4 of it (a press before 400ms is
   forgotten), and a trigger down as a segment ends; then the end plays
   (`dev/tests/trigger_test.c`).
-- The pullout is Peace's own, authored in `assets/source/spas12/draw.json` in
-  place of the pack's `draw.smd`: the gun and both hands, as idle holds them,
-  come up from below the view muzzle-up, tip forward, and roll upright last,
-  over the **1075ms**. Some of the gun is in view on every frame. MW2's own
-  pullout (`viewmodel_spas12_HB_pullout`) is in the game's zone files and has
-  not been read yet: `dev/tools/mw2_animdump.ps1` copies it out of the owner's
-  install and `dev/tools/mw2_xanim.py` reads it. Until then this one is tuned
-  in `draw.json` (where the gun starts, and when each part of the move
-  happens) and `gun.json` (which side of idle a clip is stored on). That
-  zero is Peace's invention: in every MW2-format pullout read so far the
-  gun's own joint is on idle's side, so the roll's present shape, the long
-  way round, is provisional (`dev/MW2_VIEWMODEL_ANIM.md`, "Reading MW2's
-  animations").
-- The synthetic holster still follows the draw backwards, but samples that
-  path with ease-out progress `f*(2-f)`. This gives the start of a quick YY
-  noticeable movement instead of lingering in the draw's near-still final
-  poses. Its endpoints, 26-frame range and **829ms** duration stay unchanged;
-  no YY impulse or firing delay is added. Both the Blender importer and the
-  stdlib animation baker preserve this curve.
+- The pullout and the holster are Peace's own keys, authored in
+  `assets/source/spas12/draw.json` in place of the pack's `draw.smd`, on the
+  path of MW2's own (`viewmodel_spas12_pullout` and `_putaway`, measured from
+  the owner's install: `dev/MW2_VIEWMODEL_ANIM.md`, "MW2's SPAS and tactical
+  USP"). The gun comes from behind the right shoulder, upside down and
+  pointing back, over the top and down into idle's hold over the **1075ms**,
+  off the screen for about its first quarter; the holster swings it back over
+  in **829ms**, off the screen from a third of the way. The trigger hand is on
+  the grip from where the gun comes within its reach; the pump hand comes on
+  between a quarter of the way up and half, and leaves in the holster as the
+  gun goes over. The gun's joint is at the grip (`gun.json`), where MW2's guns
+  have theirs. What was measured is single-player's set of clips;
+  multiplayer's (`viewmodel_spas12_HB_pullout` and the rest) are in the game's
+  signed zones and have not been read. Do not tune the path further before
+  they are.
+- A holster that interrupts a draw still runs that same draw back down from
+  where it was. A gun at rest plays the authored holster; it is no longer the
+  draw sampled backwards.
 - For the sprint glide: start sprint and press Y quickly, end the sprint (a
   sprint latches, as in MW2: tap sprint again, aim, or let go of forward),
   then press Y again. It is the same forced idle out of whatever the sprint
@@ -209,7 +218,8 @@ looping. No movement speeds, gameplay locks, reload notes, swap logic, or
 client/server state fields changed.
 
 Tune `assets/source/spas12/sprint.json` (the sprint), `draw.json` (the
-pullout) or `gun.json` (the gun's joint and its zero), then run:
+pullout and the holster) or `gun.json` (the gun's joint and where on the gun
+it sits), then run:
 
 ```sh
 python dev/tools/build_spas_sprint.py
@@ -225,10 +235,11 @@ importer calls the same bake after exporting geometry; its `.blend` preview
 still contains the supplied SMD actions (the pack's draw among them, which the
 shipped IQM no longer uses), with the sprint and the pullout authored in the
 JSON. Every clip's rotations are written as continuous tracks, each starting
-within half a turn of its joint's zero, and `view.cfg` ends with the line
-`tracks` (its header says what that means).
-CI checks reproducibility, endpoint/cycle continuity, the tracks, the gun in
-view through the draw and the drop, and sprint/swap poses.
+within half a turn of where idle's first frame holds its joint, and `view.cfg`
+ends with the line `tracks` (its header says what that means).
+CI checks reproducibility, endpoint/cycle continuity, the tracks, when the gun
+comes on to the screen in the draw and leaves it in the holster, the hands,
+and sprint/swap poses.
 
 ## Playtest
 

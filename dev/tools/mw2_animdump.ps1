@@ -9,20 +9,29 @@ text file. dev/tools/mw2_xanim.py reads that file (and reads a .ff directly):
 every key of every joint, which side of a rotation each key is stored on, and
 MW2's mix of any two clips.
 
-Run it from any command prompt, the game running or not:
+Run it from any command prompt, the game running or not. Give this file's
+whole path, so that the line works whatever folder the prompt is in:
 
-  powershell -ExecutionPolicy Bypass -File dev\tools\mw2_animdump.ps1
+  powershell -ExecutionPolicy Bypass -File "C:\Users\ZackI\Desktop\OneManIW\ProjectPeace\dev2\Peace\dev\tools\mw2_animdump.ps1"
+
+(From the repository's own folder, -File dev\tools\mw2_animdump.ps1 is
+enough. From anywhere else that short form stops with "The argument ... to
+the -File parameter does not exist".)
 
 It only reads the zone files; it changes nothing and sends nothing. The
-report is saved to %TEMP%\mw2_animdump.txt (a few hundred KB) and the file is
+report is saved to %TEMP%\mw2_animdump.txt (about a megabyte) and the file is
 put on the clipboard: paste it into the chat, or attach it. It holds zone
 file names and game data only: no path and nothing about your machine.
 
   -Game  "D:\Games\MW2"       the game's folder, if it is not found
   -Names viewmodel_spas12*    which assets, by name; * is any run of characters
-                              and a name with none is the start of a name
-                              (default: the SPAS, the view hands, every
-                              tactical knife and knife clip, and the USP).
+                              and a name with none is the start of a name.
+                              Letters match in either case. The default:
+                              multiplayer's SPAS clips (viewmodel_spas12_hb*),
+                              the rest of the SPAS (its aim clips, its
+                              models), the view hands, the tactical USP's
+                              clips (viewmodel_uspmgs*) and its gun
+                              (viewmodel_metal_gear*), and the plain USP.
                               The first is the one looked for in every zone
                               until it is found.
 
@@ -36,16 +45,25 @@ programs Windows remembers running, then a look near the top of each drive.
 Layouts are IW4x's (iw4x-client src/Game/Structs.hpp: XAnimParts, 88 bytes;
 XModel, 304; src/Components/Modules/AssetInterfaces/IXAnimParts.cpp and
 IXModel.cpp for the order the parts follow in). A zone file is 21 bytes of
-header (IWffu100, version 276) and one zlib stream.
+header (version 276) and one zlib stream. In an unsigned zone (IWffu100:
+single player's and IW4x's) the stream follows the header. A signed zone
+(IWff0100: multiplayer's, common_mp.ff among them) is taken from there in
+blocks of 0x2000 bytes, as MW2's own loader takes it (iw4x.exe 0x5B9870, and
+0x5B96F0 for the first block): first the auth header, which starts IWffs100,
+then groups of one block of 0x100 hashes and up to 0x100 blocks of the
+stream. Nothing is encrypted. No hash and no signature is checked here: this
+only reads your own files. A zone that cannot be read to its end gives one
+line saying why and nothing else, and the next zone is read.
 
 Everything but the last few lines is the C# below, which is also built and
-run on its own (mono) against IW4x's public zone files; see
-dev/MW2_VIEWMODEL_ANIM.md, "Reading MW2's animations".
+run on its own (mono) against IW4x's public zone files, and against signed
+zones made from them; see dev/MW2_VIEWMODEL_ANIM.md, "Reading MW2's
+animations".
 #>
 param(
 	[string]$Game = "",
-	[string[]]$Names = @("viewmodel_spas12*", "viewmodel_base_viewhands*", "viewmodel_*_tac_*",
-		"viewmodel_*tactical*", "viewmodel_*knife*", "viewmodel_usp*"),
+	[string[]]$Names = @("viewmodel_spas12_hb*", "viewmodel_spas12*", "viewmodel_base_viewhands*",
+		"viewmodel_uspmgs*", "viewmodel_metal_gear*", "viewmodel_usp*"),
 	[string]$Out = ""
 )
 $ErrorActionPreference = "Stop"
@@ -77,10 +95,93 @@ public static class Mw2AnimDump
 	const int MaxBigContexts = 8;
 	const int MinLiteral = 6;				// characters a name must have before its first *
 	const string CatalogStart = "viewmodel_";	// every animation and skeleton named so is listed, by name
+	const int Block = 0x2000;				// a signed zone is taken in blocks of this many bytes
+	const int GroupBlocks = 0x100;			// blocks of its stream that follow each block of their hashes
+	const string AuthStart = "IWffs100";	// what a signed zone's first block starts with
 
 	static byte[] Buffer48;
 
 	public static string Summary = "";
+
+	// Why a zone could not be read. The reason alone is the zone's line in the log.
+	sealed class ZoneError : Exception
+	{
+		public ZoneError(string reason) : base(reason) { }
+	}
+
+	// The zlib stream of a signed zone (IWff0100). After its 21 bytes of header MW2's loader
+	// takes the file in blocks of 0x2000 bytes (iw4x.exe 0x5B9870): first the auth header, which
+	// starts IWffs100 (0x5B96F0), then groups, each one block of 0x100 hashes followed by up to
+	// 0x100 blocks of the stream. This reads from the first group on. The loader checks every
+	// block against its hash and the auth header against a signature; nothing here does.
+	sealed class SignedStream : Stream
+	{
+		readonly Stream file;
+		readonly byte[] hashes = new byte[Block];
+		int left;					// bytes of the stream's block being read that are still to hand over
+		int blocks;					// blocks of the stream begun in this group
+		public long Taken;			// bytes of the stream handed over
+		public bool Starved;		// more was asked for than the file holds: its stream is cut short
+
+		public SignedStream(Stream file) { this.file = file; }
+
+		public override int Read(byte[] buffer, int offset, int count)
+		{
+			if (count <= 0) return 0;
+			if (left == 0)
+			{
+				if (blocks == GroupBlocks) blocks = 0;
+				if (blocks == 0 && Fill(file, hashes, 0, Block) < Block) { Starved = true; return 0; }
+				blocks++;
+				left = Block;
+			}
+			int n = file.Read(buffer, offset, Math.Min(count, left));
+			if (n <= 0) { Starved = true; return 0; }
+			left -= n;
+			Taken += n;
+			return n;
+		}
+
+		public override bool CanRead { get { return true; } }
+		public override bool CanSeek { get { return false; } }
+		public override bool CanWrite { get { return false; } }
+		public override long Length { get { throw new NotSupportedException(); } }
+		public override long Position
+		{
+			get { throw new NotSupportedException(); }
+			set { throw new NotSupportedException(); }
+		}
+		public override void Flush() { }
+		public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+		public override void SetLength(long value) { throw new NotSupportedException(); }
+		public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+	}
+
+	// Reads n bytes into b at o, or as many as there are. Returns how many.
+	static int Fill(Stream s, byte[] b, int o, int n)
+	{
+		int got = 0;
+		while (got < n)
+		{
+			int r = s.Read(b, o + got, n - got);
+			if (r <= 0) break;
+			got += r;
+		}
+		return got;
+	}
+
+	static string Hex(byte[] b, int o, int n)
+	{
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < n; i++) sb.Append(i > 0 ? " " : "").Append(b[o + i].ToString("X2"));
+		return sb.ToString();
+	}
+
+	// A message as one line.
+	static string OneLine(string s)
+	{
+		return (s ?? "").Replace("\r", " ").Replace("\n", " ");
+	}
 
 	static uint U32(byte[] b, int o) { return BitConverter.ToUInt32(b, o); }
 	static int U16(byte[] b, int o) { return BitConverter.ToUInt16(b, o); }
@@ -258,7 +359,32 @@ public static class Mw2AnimDump
 				return;
 			}
 			int version = BitConverter.ToInt32(head, 8);
-			if (version != 276 || head[21] != 0x78)
+			Stream packed = fs;				// the zone's zlib stream, after the two bytes it starts with
+			SignedStream signed = null;
+			if (version == 276 && head[21] != 0x78)
+			{
+				// A signed zone: its first block starts IWffs100 and its stream is in the blocks after it.
+				byte[] auth = new byte[Block];
+				auth[0] = head[21];
+				auth[1] = head[22];
+				int n = 2 + Fill(fs, auth, 2, Block - 2);
+				if (n >= AuthStart.Length && Encoding.ASCII.GetString(auth, 0, AuthStart.Length) == AuthStart)
+				{
+					if (n < Block)
+						throw new ZoneError("signed, but the file ends inside its first block, " + n + " bytes in");
+					signed = new SignedStream(fs);
+					byte[] first = new byte[16];
+					n = Fill(signed, first, 0, 2);
+					if (n < 2) throw new ZoneError("signed, but the file ends before its stream starts");
+					if (first[0] != 0x78)
+					{
+						n += Fill(signed, first, 2, first.Length - 2);
+						throw new ZoneError("signed, but its stream starts " + Hex(first, 0, n) + ", which is not how zlib's does");
+					}
+					packed = signed;
+				}
+			}
+			if (signed == null && (version != 276 || head[21] != 0x78))
 			{
 				log.AppendLine(file + ": " + Encoding.ASCII.GetString(head, 0, 8) + " version " + version +
 					", byte 21 is " + head[21].ToString("X2") + ": not read");
@@ -270,7 +396,7 @@ public static class Mw2AnimDump
 			List<byte[]> strings = null;
 			StringBuilder names = new StringBuilder();
 			long total = 0, contextEnd = -1;
-			using (DeflateStream z = new DeflateStream(fs, CompressionMode.Decompress))
+			using (DeflateStream z = new DeflateStream(packed, CompressionMode.Decompress))
 			{
 				if (Buffer48 == null || Buffer48.Length != Window) Buffer48 = new byte[Window];
 				byte[] buf = Buffer48;
@@ -281,7 +407,16 @@ public static class Mw2AnimDump
 				{
 					while (len < buf.Length)
 					{
-						int r = z.Read(buf, len, buf.Length - len);
+						int r;
+						try { r = z.Read(buf, len, buf.Length - len); }
+						catch (Exception ex)
+						{
+							// Where a signed zone's stream stops making sense is where its layout was misread:
+							// block Taken / 0x2000 of the stream, at most a read's length too far.
+							if (signed == null) throw;
+							throw new ZoneError("signed, but its stream is damaged about " + signed.Taken + " bytes in (" +
+								ex.GetType().Name + ": " + OneLine(ex.Message) + ")");
+						}
 						if (r <= 0) { eof = true; break; }
 						len += r;
 					}
@@ -356,6 +491,8 @@ public static class Mw2AnimDump
 					scan = Behind;
 				}
 			}
+			if (signed != null && signed.Starved)
+				throw new ZoneError("signed, but the file ends before its stream does, " + total + " bytes into the zone");
 			log.AppendLine(file + ": " + total + " bytes, " + anims + " animations, " + models + " skeletons" +
 				(mentions > 0 ? ", " + mentions + " other mentions" : ""));
 			log.Append(names.ToString());
@@ -429,13 +566,28 @@ public static class Mw2AnimDump
 		{
 			if (i >= primary && found[0] > 0) break;
 			Console.WriteLine("reading " + Path.GetFileName(files[i]) + " ...");
+
+			// A zone that cannot be read to its end leaves one line and nothing else: what it gave
+			// before it failed is not kept, counted or listed, so a later zone's copy of it still is.
+			int[] foundBefore = (int[])found.Clone(), skeletonsBefore = (int[])skeletons.Clone();
+			Dictionary<string, bool> seenBefore = new Dictionary<string, bool>(seen);
+			Dictionary<string, int> catalogBefore = new Dictionary<string, int>(catalog);
+			long payloadBefore = raw.Length;
+			int logBefore = log.Length;
 			try
 			{
 				ScanZone(files[i], i, patterns, needles, found, skeletons, payload, seen, catalog, log);
 			}
 			catch (Exception ex)
 			{
-				log.AppendLine(Path.GetFileName(files[i]) + ": " + ex.GetType().Name + ": " + ex.Message);
+				found = foundBefore;
+				skeletons = skeletonsBefore;
+				seen = seenBefore;
+				catalog = catalogBefore;
+				raw.SetLength(payloadBefore);
+				log.Length = logBefore;
+				log.AppendLine(Path.GetFileName(files[i]) + ": " + (ex is ZoneError ? ex.Message + ": not read" :
+					ex.GetType().Name + ": " + OneLine(ex.Message)));
 			}
 		}
 		int anims = 0;

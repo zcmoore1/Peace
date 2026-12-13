@@ -5,6 +5,8 @@
   "damage": 35,
   "raise_ms": 550,
   "drop_ms": 449,
+  "raise_clip_ms": 933,
+  "drop_clip_ms": 1000,
   "quick_raise_ms": 250,
   "fire_ms": 125,
   "reload_ms": 1500,
@@ -14,12 +16,11 @@
   "sprint_out_ms": 300,
   "support_wrist": {
     "draw_into_view": 0.22,
-    "draw": [[0, 0], [0.15, -112], [0.52, -105], [1, 0]],
+    "draw": [[0, -132], [0.36, -118], [0.57, -51], [0.68, -39], [0.82, -20], [1, 0]],
     "sprint_pitch": 100
   },
   "support_knife": {
-    "zero": -178.7,
-    "sprint_lead": 2.5
+    "zero": 178.7
   },
   "draw": [
     {

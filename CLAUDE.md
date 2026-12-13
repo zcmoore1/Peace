@@ -303,10 +303,14 @@ commit it.
   sprint still on at the second Y go the short way. No arm joint passes half
   a turn, as in MW2's clips: the gun turns in the hands. The pullout starts
   off the screen, as MW2's does; on the public bind's timing the gun is on
-  screen 68ms after the second Y and does not leave it again, and the
-  earliest rolls whip it out of the bottom of the view for a few frames (the
-  owner's rule was that the SPAS never leaves the screen completely, said of
-  an earlier roll: following MW2's keys here awaits the owner's word). Never
+  screen 68ms after the second Y and does not leave it again. The earliest
+  rolls still take it out of the bottom of the view for a few frames (48ms a
+  sixth of the way up): an open gap against the owner's rule (the SPAS never
+  leaves the screen completely), and not MW2's, whose own gun under its own
+  mix never leaves the view once it has come on. The cause is the hold, not
+  the path: the pack's model rests 7.7 units nearer the eye than MW2 holds
+  its SPAS, its grip below the view, and its arms are too short to be moved
+  out to MW2's hold ("Known SPAS gaps"). Never
   add a knife, roll or flip state, a turn weight, extra turn
   poses or a weapon id to cgame for any of it; a gun's turns are its clips.
   `weapon_pose_test.c`'s `TestKnifeTracks` and `TestGunTracks` press only the
@@ -2074,11 +2078,11 @@ commit it.
   trigger hand on the grip as far as the arm reaches and the pump hand coming
   on, or leaving, over a span. The first raise is the same pullout
   (`first_raise.json`). The pullout starts off the screen, as MW2's does, for
-  about its first quarter, the holster ends off it, and the earliest rolls
-  whip the gun out of the bottom of the view for a few frames, as MW2's keys
-  have it. (The owner's rule was that the SPAS never leaves the screen
-  completely, said of an earlier roll that took it off: following MW2 here
-  awaits the owner's word.) Every clip is baked as continuous tracks
+  about its first quarter, and the holster ends off it. The keys are offsets
+  from idle's hold, MW2's from MW2's and Peace's from the pack's, which is
+  7.7 units nearer the eye: so the earliest rolls take the gun out of the
+  bottom of the view for a few frames where MW2's stays on ("Known SPAS
+  gaps"). Every clip is baked as continuous tracks
   and `view.cfg` ends with `tracks`; `gun.json` names the gun's own joint
   (`Base`, parentless, the model's first) and where on the gun it sits
   (`origin`, the grip: the baker moves the joint there in the bind and in
@@ -2126,7 +2130,16 @@ commit it.
   `viewmodel_spas12_pullout` and `_putaway`, the set the owner's first dump
   held; multiplayer's `spas12_mp` names `viewmodel_spas12_HB_*`, in the
   signed zones, not yet read. The hands still use a flat placeholder, and
-  the pump hand shows open as it comes on to the gun and leaves it.
+  the pump hand shows open as it comes on to the gun and leaves it. The hold
+  is the pack's, not MW2's: the gun's joint rests 3.9 ahead of the eye, 2.7
+  to the right and 3.5 below, where MW2's `tag_weapon` rests 11.7 ahead, 3.9
+  to the right and 4.8 below, its grip just inside the bottom of the view.
+  With the same path the earliest rolls therefore pass below the view for a
+  few frames, against the owner's rule (the SPAS never leaves the screen
+  completely), where MW2's gun never leaves it once it has come on. The
+  arms are stubs that end just off the screen: at MW2's hold their open ends
+  show at rest and in most clips, so the hold moves when the hands are
+  re-made with arms, not before, and the path is not bent to hide it.
   The source mesh references missing `mw2_spas12.bmp`/`v_hands.bmp` atlases;
   other bundled BMPs do not match this model's UV layout. See `dev/SPAS12.md`.
 - ADS reset tracks the player `EF_TELEPORT_BIT` edge, not `thisFrameTeleport`:

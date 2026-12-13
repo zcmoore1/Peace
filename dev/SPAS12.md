@@ -77,7 +77,12 @@
   eighth, the gun still behind the shoulder, it comes home the way it went.
   A shot fires on its command, the gun being ready, and stops the roll. The
   pullout starts off the screen, as MW2's does: on the bind's timing the gun
-  is on screen 68ms after the second Y and does not leave it again. Nothing
+  is on screen 68ms after the second Y and does not leave it again. The
+  earliest rolls (a sixth of the way up) still take it out of the bottom of
+  the view for about 48ms, which MW2's own never does: the pack holds the gun
+  7.7 units nearer the eye than MW2 does, with its grip below the view, and
+  its short arms cannot be moved out to MW2's hold
+  (`dev/MW2_VIEWMODEL_ANIM.md`, "Where the gun is held"). Nothing
   in the code names any of this: it is the raise's stored rotations under
   MW2's mix (`dev/MW2_VIEWMODEL_ANIM.md`, "Tracks"; `TestGunTracks` in
   `dev/tests/weapon_pose_test.c`, where `POSE_GUN_TURNS=1` prints the turn

@@ -329,7 +329,9 @@ be continuous and that nothing aligns one animation to another.
   the raise, at 17ms a command) it is 89 degrees from rest, turns 351, passes
   the half turn 255ms after it is readied and is more than a quarter turn
   from rest for 85ms, by then about its barrel; it is on screen 68ms after
-  the second Y and does not leave it again. Half way up the whole turn is
+  the second Y and does not leave it again. (A sixth of the way up it comes
+  on after 128ms and is out of the bottom of the view again for 48ms, which
+  MW2's is not: "Where the gun is held", below.) Half way up the whole turn is
   made in the few milliseconds the two weights are level, a frame at most;
   five sixths up nothing turns, because a raise that ends before idle has
   half the weight ends in idle's hold. Begun before the eighth (the gun still
@@ -659,6 +661,30 @@ barrel. Begun at frames 4 to 6 the swing is still most of it: the muzzle goes
 over the top, the flip. Begun late, the clip is within a few degrees of
 idle's hold written the other way when the weights cross, and the whole turn
 is made in a few milliseconds: a frame at most.
+
+**Where the gun is held.** `tag_weapon` hangs under `tag_torso` (under
+`tag_ads`, under `tag_view`, the eye; only `tag_torso` and `tag_weapon` are
+placed by these clips). At rest it is 11.7 ahead of the eye, 3.9 to the right
+and 4.8 below: the grip just inside the bottom of a 65 degree view, the
+muzzle (`tag_flash`, 23.56 ahead of `j_gun` and 1.33 above) 35 units out.
+Peace's SPAS, the pack's hold, rests with its joint 3.9 ahead, 2.7 to the
+right and 3.5 below: 7.7 units nearer the eye, its grip below the view and
+only the gun ahead of it on screen. The pullout's keys are offsets from that
+hold, so the same path is nearer and lower on Peace's screen. Asked of the
+line from the joint to the muzzle against the narrowest view (as
+`weapon_pose_test.c`'s `GunInView` asks it): MW2's plain pullout is on screen
+from frame 8.3 of 32 (277ms; Peace's from frame 7 of 26, 289ms), and under
+MW2's own forced idle it is on screen 86ms after one begun at 180ms and 4ms
+after one begun at 273ms, and never off again from any frame. Peace's comes
+on 128 and 68ms after those two, and after the first it goes out of the
+bottom of the view again for 48ms, while the gun turns through upside down
+with its muzzle to the right: there MW2 shows the gun's grip end, low on the
+right, and Peace's grip is below the edge. That is the hold and not the
+path (through that forced idle the muzzle points within about ten degrees
+of where MW2's does at each moment). The
+pack's arms are stubs whose open ends are just off the screen at rest; with
+the rig moved out to MW2's hold they show at rest and in most clips, so the
+hold waits for hands with arms.
 
 **The hands.** The right (trigger) wrist is on the gun to a tenth of a unit
 on every frame of both clips. The left leaves the pump a third of the way

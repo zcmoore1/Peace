@@ -3517,7 +3517,10 @@ static void TestGunTracks(void) {
     * over the shoulder, and the raise stores it on the far side: it goes
     * round, the rest of a full turn at the least. It hangs where it is while
     * the raise still has the weight, then whips over, further from rest than
-    * it began, for more than a frame. */
+    * it began, for more than a frame. (It passes below the view for a few
+    * frames on the way, which MW2's own does not: the pack holds the gun
+    * nearer the eye than MW2 does. An open gap, not asked here:
+    * dev/MW2_VIEWMODEL_ANIM.md, "Where the gun is held".) */
    CHECK(early.round && early.turned>360-early.apart-1 && early.far>early.apart+30);
    CHECK(early.wide>=2*gunMsec && early.stray>45);
    /* Done at once the swing has not reached the half turn, or is at it: the

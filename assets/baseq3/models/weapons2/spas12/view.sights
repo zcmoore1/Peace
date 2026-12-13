@@ -14,6 +14,6 @@ zoomfov 55
 // mount: jointName jointIndex originX originY originZ pitch yaw roll
 optic models/optics/peace_reflex.md3
 reticle peace/optic_dot
-mount Base 0 -0.299569 -0.245950 3.723764 0 0 0
+mount Base 0 8.050431 0.004050 4.123764 0 0 0
 // Lens plane in optic coordinates, followed by the usable aperture radius.
 lens -0.51 0 0 0.78

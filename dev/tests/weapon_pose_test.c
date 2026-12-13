@@ -193,17 +193,35 @@ static void ClipNearestPose(const weapAnimDef_t *def,int clip,float ms,modelPose
  * idleMs. Native rendering mixes the two poses themselves: MW2's sum where the
  * model's config says its clips are continuous tracks, and the short way for a
  * model that does not, whose keys' signs mean nothing. `dir` is the way the clip
- * is running. A draw running back down (-1) is Peace's own picture of a holster
- * that interrupts a draw, where MW2 cuts to its drop animation: it is no
- * animation MW2 would be adding to idle, and it is blended the short way.
+ * is running. A draw running back down (-1), and a clip kept through a holster
+ * begun with the sprint over (0), are Peace's own pictures where MW2 cuts to
+ * its drop animation: neither is an animation MW2 would be adding to idle, and
+ * they go the short way. Over tracks that is the same sum with each joint
+ * added on the side nearer idle's on the forced idle's first frame, and on
+ * that side from then on (ForcedIdleBegins before that frame's pose): the clip
+ * plays on, and where it passes half a turn from idle the nearer side would
+ * change and the picture jump.
  * Frame-only rendering has one pair of frames to give the renderer: it shows
  * the clip's own pair while that is all but the whole picture, and after that
  * crossfades each clip's nearest authored frame. */
+static qboolean forcedIdlePick;
+static qboolean forcedIdleFlip[MAX_MODEL_JOINTS];
+static void ForcedIdleBegins(void) { forcedIdlePick=qtrue; }
 static void ForcedIdlePose(const weapAnimDef_t *def,int clip,float clipMs,float idleMs,float share,int dir,modelPose_t *out) {
  modelPose_t idle,source;
  if(nativePose) {
   ClipPose(def,WANIM_IDLE,idleMs,&idle);ClipPose(def,clip,clipMs,&source);
-  if(def->tracks && dir>0) { TrackMix(&idle,&source,share,out);return; }
+  if(def->tracks) {
+   if(dir<=0) {
+    int j,k;
+    for(j=0;j<source.numJoints;j++) {
+     if(forcedIdlePick) forcedIdleFlip[j]=QuatDot4(idle.joints[j].rotate,source.joints[j].rotate)<0;
+     if(forcedIdleFlip[j]) for(k=0;k<4;k++) source.joints[j].rotate[k]=-source.joints[j].rotate[k];
+    }
+    forcedIdlePick=qfalse;
+   }
+   TrackMix(&idle,&source,share,out);return;
+  }
  } else if(share>=.999f) {
   ClipPose(def,clip,clipMs,out);return;
  } else {
@@ -922,8 +940,9 @@ static void TestSprintFlow(weapAnimDef_t *def) {
   /* MW2's mix of it where the holster began in the sprint. Begun in the exit
    * with the sprint over, MW2 cuts to its drop animation; the exit Peace kept
    * on screen instead is blended as Peace blends. */
-  CHECK(move->mixTracks==(def->tracks && !exiting));
+  CHECK(move->mixTracks==def->tracks && (move->mixSide==MIX_SIDE_STORED)==!exiting);
   if(native) {
+   ForcedIdleBegins();
    ForcedIdlePose(def,clip,from,0,ForcedIdleShare(1,0),exiting ? 0 : 1,&want);
    CHECK(RigDistance(&after,&want)<.001f);
   }
@@ -1157,8 +1176,9 @@ static void TestForcedIdlePicture(weapAnimDef_t *def,int weapon,const char *path
   }
   CHECK(from<span || def->clips[clip].loop);
   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==clip && retained->weight==0);
-  CHECK(move->mixTracks==(def->tracks && !over));
+  CHECK(move->mixTracks==def->tracks && (move->mixSide==MIX_SIDE_STORED)==!over);
   time=from;
+  ForcedIdleBegins();
   for(elapsed=0;elapsed<FORCE_IDLE_MS;elapsed+=8) {
    float share=ForcedIdleShare(1,(float)elapsed);
    if(!def->clips[clip].loop && time>span) time=span;
@@ -1521,7 +1541,8 @@ static void TestRaiseKeptThroughSprintHolster(weapAnimDef_t *def,int gun,const c
   CHECK(flowPs.weapon==gun && flowPs.weaponstate==WEAPON_READY && flowPs.weaponTime==0);
   CHECK(!CG_WeapAnim_HoldsDrop() && retained->weight==0);
   CHECK(move->fit==MOVE_FIT_FORCED_IDLE && move->clip==WANIM_RAISE);
-  CHECK(move->mixTracks==(def->tracks && !with));
+  CHECK(move->mixTracks==def->tracks && (move->mixSide==MIX_SIDE_STORED)==!with);
+  ForcedIdleBegins();
   if(held==1) {
    /* The sprint takes the ready gun on the next command, and the picture with it. */
    Picture(&flowPs,0,&before);
@@ -1654,6 +1675,7 @@ static void TestPictureContinuity(weapAnimDef_t *def,int weapon,const char *path
     modelPose_t want;
     CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE && cg_weapLayers[LAYER_MOVE].clip==WANIM_RAISE);
     CHECK(fabs(cg_weapLayers[LAYER_MOVE].weight-ForcedIdleShare(1,0))<.0001f);
+    ForcedIdleBegins();
     ForcedIdlePose(def,WANIM_RAISE,cg_weapLayers[LAYER_MOVE].time,0,ForcedIdleShare(1,0),-1,&want);
     CHECK(RigDistance(&after,&want)<.001f);
    }
@@ -2541,7 +2563,7 @@ static void KnifeCommand(int msec) {
 static knifeTurn_t KnifeYY(int way) {
  const weapAnimDef_t *def=&bg_weapAnimDefs[WP_G19];
  animLayer_t *move=&cg_weapLayers[LAYER_MOVE],*retained=&cg_weapLayers[LAYER_RETAINED];
- modelPose_t pose,last,rest,idle,source,want;
+ modelPose_t pose,last,rest,want;
  knifeTurn_t turn;
  qboolean together=way==KNIFE_TOGETHER || way==KNIFE_ENTRY_OVER,drawn=way==KNIFE_IN_RAISE || way==KNIFE_LATE_RAISE;
  qboolean over=way==KNIFE_AFTER_SPRINT || way==KNIFE_STOP_WITH_Y;
@@ -2637,9 +2659,10 @@ static knifeTurn_t KnifeYY(int way) {
   * run out is not, and is let go as any finished clip is */
  CHECK((move->fit==MOVE_FIT_FORCED_IDLE)==(way!=KNIFE_ENTRY_OVER));
  /* mixed MW2's way, unless the holster began with the sprint over: MW2 cuts
-  * to its drop animation there, and what Peace kept on screen instead is
-  * blended as Peace blends */
- if(move->fit==MOVE_FIT_FORCED_IDLE) { turn.clip=move->clip; CHECK(move->mixTracks==!over); }
+  * to its drop animation there, and what Peace kept on screen instead goes
+  * the short way, each joint on the side nearer idle's from this frame on */
+ if(move->fit==MOVE_FIT_FORCED_IDLE) { turn.clip=move->clip; CHECK(move->mixTracks && (move->mixSide==MIX_SIDE_STORED)==!over); }
+ ForcedIdleBegins();
  if(way==KNIFE_NO_SPRINT) time=move->time; else time+=ms;
  for(elapsed=ms;elapsed<FORCE_IDLE_MS+64;elapsed+=8) {
   const float *blade,*hand;
@@ -2650,9 +2673,7 @@ static knifeTurn_t KnifeYY(int way) {
    float share=ForcedIdleShare(1,(float)elapsed),span=CG_WeapAnim_ClockSpan(def,move->clip);
    if(!def->clips[move->clip].loop && time>span) time=span;
    CHECK(flowPs.weaponstate==WEAPON_READY && fabs(move->weight-share)<.0001f && fabs(move->time-time)<.01f);
-   ClipPose(def,WANIM_IDLE,(float)elapsed,&idle); ClipPose(def,move->clip,time,&source);
-   if(over) trap_R_BlendModelPoses(&want,&idle,1-share,&source,share);
-   else TrackMix(&idle,&source,share,&want);
+   ForcedIdlePose(def,move->clip,time,(float)elapsed,share,over ? 0 : 1,&want);
    CHECK(RigDistance(&pose,&want)<.002f);
   }
   /* both only pitch, so their turns have signs */
@@ -2937,7 +2958,7 @@ static void TestKnifeTracks(void) {
    CHECK(CG_WeapAnim_HoldsDrop() && cg_weapLayers[LAYER_RETAINED].clip==WANIM_SPRINT_IN);
    ps.pm_flags=0; ps.weaponstate=WEAPON_READY; ps.weaponTime=0; Picture(&ps,8,&before);
    CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE && cg_weapLayers[LAYER_MOVE].clip==WANIM_SPRINT_IN);
-   CHECK(cg_weapLayers[LAYER_MOVE].mixTracks);
+   CHECK(cg_weapLayers[LAYER_MOVE].mixTracks && cg_weapLayers[LAYER_MOVE].mixSide==MIX_SIDE_STORED);
    for(f=0;f<FORCE_IDLE_MS+40;f+=8) Picture(&ps,8,&before);
    CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_NONE && cg_weapLayers[LAYER_MOVE].weight==0);
   }
@@ -2959,16 +2980,16 @@ static void TestKnifeTracks(void) {
  }
  /* Y, Y inside a raise with no sprint. The holster runs that draw back down,
   * Peace's own picture where MW2 cuts to its drop animation. Those keys are
-  * not what MW2 would be adding to idle's, so the cancel is blended the short
-  * way whatever side they are on: the blade goes out toward the hold and
-  * back, in the hand. */
+  * not what MW2 would be adding to idle's, so the cancel goes the short way
+  * whatever side they are on, each joint added on the side nearer idle's:
+  * the blade goes out toward the hold and back, in the hand. */
  Ready(&ps,WP_G19);
  ps.weaponstate=WEAPON_RAISING; ps.weaponTime=BG_WeaponRaiseTime(WP_G19)/2; Picture(&ps,8,&before);
  ps.weaponstate=WEAPON_DROPPING; ps.weaponTime=BG_WeaponDropTime(WP_G19); Picture(&ps,8,&before);
  CHECK(!cg_retainedActive && cg_weapLayers[LAYER_MOVE].clip==WANIM_RAISE && cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_REVERSE);
  ps.weaponstate=WEAPON_READY; ps.weaponTime=0; Picture(&ps,8,&after);
  CHECK(cg_weapLayers[LAYER_MOVE].fit==MOVE_FIT_FORCED_IDLE && cg_weapLayers[LAYER_MOVE].clip==WANIM_RAISE);
- CHECK(cg_weapLayers[LAYER_MOVE].rate<0 && !cg_weapLayers[LAYER_MOVE].mixTracks);
+ CHECK(cg_weapLayers[LAYER_MOVE].rate<0 && cg_weapLayers[LAYER_MOVE].mixTracks && cg_weapLayers[LAYER_MOVE].mixSide==MIX_SIDE_HELD);
  for(total=0,f=0;f<FORCE_IDLE_MS+16;f+=8) {
   before=after; Picture(&ps,8,&after);
   total+=JointTurn(before.joints[G19_KNIFE_JOINT].rotate,after.joints[G19_KNIFE_JOINT].rotate);
@@ -3031,13 +3052,15 @@ static void GunBarrel(const float *q,vec3_t out) {
  out[0]=1-2*(q[1]*q[1]+q[2]*q[2])/n; out[1]=2*(q[0]*q[1]+q[2]*q[3])/n; out[2]=2*(q[0]*q[2]-q[1]*q[3])/n;
 }
 /* The owner's rule: the SPAS never leaves the screen completely. Whether any
- * of the gun's line, from its own joint out to the muzzle (the model's last
- * joint, on the gun's own: build_spas_sprint.py), is inside the narrowest view
- * the game draws: cg_fov at its least, at 4:3, where tan(fovY/2) is 0.75
- * tan(fov/2) and a wider screen only adds width (CG_ProjectFov), in front of
- * the near plane. The model's coordinates are the view's: +X forward from the
- * eye, +Y left, +Z up. spas_asset_test.py asks the same of every vertex of
- * the gun on every frame of the draw and the drop. */
+ * of the gun's line, from its own joint at the grip out to the muzzle (the
+ * model's last joint, on the gun's own: build_spas_sprint.py), is inside the
+ * narrowest view the game draws: cg_fov at its least, at 4:3, where
+ * tan(fovY/2) is 0.75 tan(fov/2) and a wider screen only adds width
+ * (CG_ProjectFov), in front of the near plane. The model's coordinates are the
+ * view's: +X forward from the eye, +Y left, +Z up. The pullout starts where
+ * MW2's does, behind the shoulder and off the screen, so the rule is what
+ * happens once the gun has come on: spas_asset_test.py asks it of every vertex
+ * of the gun on every frame of the draw and the drop. */
 #define GUN_VIEW_NEAR 4	/* r_znear */
 static qboolean GunInView(const modelPose_t *pose) {
  const modelJointTransform_t *gun=&pose->joints[GUN_JOINT],*muzzle=&pose->joints[pose->numJoints-1];
@@ -3078,13 +3101,15 @@ static void GunMacro(void) {
 }
 typedef struct {
  int clip;		/* the clip the forced idle took */
- qboolean round;	/* the gun passed half a turn from rest: it went the long way */
- int cross;		/* ms after the gun was readied that it passed it */
+ qboolean round;	/* the gun came home from the other side: it went round, the long way */
+ int cross;		/* ms after the gun was readied that it first passed half a turn from rest */
  float apart;		/* degrees from rest when it was readied */
  float turned;		/* degrees it turned in all from there */
  float far;		/* the furthest from rest it got */
  float stray;		/* the furthest its barrel pointed from where it rests */
  int wide;		/* ms it was more than a quarter turn from rest */
+ int unseen;		/* ms after it was readied before any of it was on screen */
+ int gone;		/* ms none of it was on screen after that */
  float shotFar;		/* how far from rest it was when the trigger was pressed */
  float afterShot;	/* the furthest from rest it got after that */
 } gunTurn_t;
@@ -3100,6 +3125,7 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
  float q[4],r[4],time,span,side,away;
  vec3_t home,barrel;
  int t,k,elapsed,draw,shown,dir=1,shotAt=-1;
+ qboolean seen=qfalse;
  memset(out,0,sizeof(*out)); out->clip=out->cross=-1;
  GunBegin(first);
  draw=CG_WeapAnim_DrawClip(def,&flowPs);
@@ -3181,11 +3207,13 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
  out->clip=move->clip;
  span=CG_WeapAnim_ClockSpan(def,move->clip);
  time+=gunMsec*dir;
+ ForcedIdleBegins();
  for(elapsed=gunMsec;elapsed<FORCE_IDLE_MS+3*gunMsec;elapsed+=gunMsec) {
   Picture(&flowPs,0,&pose);
-  /* whatever the gun does on its way back, some of it is on screen */
-  if(!GunInView(&pose)) fprintf(stderr,"gun turn: way %d sixth %d: the gun is off the screen %dms after it was readied (%dms commands)\n",way,sixth,elapsed,gunMsec);
-  CHECK(GunInView(&pose));
+  /* how long before any of the gun is on screen, and how long it is off it after that */
+  if(GunInView(&pose)) seen=qtrue;
+  else if(seen) out->gone+=gunMsec;
+  else out->unseen+=gunMsec;
   if(move->fit==MOVE_FIT_FORCED_IDLE) {
    float share=ForcedIdleShare(1,(float)elapsed);
    if(!def->clips[move->clip].loop) { if(time>span) time=span; if(time<0) time=0; }
@@ -3225,17 +3253,21 @@ static void GunYY(int way,qboolean first,int sixth,int wait,int shoot,gunTurn_t 
   time+=gunMsec*dir;
  }
  CHECK(move->fit==MOVE_FIT_NONE && move->weight==0);
- out->round=out->cross>=0;
+ /* The turn was followed from the side the clip stored the gun on. A turn that
+  * ends on the other side has passed half a turn from rest once more than it
+  * has come back through it: the gun went all the way round. (One that goes
+  * past it following the clip, and comes back the way it went, has not.) */
+ out->round=(QuatDot4(q,rest)<0)!=(side<0);
  if(way!=GUN_SPRINT_ON && shoot<0) {
   CHECK(flowPs.weaponstate==WEAPON_READY);
   CHECK(JointTurn(q,rest)<1);	/* home, but for idle's breathing */
  }
 }
-/* POSE_GUN_TURNS=1 prints what TestGunTracks measured, for tuning draw.json and gun.json. */
+/* POSE_GUN_TURNS=1 prints what TestGunTracks measured, for tuning draw.json. */
 static void GunPrint(const char *when,qboolean first,const gunTurn_t *turn) {
  if(!getenv("POSE_GUN_TURNS")) return;
- printf("%2dms commands, %s draw, %-22s %5.1f from rest, turned %5.1f, furthest %5.1f, barrel %5.1f off its line, ",
-  gunMsec,first ? "first" : "later",when,turn->apart,turn->turned,turn->far,turn->stray);
+ printf("%2dms commands, %s draw, %-24s %5.1f from rest, turned %5.1f, furthest %5.1f, barrel %5.1f off its line, on screen after %3dms, off it again %2dms, ",
+  gunMsec,first ? "first" : "later",when,turn->apart,turn->turned,turn->far,turn->stray,turn->unseen,turn->gone);
  if(turn->round) printf("past the half turn %dms after ready, %dms over a quarter turn from rest\n",turn->cross,turn->wide);
  else printf("the short way\n");
 }
@@ -3244,37 +3276,50 @@ static void TestGunTracks(void) {
  weapAnimDef_t *def=&bg_weapAnimDefs[WP_SHOTGUN];
  const float *rest;
  gunTurn_t turn,soonest,early,mid,late;
- float reach=0,kick=0;
- int r,way,first,clip,f,j;
+ float kick=0;
+ int r,way,first,clip,f,j,crossed[WANIM_COUNT];
  /* The data. The config says the clips are continuous tracks, and they are.
-  * Every clip's first key stores every joint on idle's side, but the gun's own
-  * in the raise and the first raise; and so does every later key of every clip
-  * a forced idle can take (a reload is never one: a joint may wind on past the
-  * half turn in it). */
+  * Every clip's first key stores every joint on idle's side, and so does every
+  * later key of every clip a forced idle can take (a reload is never one: a
+  * joint may wind on past the half turn in it), but the gun's own joint in
+  * three: the pullout swings the gun over the shoulder, through more than half
+  * a turn in all, so the raise and the first raise pass to the far side of idle
+  * early on, stay there and end there, in idle's hold written the other way;
+  * and the drop, which swings it back over, passes as it ends. No arm joint is
+  * ever past the half turn: what a forced idle takes round is the gun alone. */
  CHECK(def->tracks && !bg_weapAnimDefs[WP_M40A3].tracks);
  LoadAuthoredPoses(SPAS_MODEL);
  rest=authored[def->clips[WANIM_IDLE].firstFrame].joints[GUN_JOINT].rotate;
  for(clip=0;clip<WANIM_COUNT;clip++) {
   const weapAnimClip_t *c=&def->clips[clip];
-  qboolean other=clip==WANIM_RAISE || clip==WANIM_FIRST_RAISE;
+  qboolean swung=clip==WANIM_RAISE || clip==WANIM_FIRST_RAISE || clip==WANIM_DROP;
+  crossed[clip]=-1;
   for(f=c->firstFrame;f<c->firstFrame+c->numFrames;f++) for(j=0;j<authored[0].numJoints;j++) {
    float side=QuatDot4(authored[f].joints[j].rotate,authored[def->clips[WANIM_IDLE].firstFrame].joints[j].rotate);
    if(f>c->firstFrame) CHECK(QuatDot4(authored[f].joints[j].rotate,authored[f-1].joints[j].rotate)>0);
    if(f==c->firstFrame || CG_WeapAnim_Retainable(clip)) {
-    if((side<=0) != (other && j==GUN_JOINT))
+    qboolean far=swung && j==GUN_JOINT && f>c->firstFrame && (crossed[clip]>=0 || side<=0);
+    if((side<=0) != far)
      fprintf(stderr,"gun tracks: clip %d joint %d frame %d is on the %s side of idle\n",clip,j,f,side<=0 ? "far" : "near");
-    CHECK((side<=0) == (other && j==GUN_JOINT));
+    CHECK((side<=0) == far);
+    if(far && crossed[clip]<0) crossed[clip]=f-c->firstFrame;
    }
-   /* how far from rest any clip ever holds the gun, and how far the shot kicks it */
-   if(j==GUN_JOINT && JointTurn(authored[f].joints[j].rotate,rest)>reach) reach=JointTurn(authored[f].joints[j].rotate,rest);
+   /* how far the shot kicks the gun */
    if(j==GUN_JOINT && clip==WANIM_FIRE && JointTurn(authored[f].joints[j].rotate,rest)>kick) kick=JointTurn(authored[f].joints[j].rotate,rest);
   }
+  /* where it passes: in the first quarter of a raise, in the last eighth of the drop */
+  if(clip==WANIM_RAISE || clip==WANIM_FIRST_RAISE) CHECK(crossed[clip]>0 && crossed[clip]<c->numFrames/4);
+  else if(clip==WANIM_DROP) CHECK(crossed[clip]>c->numFrames*7/8);
+  else CHECK(crossed[clip]<0);
  }
  /* the model's last joint is the muzzle's, on the gun's own: at rest it is in view */
  CHECK(GunInView(&authored[def->clips[WANIM_IDLE].firstFrame]));
- /* the raise ends at rest, and no clip holds the gun anywhere near half a turn from it */
- CHECK(JointTurn(authored[def->clips[WANIM_RAISE].firstFrame+def->clips[WANIM_RAISE].numFrames-1].joints[GUN_JOINT].rotate,rest)<.5f);
- CHECK(reach>kick && reach<120);
+ /* the raise ends at rest, on the far side: idle's hold written the other way */
+ f=def->clips[WANIM_RAISE].firstFrame+def->clips[WANIM_RAISE].numFrames-1;
+ CHECK(JointTurn(authored[f].joints[GUN_JOINT].rotate,rest)<.5f && QuatDot4(authored[f].joints[GUN_JOINT].rotate,rest)<0);
+ /* and starts more than a quarter turn from it, on idle's side */
+ f=def->clips[WANIM_RAISE].firstFrame;
+ CHECK(JointTurn(authored[f].joints[GUN_JOINT].rotate,rest)>90 && QuatDot4(authored[f].joints[GUN_JOINT].rotate,rest)>0);
  /* a raise a sixth of the way from its end is over before idle has half the weight */
  CHECK(BG_WeaponRaiseTime(WP_SHOTGUN)/6<FORCE_IDLE_MS/2);
  nativePose=qtrue;
@@ -3291,63 +3336,78 @@ static void TestGunTracks(void) {
    CHECK(soonest.clip==clip && early.clip==clip && mid.clip==clip && late.clip==clip);
    GunPrint("at once:",first,&soonest); GunPrint("a sixth of the way up:",first,&early);
    GunPrint("half way up:",first,&mid); GunPrint("five sixths up:",first,&late);
-   /* Round: through half a turn from rest, which no clip holds it near, and
-    * on round, the rest of a full turn at the least. */
-   CHECK(soonest.round && soonest.far>reach+2 && soonest.turned>360-soonest.apart-1);
-   CHECK(early.round && early.far>reach+2 && early.turned>360-early.apart-1);
-   /* The earlier, the more of it: the gun is over on its side for longer, and
-    * its barrel swings further from where it points at rest (done at once the
-    * muzzle comes over the top: the flip). Half way up the barrel no longer
-    * leaves its line, and the turn is so quick that at 33ms commands it falls
-    * between two frames. */
-   CHECK(soonest.wide>=early.wide && early.wide>mid.wide && mid.wide>=late.wide);
-   CHECK(soonest.stray>early.stray && early.stray>mid.stray+10 && mid.stray<1);
-   if(!r) CHECK(mid.round && mid.far>reach+2 && mid.turned>360-mid.apart-1);
-   /* Late in the raise there is nothing left to turn: the gun settles the short way. */
-   CHECK(!late.round && late.wide==0 && late.far<=reach+2 && late.turned<2*late.apart+1);
+   /* A sixth of the way up the gun is past the half turn of its swing, coming
+    * over the shoulder, and the raise stores it on the far side: it goes
+    * round, the rest of a full turn at the least. It hangs where it is while
+    * the raise still has the weight, then whips over, further from rest than
+    * it began, for more than a frame. */
+   CHECK(early.round && early.turned>360-early.apart-1 && early.far>early.apart+30);
+   CHECK(early.wide>=2*gunMsec && early.stray>45);
+   /* Done at once the swing has not reached the half turn, or is at it: the
+    * gun is behind the shoulder, all but upside down, and off the screen.
+    * Whichever way it then goes is half a turn. */
+   CHECK(soonest.apart>150 && soonest.apart>early.apart && soonest.far>165 && soonest.unseen>0);
+   /* The later, the less of it. Half way up the gun is level and all but
+    * home, still stored on the far side: the whole turn is made in the few
+    * milliseconds the two weights are level, a frame at the most, and nothing
+    * of the gun leaves the screen. */
+   CHECK(early.wide>mid.wide && mid.wide>=late.wide && early.stray>mid.stray);
+   CHECK(mid.apart<60 && mid.wide<=gunMsec && mid.unseen==0 && mid.gone==0);
+   /* Late in the raise the raise is over before idle has half the weight, and
+    * it ends in idle's hold: nothing turns. */
+   CHECK(late.apart<5 && late.far<5 && !late.round && late.unseen==0 && late.gone==0);
   }
   /* Left longer before the second Y, the raise has come further up: less of a turn. */
   GunYY(GUN_STICK_UP,qfalse,1,BG_WeaponRaiseTime(WP_SHOTGUN)/6,-1,&turn);
-  CHECK(turn.round && turn.wide<=early.wide && turn.stray<early.stray);
+  CHECK(turn.wide<early.wide && turn.stray<early.stray && turn.apart<early.apart);
   GunPrint("a slower second Y:",qfalse,&turn);
-  /* The sprint ended by a fresh press is the same turn. */
+  /* The sprint ended by a fresh press is the same turn, two commands later. */
   GunYY(GUN_PRESS_AGAIN,qfalse,1,0,-1,&turn);
-  CHECK(turn.clip==WANIM_RAISE && turn.round && turn.far>reach+2 && turn.turned>360-turn.apart-1);
-  /* Every other way to a forced idle goes the short way: the gun is never
-   * further from rest than a clip holds it. */
+  CHECK(turn.clip==WANIM_RAISE && turn.round && turn.turned>360-turn.apart-1 && turn.apart<early.apart);
+  GunPrint("a fresh sprint press:",qfalse,&turn);
+  /* Every other way to a forced idle goes the short way: the gun comes home
+   * the way it went, and is never further from rest than its clip has it. */
   for(way=GUN_SPRINT_ON;way<GUN_WAYS;way++) {
+   static const char *names[]={"the sprint still on:","no sprint:","the sprint after Y:","from rest:","out of the carry:"};
    GunYY(way,qfalse,1,0,-1,&turn);
    CHECK(turn.clip==(way==GUN_AT_REST ? WANIM_DROP : way==GUN_CARRY ? WANIM_SPRINT_LOOP : WANIM_RAISE));
-   if(turn.round || turn.far>reach+2) fprintf(stderr,"gun turn: way %d went round at %dms commands (far %.1f, reach %.1f)\n",way,gunMsec,turn.far,reach);
-   CHECK(!turn.round && turn.far<=reach+2);
+   if(turn.round) fprintf(stderr,"gun turn: way %d went round at %dms commands (far %.1f)\n",way,gunMsec,turn.far);
+   CHECK(!turn.round);
+   GunPrint(names[way-GUN_SPRINT_ON],qfalse,&turn);
   }
   /* A shot. The gun is ready, so it fires on the trigger's command, and the
    * shot takes the picture: pressed before the gun has passed the half turn,
-   * the turn is not made; pressed after, what is left of it is not. Either
-   * way the gun is never again as far from rest as when the trigger was
-   * pressed, and the fire clip is alone on screen once the move layer's
-   * crossfade is over. */
+   * the turn is not made; pressed on the frame it has, what is left of it is
+   * not. Either way the gun is never again as far from rest as when the
+   * trigger was pressed, and the fire clip is alone on screen once the move
+   * layer's crossfade is over. */
   GunYY(GUN_STICK_UP,qfalse,1,0,early.cross/2,&turn);
-  CHECK(!turn.round && turn.shotFar>kick && turn.afterShot<turn.shotFar);
-  GunYY(GUN_STICK_UP,qfalse,1,0,early.cross+gunMsec,&turn);
+  CHECK(!turn.round && turn.cross<0 && turn.shotFar>kick && turn.afterShot<turn.shotFar);
+  GunPrint("a shot before the turn:",qfalse,&turn);
+  GunYY(GUN_STICK_UP,qfalse,1,0,early.cross,&turn);
   CHECK(turn.round && turn.cross==early.cross && turn.shotFar>kick && turn.afterShot<turn.shotFar);
+  GunPrint("a shot in the turn:",qfalse,&turn);
   /* A model whose config does not say its clips are tracks is mixed the short
    * way whatever it stores: the same inputs, and the gun does not go round. */
   def->tracks=qfalse;
   GunYY(GUN_STICK_UP,qfalse,1,0,-1,&turn);
   def->tracks=qtrue;
-  CHECK(turn.clip==WANIM_RAISE && !turn.round && turn.far<=reach+2);
+  CHECK(turn.clip==WANIM_RAISE && !turn.round && turn.cross<0);
  }
  /* The public bind's own buttons, at the 17ms of the 57 a second it was written
   * for: its sprint a moment into the raise, its Y in that sprint, and its Y
   * back on the command it lets go of the stick. The sprint ends on that command
-  * and the holster is taken back on it, and the gun goes round. */
+  * and the holster is taken back on it, a quarter of the way up the raise: the
+  * gun has come over the top and is on its way down, about to come on to the
+  * screen. It goes round, the rest of a full turn, in sight for more than a
+  * frame of it, and once it is on the screen it does not leave it. */
  gunMsec=MACRO_MSEC;
  GunMacro();
  for(first=0;first<2;first++) {
   GunYY(GUN_MACRO,first,0,0,-1,&turn);
   CHECK(turn.clip==(first ? WANIM_FIRST_RAISE : WANIM_RAISE));
-  CHECK(turn.round && turn.far>reach+2 && turn.turned>360-turn.apart-1);
+  CHECK(turn.round && turn.turned>360-turn.apart-1 && turn.far>turn.apart+30);
+  CHECK(turn.apart>60 && turn.apart<120 && turn.wide>=3*MACRO_MSEC && turn.gone==0 && turn.unseen<=6*MACRO_MSEC);
   GunPrint("the public bind:",first,&turn);
  }
  nativePose=qfalse;

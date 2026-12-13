@@ -73,7 +73,7 @@ int trap_R_LerpTag(orientation_t *tag, clipHandle_t model, int oldframe,
 	(void)model; (void)oldframe; (void)frame; (void)fraction;
 	CHECK(!strcmp(name,"Base"));
 	AxisClear(tag->axis);
-	VectorSet(tag->origin,12.299569f,-2.454050f,-3.123764f);
+	VectorSet(tag->origin,3.949569f,-2.704050f,-3.523764f);
 	return qtrue;
 }
 
@@ -235,7 +235,7 @@ static void TestOptic(void) {
 	pose.numJoints=1;
 	pose.joints[0].rotate[3]=1;
 	VectorSet(pose.joints[0].scale,1,1,1);
-	VectorSet(pose.joints[0].translate,12.299569f,-2.454050f,-3.123764f);
+	VectorSet(pose.joints[0].translate,3.949569f,-2.704050f,-3.523764f);
 	hand.pose=&pose;
 	entityCount=0;
 	CG_Sights_AddOptic(WP_SHOTGUN,&hand);

@@ -1,10 +1,39 @@
 {
-  "description": "Original pullout: the gun and both hands, as idle holds them, come up from below the view. +X forward, +Y left, +Z up, angles in degrees. The rig starts lowered by offset and turned about pivot: rolled about the barrel, then pitched, then yawed. Each part goes from its `from` to rest over its span, two shares of the clip; ease out leaves at full speed and settles, inout eases both ends. The holster is this clip backwards. Animation only: no gameplay time is in it.",
+  "description": "The pullout and the holster, authored on the path MW2's SPAS takes. +X forward, +Y left, +Z up, angles in degrees. A gun key is: the fraction of the clip, then how far the gun is swung over from idle's hold (0 idle, -90 the muzzle straight up, -180 upside down and pointing back), turned to its left and canted about its barrel, then where its joint (gun.json's, the grip) is from idle's place. The pullout starts behind the right shoulder with the gun upside down, comes over the top muzzle first, down level on its right side, and rolls upright into idle's hold. Past `reach` the arms fall behind the gun's swing and never pass `limit`. The support hand waits `away` from where idle holds it and is on the gun only for part of each clip. `parked` joints stay where idle holds them in the view. Animation only: no gameplay time is in it.",
   "frames": 26,
-  "pivot": [9.0, -2.7, -4.5],
-  "offset": {"from": [0.0, -3.0, -15.0], "span": [0.0, 0.6], "ease": "out"},
-  "pitch": {"from": -75.0, "span": [0.1, 0.5], "ease": "inout"},
-  "yaw": {"from": 15.0, "span": [0.0, 0.5], "ease": "out"},
-  "roll": {"from": -65.0, "span": [0.55, 0.97], "ease": "inout"},
-  "stowed": {"joints": {"Shell": 1, "Holder": 1}, "from": [-24.0, 0.0, 0.0], "span": [0.0, 1.0], "ease": "inout"}
+  "gun": "Base",
+  "hands": {"reach": 90.0, "limit": 125.0},
+  "support": {"joints": ["Dummy01", "Right_Hand_C", "Hand_Mesh"], "wrist": "Right_Hand", "away": [-3.0, 2.0, -12.0]},
+  "parked": ["Shell"],
+  "raise": {
+    "from_rest": false,
+    "gun": [
+      [0.0,    -207.0,  19.0,   2.0,  -36.5, -1.5, 13.0],
+      [0.125,  -170.0,   0.0,  -4.0,  -15.5, -7.5, 15.0],
+      [0.25,    -84.0, -13.0,  10.0,    2.5, -5.5,  9.5],
+      [0.375,   -36.0,  -5.0,  29.0,    7.5, -3.0,  0.5],
+      [0.4375,  -18.0,   1.0,  30.0,    6.5, -1.5, -4.0],
+      [0.5,      -7.0,   5.0,  31.0,    4.5, -0.5, -3.5],
+      [0.625,     3.0,   5.0,  11.0,    1.0,  0.0, -0.5],
+      [0.75,      0.0,   1.5,   2.0,    0.0,  0.0,  0.5],
+      [1.0,       0.0,   0.0,   0.0,    0.0,  0.0,  0.0]
+    ],
+    "support": {"span": [0.27, 0.49], "ease": "inout", "leaves": false}
+  },
+  "drop": {
+    "from_rest": true,
+    "gun": [
+      [0.0,       0.0,   0.0,   0.0,    0.0,  0.0,  0.0],
+      [0.15,    -12.0,   5.0,  -6.0,   -1.5, -2.5, -0.5],
+      [0.3,     -36.0,  10.5,  -9.5,   -2.0, -4.8, -2.0],
+      [0.385,   -68.0,  14.5,  -9.5,   -1.0, -5.4, -2.0],
+      [0.46,    -93.0,  12.0,  -3.0,   -0.5, -4.5,  0.0],
+      [0.615,  -118.0,  13.0,   2.0,   -7.0, -3.0,  8.0],
+      [0.77,   -146.0,  18.0,   6.5,  -12.5, -2.0, 13.0],
+      [0.85,   -166.0,  16.0,  22.0,  -16.5, -2.5, 14.0],
+      [0.925,  -187.0,  24.0,  23.0,  -28.0, -2.0, 16.0],
+      [1.0,    -187.0,  24.0,  23.0,  -28.0, -2.0, 16.0]
+    ],
+    "support": {"span": [0.35, 0.58], "ease": "inout", "leaves": true}
+  }
 }

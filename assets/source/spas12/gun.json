@@ -1,6 +1,5 @@
 {
-  "description": "The gun's own joint and its zero: where that joint rests in its rig, given as idle's hold turned `zero` degrees about `axis` (model space: +X forward, +Y left, +Z up). Each clip's first key is stored within half a turn of its joint's zero (dev/tools/build_spas_sprint.py, tracks), so a clip whose first frame has the gun canted more than 180 - zero degrees the other way about that axis starts on the far side of idle. Animation data only.",
+  "description": "The gun's own joint, and where it sits on the gun: `origin`, in the pack's frame for that joint (+X forward along the barrel, +Y left, +Z up). The baker moves the joint there in the bind and in every clip, so nothing drawn moves. It is the grip, 23.55 behind the muzzle and 1.32 under it, where MW2's guns have theirs: a blend of two poses turns the gun about this point. Animation data only.",
   "joint": "Base",
-  "axis": [1.0, 0.0, 0.0],
-  "zero": 140.0
+  "origin": [-8.35, -0.25, -0.4]
 }

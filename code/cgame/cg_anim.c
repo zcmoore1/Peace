@@ -64,6 +64,12 @@ Each layer has:
 #define MOVE_FIT_FORCED_IDLE 3   // a cancelled holster plays on while idle takes its weight (MW2's)
 #define MOVE_FIT_CUT         4   // a drop cut in from its first frame at the whole drop's rate (MW2's)
 
+// Which side of a joint's rotation a layer mixed over tracks adds
+// (CG_WeapAnim_MixTracks). Picture only.
+#define MIX_SIDE_STORED      0   // the side its clip stores: MW2's sum
+#define MIX_SIDE_PICK        1   // the side nearer what is under it, taken by the next pose built
+#define MIX_SIDE_HELD        2   // the side taken, for as long as this blend lasts
+
 typedef struct {
 	int     firstFrame;
 	int     numFrames;
@@ -89,6 +95,7 @@ typedef struct {
 	float   fadeTime;       // MOVE_FIT_FORCED_IDLE: ms since it began
 	float   fadeFrom;       // MOVE_FIT_FORCED_IDLE: the weight it began with
 	qboolean mixTracks;     // mixed MW2's way over what is under it: set by its forced idle, until a clip fades in on it again
+	int     mixSide;        // MIX_SIDE_*: which side of each joint that mix adds
 	float   cutTime, cutLength;	// MOVE_FIT_CUT: real ms since the cut, and the drop's whole time
 } animLayer_t;
 
@@ -126,6 +133,9 @@ static int           cg_animUpdateTime;
 // being built draws it.
 static qboolean      cg_cutPending, cg_cutNow;
 static int           cg_cutCommandTime, cg_cutWeapon, cg_cutSlot;
+// The joints the move layer's mix adds the other way round from how its clip
+// stores them (MIX_SIDE_HELD).
+static byte          cg_mixFlip[MAX_MODEL_JOINTS];
 
 static qboolean CG_WeapAnim_SampleLayers(const weapAnimDef_t *def, refEntity_t *entity);
 
@@ -431,8 +441,13 @@ static qboolean CG_WeapAnim_BeginForcedIdle(const weapAnimDef_t *def, animLayer_
 	// animation in both (StartWeaponAnim with no transition; only a holster
 	// begun while sprinting starts none, PM_BeginWeaponChange 0x57611e), and a
 	// drop starts where idle stands, on idle's side. Their keys are not what
-	// MW2 would be adding, so they are blended as Peace blends, the short way.
-	l->mixTracks = def->tracks && !reversed && !standIn;
+	// MW2 would be adding, so they go the short way: over tracks each joint is
+	// added on the side nearer idle's as this begins, and that side is kept.
+	// The clip plays on, and a gun's pullout swings it through more than half
+	// a turn: chosen again on every frame, the nearer side would change as the
+	// clip passed half a turn from idle, and the picture would jump there.
+	l->mixTracks = def->tracks;
+	l->mixSide = reversed || standIn ? MIX_SIDE_PICK : MIX_SIDE_STORED;
 	// MW2 starts idle from its first frame. Where idle is hidden under the clip
 	// that costs nothing; under a clip still fading in it would jump.
 	if (l->fadeFrom >= 1.0f) cg_weapLayers[LAYER_BASE].time = 0.0f;
@@ -652,6 +667,8 @@ static void CG_WeapAnim_UpdateLayers( const weapAnimDef_t *def, playerState_t *p
 			}
 		}
 		if ( ps->weaponstate != WEAPON_READY || move->fit != MOVE_FIT_FORCED_IDLE ) {
+			// a shot: what is left of a forced idle fades out on the side nearer the shot's
+			if ( move->fit == MOVE_FIT_FORCED_IDLE ) move->mixSide = MIX_SIDE_PICK;
 			move->fit = MOVE_FIT_NONE;
 			move->targetWeight = 0.0f;
 		}
@@ -1000,11 +1017,15 @@ static qboolean CG_WeapAnim_SampleLayer( qhandle_t hModel, const weapAnimDef_t *
 // model whose config says its clips are such tracks. A sum of exactly nothing
 // is left unturned.
 //
-// `nearest` is the same sum with b's rotation taken on the side nearer a's:
-// the short way. It is what is left of a forced idle once a shot has taken the
-// picture (CG_WeapAnim_BuildPose).
+// With `flip` it is the same sum the short way: b's rotation of each joint
+// flip[] names is added the other way round. `pick` first names them, the
+// joints whose rotation in b is on the far side of a's, and the caller keeps
+// the choice while the blend lasts: b is still a track, so the sum still
+// follows it and does not jump when b passes half a turn from a. That is
+// Peace's two stand-ins for the drop (CG_WeapAnim_BeginForcedIdle) and what is
+// left of a forced idle once a shot has taken the picture.
 static void CG_WeapAnim_MixTracks( modelPose_t *out, const modelPose_t *a, float wa,
-                                   const modelPose_t *b, float wb, qboolean nearest ) {
+                                   const modelPose_t *b, float wb, byte *flip, qboolean pick ) {
 	float total = wa + wb, la, lb, length;
 	int i, k;
 
@@ -1021,9 +1042,12 @@ static void CG_WeapAnim_MixTracks( modelPose_t *out, const modelPose_t *a, float
 			ja->rotate[2] * ja->rotate[2] + ja->rotate[3] * ja->rotate[3] );
 		lb = (float)sqrt( jb->rotate[0] * jb->rotate[0] + jb->rotate[1] * jb->rotate[1] +
 			jb->rotate[2] * jb->rotate[2] + jb->rotate[3] * jb->rotate[3] );
-		if ( nearest && ja->rotate[0] * jb->rotate[0] + ja->rotate[1] * jb->rotate[1] +
-			ja->rotate[2] * jb->rotate[2] + ja->rotate[3] * jb->rotate[3] < 0.0f ) {
-			lb = -lb;
+		if ( flip ) {
+			if ( pick ) {
+				flip[i] = (byte)( ja->rotate[0] * jb->rotate[0] + ja->rotate[1] * jb->rotate[1] +
+					ja->rotate[2] * jb->rotate[2] + ja->rotate[3] * jb->rotate[3] < 0.0f );
+			}
+			if ( flip[i] ) lb = -lb;
 		}
 		for ( k = 0; k < 4; k++ ) {
 			jo->rotate[k] = ( la > 0.0f ? ja->rotate[k] * wa / la : 0.0f ) +
@@ -1142,7 +1166,8 @@ qboolean CG_WeapAnim_BuildPose( playerState_t *ps, qhandle_t hModel, int msec ) 
 			modelPose_t blended;
 			if ( i == LAYER_MOVE && l->mixTracks ) {
 				CG_WeapAnim_MixTracks( &blended, &cg.weaponPose, 1.0f - l->weight, &layerPose, l->weight,
-					l->fit != MOVE_FIT_FORCED_IDLE );
+					l->mixSide == MIX_SIDE_STORED ? NULL : cg_mixFlip, l->mixSide == MIX_SIDE_PICK );
+				if ( l->mixSide == MIX_SIDE_PICK ) l->mixSide = MIX_SIDE_HELD;
 			} else {
 				trap_R_BlendModelPoses( &blended,
 				                        &cg.weaponPose, 1.0f - l->weight,

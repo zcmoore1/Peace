@@ -184,48 +184,57 @@ def apart(a, b):
     return worst
 
 
-# The synthetic holster preserves the draw's endpoints but should visibly
-# depart from ready during a quick cancellation. Compare actual shipped
-# positions against the old straight reversed-draw samples; checking only
-# clip clocks would pass even when the gun barely moves on screen.
+# The pullout and the holster are authored (draw.json), each the gun's own
+# path. Both rest in idle's hold: the draw ends in it and the holster starts
+# in it. The first deployment is that same pullout (first_raise.json), key
+# for key.
 draw = clip_frames("raise", 0)
 drop = clip_frames("drop", 0)
 assert len(drop) == len(draw)
-# The draw is authored from idle's hold (draw.json) and ends in it; the first
-# deployment is that same pullout (first_raise.json), key for key.
 assert apart(draw[-1], idle) < .0001, "The draw does not end in idle's hold"
 deploy = clip_frames("first_raise", 0)
 assert len(deploy) == len(draw) and all(difference(a, b) == 0 for a, b in zip(deploy, draw))
-assert apart(drop[0], draw[-1]) < .0001
-assert apart(drop[-1], draw[0]) < .0001
+assert apart(drop[0], idle) < .0001, "The holster does not start in idle's hold"
 
 # view.cfg says `tracks`: cgame's MW2 mix adds these rotations as they are
 # stored, so the side of the half turn a key is stored on is part of the clip
 # (dev/MW2_VIEWMODEL_ANIM.md). Every key is on the side of the one before it,
-# and every clip starts within half a turn of its joint's zero: where idle's
-# first frame holds the joint, except the gun's own joint, whose zero is
-# gun.json's (idle's hold turned `zero` degrees about `axis`).
+# and every clip starts within half a turn of where idle's first frame holds
+# the joint, the gun's own joint like any other.
 gun = json.loads((SOURCE / "gun.json").read_text())
 gun_joint = joint_ids[gun["joint"]]
 assert tracks and gun_joint == 0 and poses[gun_joint][0] < 0
-half_zero = math.radians(gun["zero"])/2
-zero = [c[3:7] for c in idle]
-zero[gun_joint] = qmul((*[v*math.sin(half_zero) for v in gun["axis"]], math.cos(half_zero)),
-                       idle[gun_joint][3:7])
-far = set()
+far = {}
 for label, (first, count, _, _) in clips.items():
     for i in range(len(poses)):
         keys = [f[i][3:7] for f in frames[first:first+count]]
         assert all(dot(a, b) > 0 for a, b in zip(keys, keys[1:])), f"{label}: a rotation track changes sides"
-        assert dot(keys[0], zero[i]) > 0, f"{label}: starts over half a turn from its joint's zero"
-        if dot(keys[0], idle[i][3:7]) < 0:
-            far.add((label, i))
-# The pullout brings the gun up canted far enough the other way that its track
-# starts, and so ends, on the far side of idle's. No other clip does, and no
-# joint but the gun's own: what a forced idle takes the long way round is the
-# gun alone, out of a draw alone.
-assert far == {("raise", gun_joint), ("first_raise", gun_joint)}, sorted(far)
-assert dot(draw[-1][gun_joint][3:7], idle[gun_joint][3:7]) < 0
+        assert dot(keys[0], idle[i][3:7]) > 0, f"{label}: starts over half a turn from idle's hold"
+        # A reload is never what a forced idle takes, and a hand may wind on
+        # past the half turn in one: only where the others go is pinned.
+        sides = [dot(key, idle[i][3:7]) < 0 for key in keys]
+        if any(sides) and not label.startswith("reload_"):
+            far[label, i] = sides
+# The pullout swings the gun over the shoulder, through more than half a turn
+# in all: its track passes to the far side of idle's early on, stays there and
+# ends there, in idle's hold written the other way. That is what a forced idle
+# out of a raise takes the long way round (MW2's barrel roll), and it is the
+# gun alone: no arm joint is ever past the half turn. The holster swings it
+# back over, and passes the half turn only as it ends.
+assert set(far) == {("raise", gun_joint), ("first_raise", gun_joint), ("drop", gun_joint)}, sorted(far)
+for label in ("raise", "first_raise"):
+    sides = far[label, gun_joint]
+    crossed = sides.index(True)
+    assert all(sides[crossed:]) and 0 < crossed < len(sides)/4, f"{label}: the gun passes the half turn at frame {crossed}"
+assert dot(draw[-1][gun_joint][3:7], idle[gun_joint][3:7]) < -.9999
+sides = far["drop", gun_joint]
+assert all(sides[sides.index(True):]) and sides.index(True) > len(sides)*7/8
+# The gun's joint is at its grip (gun.json's origin): the muzzle's joint, its
+# child and the model's last, is a barrel's length ahead of it and a little
+# over it, as MW2's is from its gun joint. A blend turns the gun about there.
+muzzle = struct.unpack_from("<Ii10f", data, h[14]+48*(h[13]-1))
+assert name(muzzle[0]) == "tag_flash" and muzzle[1] == gun_joint
+assert max(abs(a-b) for a, b in zip(muzzle[2:5], (23.55, 0, 1.32))) < .01, muzzle[2:5]
 
 
 def matrix(q):
@@ -252,9 +261,11 @@ def placed(channels):
 
 bind = placed([struct.unpack_from("<10f", data, h[14]+48*i+8) for i in range(h[13])])
 
-# The owner's rule: the SPAS never leaves the screen completely. Every frame
-# of the pullout and of the holster keeps some of the gun inside the narrowest
-# view the game draws: cg_fov 65 (CG_ClampFov's least) at 4:3, where
+# The pullout starts where MW2's does, behind the shoulder and off the screen,
+# and the holster ends there. The owner's rule is that the SPAS never leaves
+# the screen completely: once the pullout has brought any of the gun into the
+# narrowest view the game draws it stays in it, and the holster takes it out
+# once. That view is cg_fov 65 (CG_ClampFov's least) at 4:3, where
 # tan(fovY/2) = 0.75 tan(fov/2) (CG_ProjectFov) and a wider screen only adds
 # width, in front of the near plane (r_znear 4). The model's coordinates are
 # the view's: +X forward from the eye, +Y left, +Z up (cg_gunX/Y/Z are 0).
@@ -281,9 +292,66 @@ def gun_in_view(channels):
     return seen/len(gun_vertices)
 
 
-least_in_view = min(gun_in_view(frame) for frame in draw+drop)
-assert least_in_view > 0, "The SPAS leaves the screen during its pullout or holster"
+shown = [gun_in_view(frame) > 0 for frame in draw]
+first_shown = shown.index(True)
+assert all(shown[first_shown:]), "The SPAS leaves the screen again during its pullout"
+assert len(draw)/5 < first_shown < len(draw)*2/5, f"The pullout first shows the gun at frame {first_shown}"
+shown = [gun_in_view(frame) > 0 for frame in drop]
+last_shown = len(shown)-1-shown[::-1].index(True)
+assert all(shown[:last_shown+1]), "The SPAS comes back onto the screen during its holster"
+assert len(drop)/4 < last_shown < len(drop)/2, f"The holster last shows the gun at frame {last_shown}"
 assert gun_in_view(idle) > .5
+# The loose shell idle parks behind the eye is never drawn in either.
+shell_vertices = [v for v in gun_vertices
+                  if arrays[4][v][max(range(4), key=lambda k: arrays[5][v][k])] == joint_ids["Shell"]]
+assert shell_vertices
+
+
+def vertices_in_view(channels, vertices):
+    skin = []
+    for (p, q), (bp, bq) in zip(placed(channels), bind):
+        m = matrix(qmul(q, inverse(bq)))
+        skin.append((m, tuple(p[k]-dot(m[k], bp) for k in range(3))))
+    seen = 0
+    for v in vertices:
+        at = [0, 0, 0]
+        for joint, weight in zip(arrays[4][v], arrays[5][v]):
+            if weight:
+                m, t = skin[joint]
+                for k in range(3):
+                    at[k] += (dot(m[k], arrays[0][v])+t[k])*weight/255
+        seen += at[0] > VIEW_NEAR and abs(at[1]) < at[0]*VIEW_SIDE*4/3 and abs(at[2]) < at[0]*VIEW_UP
+    return seen
+
+
+assert not any(vertices_in_view(frame, shell_vertices) for frame in draw+drop+[idle]), "The parked shell shows"
+
+
+def turned(a, b):
+    """Degrees between two rotations."""
+    la, lb = math.sqrt(dot(a, a)), math.sqrt(dot(b, b))
+    return math.degrees(2*math.acos(min(1, abs(dot(a, b))/(la*lb))))
+
+
+# The hands. The trigger hand is on the grip through the whole pullout once
+# the gun has come within the arms' reach (draw.json's `reach`), and the
+# support hand is on the pump from half way. Off the gun or on it, no arm
+# joint is ever a half turn from where idle holds it (above): what goes round
+# in a forced idle is the gun, in the hands.
+recipe = json.loads((SOURCE / "draw.json").read_text())
+assert recipe["gun"] == gun["joint"]
+for i, frame in enumerate(draw):
+    swung = turned(frame[gun_joint][3:7], idle[gun_joint][3:7])
+    held = [math.dist(a[:3], b[:3]) for a, b in zip(grips(frame), idle_grips)]
+    if all(turned(f[gun_joint][3:7], idle[gun_joint][3:7]) < recipe["hands"]["reach"]-5 for f in draw[i:]):
+        assert held[0] < .01, f"The trigger hand is {held[0]:.2f} off the grip at frame {i}"
+    if i >= len(draw)/2:
+        assert held[1] < .01, f"The support hand is {held[1]:.2f} off the pump at frame {i}"
+assert math.dist(grips(draw[0])[1][:3], idle_grips[1][:3]) > 20, "The support hand starts on the gun"
+for i, frame in enumerate(drop):
+    if i <= len(drop)/3:
+        assert max(math.dist(a[:3], b[:3]) for a, b in zip(grips(frame), idle_grips)) < .01
+assert math.dist(grips(drop[-1])[1][:3], idle_grips[1][:3]) > 20, "The support hand goes over the shoulder with the gun"
 
 
 def sample_position(clip, fraction, bone):
@@ -294,14 +362,12 @@ def sample_position(clip, fraction, bone):
     return [a[k]+(b[k]-a[k])*blend for k in range(3)]
 
 
-full_departure = max(math.dist(drop[0][i][:3], drop[-1][i][:3]) for i in roots)
-for fraction in (1/16, 1/10):
-    departure = max(math.dist(drop[0][i][:3], sample_position(drop, fraction, i))
-                    for i in roots)
-    previous = max(math.dist(drop[0][i][:3], sample_position(draw[::-1], fraction, i))
-                   for i in roots)
-    assert departure > previous*1.8, "Quick YY still lingers in the near-still tail"
-    assert departure < full_departure*.25, "Quick YY makes an oversized holster movement"
+# A quick YY shows the holster's first moments: the gun leaves its hold at
+# once, without lurching.
+full_departure = math.dist(drop[0][gun_joint][:3], drop[-1][gun_joint][:3])
+departure = math.dist(drop[0][gun_joint][:3], sample_position(drop, 1/10, gun_joint))
+assert departure > .5, "Quick YY lingers at the holster's start"
+assert departure < full_departure*.25, "Quick YY makes an oversized holster movement"
 
 for frame in entry+carry+leave:
     # Fingers, pump and attachments keep their locals. The loose reload props
@@ -321,5 +387,6 @@ for frame in entry+carry+leave:
             after = math.dist(frame[a][:3], frame[b][:3])
             assert abs(before-after) < .005, "Sprint separates gun and hands"
 
-print(f"PASS: {tested} SPAS triangles; clip metadata, tracks, pullout in view "
-      f"(least {least_in_view:.1%} of the gun), holster departure, sprint entry/loop/exit and grips.")
+print(f"PASS: {tested} SPAS triangles; clip metadata, tracks, the gun's joint at its grip, pullout "
+      f"(on screen from frame {first_shown}, past the half turn at frame {far['raise', gun_joint].index(True)}) "
+      f"and holster (off screen after frame {last_shown}), hands, sprint entry/loop/exit and grips.")

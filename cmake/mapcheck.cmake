@@ -52,11 +52,12 @@ list(SORT MAPCHECK_INPUTS)
 # The same flags as mapping/check/run-mapcheck.sh and run-mapcheck.cmd:
 # optimised, since the movement graph runs the real Pmove millions of times;
 # MSVC's static runtime, so the checker runs outside the build's environment;
-# an 8 MB stack on Windows, Linux's default; and cl's /MP, which compiles the
-# checker's files side by side.
+# an 8 MB stack on Windows, Linux's default; cl's /MP, which compiles the
+# checker's files side by side; and MSVC's size_t-to-int warning off, as
+# compilers/msvc.cmake has it for the game.
 if(MSVC)
     set(MAPCHECK_STYLE msvc)
-    set(MAPCHECK_FLAGS /nologo /TC /W3 /O2 /Gy /MT /MP /D_CRT_SECURE_NO_WARNINGS)
+    set(MAPCHECK_FLAGS /nologo /TC /W3 /wd4267 /O2 /Gy /MT /MP /D_CRT_SECURE_NO_WARNINGS)
     set(MAPCHECK_LINK /link /OPT:REF /STACK:8388608)
 else()
     set(MAPCHECK_STYLE gnu)
@@ -65,6 +66,9 @@ else()
         list(APPEND MAPCHECK_FLAGS -isysroot ${CMAKE_OSX_SYSROOT})
     endif()
     set(MAPCHECK_LINK -lm)
+    if(WIN32)
+        list(APPEND MAPCHECK_LINK -Wl,--stack,8388608)
+    endif()
 endif()
 
 # What the script reads, written only when it changes

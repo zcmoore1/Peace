@@ -383,9 +383,10 @@ read it in a session, never commit it.
   state the lock does not take, not only before a shot: a raise (the quick
   raises included), a ladder's holster the lock does not take and equipment's prepare all end with
   no time over (MW2 never leaves a weaponTime below 0), and the state after
-  each starts its whole time. (The knife's time is MW2's one meleeTime from
-  the press, so its draw's overshoot carries into it: its draw is MW2's
-  meleeDelay, no crossing, `PM_WeaponTimeRanOut`.) The fire type is data (`bg_weaponFireType`, and the generated
+  each starts its whole time. (The knife's time is MW2's one meleeTime, or
+  meleeChargeTime, from the press, so its draw's overshoot carries into it:
+  its draw is MW2's meleeDelay, or meleeChargeDelay, no crossing,
+  `PM_WeaponTimeRanOut`.) The fire type is data (`bg_weaponFireType`, and the generated
   guns' `fire_type` in their `weapon.json`); never test a weapon id for it.
   The lock is only the time, so whatever zeroes it lets a held trigger fire:
   YY's return, the gun's return after equipment (MW2's offhand states are
@@ -647,7 +648,7 @@ read it in a session, never commit it.
   `tracks` there says the exporter wrote each clip's rotations as a continuous
   track ("The turns emerge from the mix", above).
 - **cgame is picture only.** It never touches ammo or weapon state. The owner
-  has approved two exceptions. The first is MW2's view kick, and only the
+  has approved three exceptions. The first is MW2's view kick, and only the
   kick: cgame authors it and the client adds it into the command's aim. The
   second is MW2's `CL_SetStance`, and only it: on the player's own
   `EV_STANCE_FORCE_STAND/CROUCH/PRONE` (MW2's 6-8, 0x4DD48F-0x4DD4EB), and
@@ -659,7 +660,31 @@ read it in a session, never commit it.
   player's own view only (never a demo, a killcam or a followed player), and a
   held stance key refuses it as MW2's does; it never touches the `+stance`
   hold, and pmove alone decides the body. Never let cgame write the stance
-  anywhere else.
+  anywhere else. The third is MW2's auto melee, and only it
+  (`cg_automelee.c`): once for each command it builds, the client's
+  `CL_AutoMelee` asks cgame (the export `CG_AUTO_MELEE`, with the command's
+  buttons and the frame's msec), and cgame's answer (`trap_SetAutoMelee`) is
+  the knife's lunge, its yaw as a 16-bit angle and its distance, which the
+  client writes into the command (`meleeChargeYaw`, `meleeChargeDist`), and
+  the view pull, which it adds into `cl.viewangles`, as MW2's `CL_MouseMove`
+  writes `AimAssist_ApplyAutoMelee`'s answer (0x56A360, 0x5A64E0-0x5A6502).
+  The target comes from cgame's picture, MW2's screen list (0x47A040,
+  0x455F80: every living enemy drawn on the screen and in sight, with no
+  distance limit), mouse and pad alike (the pad's look waits while the pull
+  runs, IW4x's), and its cvars are MW2's cheat dvars at their defaults. The
+  player's own live view only: the client never asks on a frame of 0 msec or
+  with a frozen or killcam snapshot (0x5A6243, 0x5A626B), cgame answers
+  nothing in a demo or a killcam, and while following it answers nothing and
+  forgets its target (the owner's scope; MW2's list is empty then, 0x56B193,
+  but its state machine runs on and pulls toward a target kept from the
+  player's own life, a pull nobody sees). Pmove alone decides whether the knife and its lunge happen. The
+  owner's stored lunge emerges from MW2's kept target: a press Pmove refuses
+  (in a raise or a drop, aimed through a scope) leaves it TARGETED, and the
+  next fresh press Pmove takes sends that target's distance less 30, held to
+  255, however far, while it is still on the screen list (0x56A400 ->
+  0x56A0F0, a plain search; only a reset forgets it; "The knife's reach and
+  lunge are MW2's", below). Never name it, and never let cgame write any
+  other part of a command.
 - **The view kick is MW2's, and the tilt emerges (owner's rule).** The
   predicted player's own `EV_FIRE_WEAPON` assigns the kick's angular velocity
   (`BG_WeaponFireRecoil`'s view part, MW2's 0x4a5fe0, ADS data only at
@@ -713,11 +738,13 @@ read it in a session, never commit it.
   `dev/tests/run-bullets.sh`.
 - **What a bullet hits is Peace's approximation of MW2's skeleton (owner's
   decision; a placeholder, not a match).** MW2 hits the posed skeleton,
-  never its move box. Peace's bullets and pellets hit the move box plus two
-  bullet-only volumes from `BG_PlayerHitVolumes`, the one function the
-  server's damage trace (`G_ShotTrace`, for `Bullet_Fire` and
-  `ShotgunPellet`) and cgame's drawn bullets and pellets (`CG_ShotTrace`)
-  both call, on the target's entity and the box their own trace tests: over
+  never its move box. Peace's bullets, pellets and the melee knife's nine
+  rays (MW2's knife traces the same posed model as its bullets, owner's
+  decision) hit the move box plus two volumes from `BG_PlayerHitVolumes`, the
+  one function the server's damage traces (`G_TraceVolumes`: `G_ShotTrace`
+  for `Bullet_Fire` and `ShotgunPellet`, `G_MeleeTrace` for the knife) and
+  cgame's drawn bullets and pellets (`CG_ShotTrace`) all call, on the
+  target's entity and the box their own trace tests: over
   the box while the eye is above it (a downward stance leg, 110ms of stand to
   crouch and 106ms of crouch to prone, in whole commands: whoever can fire over
   cover can be shot over it), up to the eye plus `BG_HIT_HEAD_ALLOWANCE`; and, prone, the
@@ -725,9 +752,14 @@ read it in a session, never commit it.
   origin, `BG_PRONE_TRACE_HALF` either side, feet to the prone top, turned
   by the body's yaw and pitch on the entity). The nearest entry wins; a
   shot that starts inside a volume and leaves it passes, as the engine's
-  own box passes one (startsolid, the fraction kept); a corpse is its box.
-  Everything else keeps the move box: the railgun, the lightning gun,
-  knives, melee, the throwing knife, explosions, collision.
+  own box passes one (startsolid, the fraction kept); a corpse is its box,
+  and no target of the knife at all (`MASK_MELEE` passes corpses: a player
+  is a volume target only while the trace's mask takes it; MW2's 0x2806091
+  passes a body clone only once its death animation is over, an open
+  difference, `dev/MW2_DIFFERENCES.md`'s "The knife against a fresh
+  corpse"). cgame draws no knife ray, so the knife has only the server's
+  trace. Everything else keeps the move box: the railgun, the lightning
+  gun, the throwing knife, explosions, collision.
   Everything the volumes read is on the entity (`EF_DEAD`, `EF_PRONE`,
   `origin2`), so both sides agree whenever they see the same entity. Never
   let one side test a volume the other does not, and never add a volume
@@ -759,7 +791,19 @@ read it in a session, never commit it.
   `oldcmd` (`ps.prevCmd`) is written once a command, never per step (MW2's
   `Pmove` copies it after every step, 0x4CFF61, which differs only on a
   command chopped into steps; the trigger's record, `WA_ATTACK_HELD`, is
-  written every step as MW2's).
+  written every step as MW2's). Besides the freeze's, the talk's and death's
+  overwrites, Pmove writes its copy of the command in one place, MW2's own:
+  while a lunge runs (`BG_MeleeCharging`) `PmoveSingle` sets
+  `pm->cmd.forwardmove` to 127 and `rightmove` to 0 (MW2's
+  0x5743FC-0x574409, before the freeze's mask, which then zeroes them;
+  owner's decision). It is an overwrite of
+  Pmove's own copy of the command, never a scale, so a replay or a chopped
+  command cannot compound it; a chopped command's later Pmove steps keep it,
+  as MW2's do (it differs from per-step copies only when the lunge ends
+  before the command's last step); `ps.prevCmd` is packed from the command as
+  it came; nothing outside Pmove sees it. The lunge's move reads only its
+  velocity: the forced forward is what a ladder reached in it climbs with and
+  what the legs and the bob see. Never add another.
 - **The walk is MW2's (owner's rule: MW2's numbers, at IW4x's exe defaults).**
   `g_speed` is 190 (`BG_PLAYER_SPEED`; the world was already MW2's, so nothing
   else is scaled, never by 0.8). `PM_WalkScale` is MW2's `PM_CmdScale_Walk`
@@ -777,7 +821,11 @@ read it in a session, never commit it.
   sprint before the move (MW2's 0xCF35), so no take-off is sprinting.
   The air is the base speed alone, x0.4 aimed: no class, sprint, crouch or gun.
   Friction 5.5, walk accel 9 standing, 12 crouched and 19 prone, 1.0 on slick
-  ground or under knockback; noclip keeps Quake 3's 10 and 9 under their own names. The
+  ground or under knockback; noclip keeps Quake 3's 10 and 9 under their own
+  names. Every mover's `pml.frametime` is MW2's: the Pmove step's ms times the
+  float 0.001, widened (PmoveSingle 0x5746F3-0x5746FD); a double 0.001 is
+  another float at 32 command lengths from 1 to 66ms, never 8, 16, 33 or 66
+  (`knife_lunge_test.c`'s `TestFrameTimes`). The
   class speed is MW2's script (`updateMoveSpeedScale`): `ps.moveClass` is set
   once, at spawn, by `BG_ApplyClass` from the class's primary through the
   catalog's move-class column, and a swap or a pickup never changes it. Guns
@@ -970,18 +1018,27 @@ read it in a session, never commit it.
   knife is over `BG_MELEE_TIME` (800ms, MW2's meleeTime) after the press, and
   on that command the gun's quick raise starts with nothing put down in
   between (`PM_BeginWeaponChange` draws straight from the knife, as from an
-  empty hand). With the trigger down there and the gun's pull already fired
+  empty hand). A charge, a lunge further than `BG_MELEE_RANGE` (next), is
+  MW2's other knife (MeleeInit 0x5774E0-0x5775F9, weapAnim 9,
+  `WDRAW_MELEE_CHARGE`): its draw is `BG_MELEE_CHARGE_DELAY` (100ms, MW2's
+  meleeChargeDelay) and it is over `BG_MELEE_CHARGE_TIME` (1159ms, MW2's
+  meleeChargeTime) after the press. `BG_MeleeDelay` and `BG_MeleeTime` are the
+  one rule for which pair a knife has, read by pmove's draw and fire times and
+  by cgame's clip fits, so every knife rule here (the hit command a delay
+  command, the held trigger's lock at the end, the quick raise after it) moves
+  with them. With the trigger down there and the gun's pull already fired
   (a knife pressed in a single-shot gun's shot, or out of its lock), MW2's
   lock takes the knife's end (MELEE_FIRE, 0x578B2A-0x578B39): the gun is READY
   in hand at once, under the lock, with no quick raise, and works an owed
   action from there; MW2's MELEE_END, the quick raise's end, is locked the
-  same way. Both are MW2 weapon data, identical for every MW2 MP gun in the
-  dump; everything else follows from them. The only knife data is
-  `BG_QuickActionInPlace` and the knife's table rows: no knife-named branch,
-  no glitch branch. Every knife gate stays: equipment pressed on the knife's
-  own command wins (MW2 checks its offhands first), and equipment cuts the
-  knife at any point (MW2's offhand check takes every melee state): pressed
-  before the hit, or on the hit's own command, it never lands. A knife is
+  same way. All four are MW2 weapon data, identical for every MW2 MP gun with
+  a knife in the dump; everything else follows from them. The only knife data
+  is `BG_QuickActionInPlace` and the knife's table rows and constants: no
+  knife-named branch, no glitch branch. Every knife gate stays: equipment
+  pressed on the knife's own command wins (MW2 checks its offhands first),
+  and equipment cuts the knife at any point (MW2's offhand check takes every
+  melee state): pressed before the hit, or on the hit's own command, it
+  never lands. A knife is
   started only from no quick
   action, and never in a raise or drop (MW2's knife check refuses states 1-5),
   so a knife pressed during a swap, a draw or a quick action's return is lost -
@@ -1012,7 +1069,8 @@ read it in a session, never commit it.
   quick raise after it, that is the whole quick drop from the press: no drop
   is running there to keep or restamp, and the knife's time after its hit
   ends on the press (`PM_WeaponChangeOpen`). The one exception is the command
-  the knife's draw ends: that is MW2's meleeDelay running out, a weapon delay,
+  the knife's draw ends: that is MW2's meleeDelay (or meleeChargeDelay)
+  running out, a weapon delay,
   so like a note it takes the lock of a drop begun on it (step 2c), and the
   equipment is prepared on that command, with no drop and no hit (MW2's
   OffHandInit, then OFFHAND_INIT's case of its state switch, 0x5792C7). A
@@ -1023,6 +1081,149 @@ read it in a session, never commit it.
   lock is restamped or whose `BG_HolsterTime` changes where the old fit has it
   (`CG_WeapAnim_ReanchorDrop`), so the picture never jumps; the fit is still
   `BG_HolsterTime`. Do not add a second timing rule in the renderer.
+- **The knife's reach and lunge are MW2's (owner's request "Knife reach and
+  lunge": do what MW2 does).** The hit is MW2's MeleeTrace (0x5FC8A0), which
+  its FireWeaponMelee (0x4F2470 -> Weapon_Melee 0x5019F0) runs on the hit's
+  command: `G_MeleeTrace`, nine point rays from `BG_MELEE_TRACE_BACK` (10)
+  behind the eye (`ps.origin` + `ps.viewheight`) along the view, each to its
+  point of the square `BG_MELEE_RANGE` (64, `player_meleeRange`) ahead,
+  `BG_MELEE_WIDTH` and `BG_MELEE_HEIGHT` (10) out along the view's right and
+  up, in MW2's table and order (0x73DB00: the centre, the cross, the corners),
+  against `MASK_MELEE` (MW2's 0x2806091 at 0x5FCA01: the world, live players
+  and clipshot, never water and never a corpse's bit; MW2's body clone stops
+  it through its 0x4000 bit until its death animation is over, which Peace
+  does not model: "The knife against a fresh corpse" in
+  `dev/MW2_DIFFERENCES.md`) and the hit volumes ("What a bullet hits"). A ray that reaches its end or ends on a noimpact surface
+  misses; the first ray in that order to hit a player is the hit at once,
+  however near anything an earlier ray found (0x5FCB00-0x5FCB3C); anything
+  else is kept while it is no farther than the best so far, so a later ray
+  wins a tie (0x5FCBE3-0x5FCC21). No angle, team, sight or backstab test.
+  `Weapon_Knife` is MeleeHit (0x5FCCF0): what cannot take damage takes none,
+  the rest `BG_MELEE_DAMAGE` + rand() % `BG_MELEE_DAMAGE_RANDOM` (135 to 139,
+  0x5FCE37-0x5FCE48), flat, toward forward + (0, 0, 0.25), not normalised. The
+  lunge is chosen by the client and run by Pmove. The client: MW2's auto melee
+  ("cgame is picture only", its third exception) puts the press command's
+  lunge into `cmd.meleeChargeYaw` (MW2's 16-bit wire angle) and
+  `cmd.meleeChargeDist` (the target's distance less
+  `BG_MELEE_CHARGE_TARGET_GAP` 30, truncated, held to
+  `BG_MELEE_CHARGE_DIST_MAX` 255; nothing at 30 or nearer, nothing prone,
+  0x56A457-0x56A4FA), which travel only with `BUTTON_MELEE` (the reader keeps
+  the last command's otherwise, 0x491F00, 0x49232C-0x49238F); the server
+  checks neither, as MW2's. Pmove: where the knife is chosen, once every knife
+  gate has passed, `PM_SetMeleeCharge` (MW2's 0x470ED0, just before MeleeInit,
+  0x577779) takes them into the playerstate, unless a lunge is already set,
+  the command asks for none, the player is not `PM_NORMAL`, is on a ladder, or
+  is in the air: no ground entity and no ground plane (0x571720), so ground
+  too steep to walk on, or a player underfoot, is ground. No stance, sprint,
+  aim or perk test. Charging is `meleeChargeDist != 0` (`BG_MeleeCharging`,
+  MW2's `PMF_MELEE_CHARGE`, which MW2 writes with the distance every time).
+  Further than `BG_MELEE_RANGE` the knife is the charge, 100/1159 ("The knife
+  is MW2's"); nearer it is the plain knife, 79/800, and still lunges
+  (MeleeInit clears nothing). While charging, `PmoveSingle` forces the command
+  full forward ("Movement modifiers are per-command values"); after the drop
+  timers `PM_MeleeChargeStart` (0x574AFE -> 0x572740) starts it on the Pmove
+  step after the press: T is the knife's delay in seconds (the int times the
+  float 0.001), the velocity across the ground the yaw's direction times
+  2 dist / T, up and down kept, and its time T in ms. The move order is MW2's
+  (0x574B06-0x574B45): the ladder, then the lunge, then the walk and the air.
+  `PM_MeleeChargeMove` (0x572850) has no friction, push, gravity or jump (a
+  jump pressed in it is spent): the speed falls by its whole over the time
+  left, the step moves at its mean speed along the velocity laid on the ground
+  (`PM_ProjectVelocity`, MW2's 0x417A80) with a step slide that has no
+  gravity, the velocity left is the direction before the move times the new
+  speed (a wall or the target's body changes only where the player is), and
+  the time counts down; at 0 the velocity across the ground is zeroed and the
+  lunge cleared (0x57293F-0x572973). It ends on its time alone, never on
+  distance, contact or target: its time is the knife's delay counted from the
+  command after the press, so the last move and the hit fall on one command,
+  P + ceil(T / msec) (a charge 13, 7 and 4 commands at 8, 16 and 33ms, a plain
+  lunge 10, 5 and 3), and it covers its distance, a little more where its last
+  step outlasts its time (255.4, 256.2 and 255.8 units for 255 at 8, 16 and
+  33ms). What follows comes out of those rules, never out of a case: a ladder
+  reached in it takes the move, the forced forward climbs it and its time
+  waits until the ladder is left; off a ledge it goes on level until its time
+  is out; a freeze zeroes its velocity every command while its time runs out;
+  equipment cuts the knife, never the lunge; `player_die` zeroes a charging
+  player's velocity across the ground first (0x42BC9A-0x42BCA6) and the move
+  runs out on the corpse. The lunger's own move predicts exactly (the command
+  and the playerstate carry every field); only a target it runs into can be
+  where the client did not draw it, and one emergent MW2 desync: the codec
+  sends a lunge only with the melee bit and deltas it from the last command,
+  the writer from the client's own (0 and 0 but on a fresh press,
+  0x60E7FD-0x60E865), the reader from the one it decoded, which carries the
+  last melee command's (0x491F18, 0x492332-0x49238F), so in one packet a
+  fresh press the auto melee answers with nothing, after a press Pmove
+  refused that carried a lunge, is read with that press's distance and yaw:
+  the server lunges and runs the charge's knife where the client knifes in
+  place, and prediction is corrected (`knife_lunge_test.c`'s
+  `TestPacketCarry`). Nothing names it. The auto melee's state is MW2's
+  (0x56A360): a fresh knife press with the state not UPDATING looks first for
+  the target it kept, a plain search of the screen list by entity number with
+  no range and no region (0x56A0F0), and only if it is not there for the one
+  nearest the crosshair within `aim_automelee_range` 128 and the region
+  (0x56A130); either way `SetAutoMeleeTarget` (0x56A210) leaves it TARGETED
+  with that target kept. TARGETED becomes UPDATING only once the predicted
+  state is the knife's draw, MELEE_INIT (0x56A508-0x56A517); UPDATING resets
+  at the hit (MELEE_FIRE) or in any state but MELEE_INIT and MELEE_END
+  (0x56A52E-0x56A542); only the reset paths (0x56A1E0, 0x56A62C) forget the
+  target. The screen list (AimTarget_UpdateClientTargets 0x47A040, the tests
+  at 0x56ADC0-0x56AEC0, AimAssist_UpdateScreenTargets 0x455F80) is every
+  living enemy in the drawn snapshot in front of the view plane, in sight (a
+  trace to its eye clear or ending on it) and with its box on the screen: no
+  distance limit. Two of the owner's glitches emerge from this, and nothing
+  names them. The stored lunge: a press Pmove refuses (in a raise or a drop,
+  or aimed with `BG_WeaponScopeOverlay`, the M300's scope; a red dot takes the
+  knife, as MW2's ACOG does) leaves its target kept and TARGETED, and the next
+  fresh press Pmove takes sends that target's distance less 30, held to 255,
+  however far away it is, while it is still on the screen list ("in your
+  crosshair" is anywhere on the screen and in sight): a lunge is 255 units at
+  most, so from further away it does not bring you all the way. The fake
+  lunge: through the wild scope ("No knife while a scoped gun is aimed") the
+  client, not aiming, predicts the knife and the stored lunge; the server,
+  scoped, refuses the knife and never moves; prediction is corrected back to
+  where the server is. MW2's mantle lunge cannot happen: Peace has no mantle
+  (MW2's mantle check runs its own move before the lunge's,
+  0x574A58-0x574AC4). The owner's three decisions: the auto melee in cgame for
+  the mouse and the pad alike (4.1; stock PC MW2 runs it with a mouse, IW4x's
+  pad holds its look still during the pull), the rays against the hit volumes
+  (4.3), and MW2's write of the command (4.4). Defaults taken: no Commando yet
+  (MW2's `perk_extendedMeleeRange` 176 is the search's range with it; Peace
+  has no perk bit free, so `CG_AutoMeleeExtended` is a hook that stays false),
+  the G19's Tactical Knife stays picture only (MW2's tactical-knife pistols
+  end both knives at 529, a charge's hit at 79: a catalog row through
+  `BG_MeleeDelay`/`BG_MeleeTime` would add it), and the server trusts the
+  command's yaw and distance, as MW2's does (the auto melee sends at most 98
+  for a target it searches for, up to 255 for a kept one). Still Peace's, each
+  for a reason: no antilag for the knife (Peace has none anywhere; MW2 rewinds
+  the other clients, up to 400ms); the eye without MW2's view bob (at most
+  about 1.3 units at a run, and none at a lunge's hit if MW2's bob reads the
+  velocity, 0x431080, not read; the view origin's other two parts, the lean's
+  offset, 0x406F80, which returns at once with `leanf` 0, and a floor 8 above
+  the feet, 0x47ED55-0x47ED7A, change nothing for a living player who cannot
+  lean); a target's aim point, sight point and box top are its eye, its box
+  the body's yaw (Peace has no skeleton or `aim_bone` tags); the yaw quantised
+  in the command before prediction (MW2's client predicts the float it then
+  sends as 16 bits; Peace predicts what the server runs); the region's width
+  on a wide screen (read, not traced); `MOD_GAUNTLET` and none of MW2's melee
+  events; no glass, `trigger_damage`, riot shield, turret or mantle cases
+  (Peace has none of them); `PM_Friction`'s charge case (MW2 never reaches
+  it); the third-person melee animations and the charge's clip (the slash is
+  fitted to 100 and 1059; `charge_raise` and `charge_fire` are optional clip
+  lines). Never add a lunge, glitch or knife-named branch, never test a weapon
+  id, and never move the knife's reach into weapon data (MW2's is three dvars,
+  constants here so prediction and the server agree). `knife_lunge_test.c`
+  (run-loadouts), `knife_server_test.c` (run-bullets), `automelee_test.c`
+  (run-automelee), `automelee_qvm_test.c` (run-kick), `action_wire_test.c` and
+  `fake_reload_test.c`'s `Lunges` and `WildScopes` pin it. The glitches are
+  shown by pressing buttons only: the stored lunge by `automelee_test.c`'s
+  `TestStoredLunge` (the real `CL_CreateCmd`, `cg_automelee.c` and Pmove at 8,
+  16 and 33ms: a press in the M300's raise and one through its scope beside a
+  target, the target walked 600 away, the next press lunging 255 toward it;
+  the same far off the crosshair; a kept target behind a wall, out of the
+  snapshot or off the screen forgotten; a plain knife storing nothing), and
+  the fake lunge by `WildScopes` (the M300 at 0, 50, 100 and 200ms of ping;
+  the harness has no target list, so the knife's command carries the stored
+  255 as the auto melee sends it).
 - **Offhands are MW2's pre-throw machine, from each one's data (owner's rule:
   do what MW2 does).** The table in `bg_loadout.c` and the raise table carry
   the IW4 dump's values; pmove names no offhand. The prepare is the item's
@@ -1083,7 +1284,7 @@ read it in a session, never commit it.
   overshoot, 0x578B71, OffHandHold zeroes the time, 0x577934, and the throw
   assigns its own, 0x578F82), and go away in
   `BG_RAPID_DROP_TIME` (50ms); the knife has neither, and goes straight from
-  `BG_MELEE_TIME` into the raise (or, the trigger held with the gun's pull
+  `BG_MeleeTime` (800ms, a charge's 1159) into the raise (or, the trigger held with the gun's pull
   fired, into the READY gun with no raise at all: "The knife is MW2's"). Either way the gun comes back on its MW2
   quick raise (`BG_WeaponQuickRaiseTime`: 750ms for rifles, shotguns and
   launchers, 250ms for the M300, as the Intervention), a Semtex cancel's
@@ -1606,7 +1807,11 @@ read it in a session, never commit it.
 - `pm_flags` — **full.** All 19 networked bits used: protocol 88 widened the
   field from 16 for MW2's `PMF_PRONE` (bit 16) and `PMF_PRONEMOVE_OVERRIDDEN`
   (bit 17), protocol 91 to 19 for MW2's `PMF_FROZEN` (bit 18). A 20th needs
-  `msg.c` widened again (MW2's is 23 bits).
+  `msg.c` widened again (MW2's is 23 bits). MW2's `PMF_MELEE_CHARGE` (its
+  bit 0x10000) takes none: every write of it in MW2 writes the lunge's
+  distance with it, and it is set only with a distance (0x470F0E/0x470F31,
+  0x572752-0x572757, 0x5727DE, 0x57295A), so it is the same fact as
+  `meleeChargeDist != 0` (`BG_MeleeCharging`), and Peace keeps no flag.
 - `STAT_WEAPONS` — full 32-bit wire mask at `PS_STAT_WEAPONS`. `MAX_WEAPONS`
   is 24; the M300 is 15, the throwing knife 16 and the Tactical Insertion 17
   in baseq3 (18, 19 and 20 in missionpack). M16/Masterkey append 18/19
@@ -1632,9 +1837,42 @@ read it in a session, never commit it.
 - `weaponShotCount` — MW2's `weapState[hand].weaponShotCount` (ps+0x200, its
   netfield's 3 bits, 0x742600): the shots of this pull of the trigger, 0 to
   `BG_SHOT_COUNT_MAX` (4). Predicted, never rebased. Protocol 92.
-- `weaponDraw` — 2 bits, three of four values used (`WDRAW_NORMAL`,
-  `WDRAW_FIRST`, `WDRAW_ALT`): the kind of draw, and for a mode change the kind
-  of drop before it (MW2's RAISING_ALTSWITCH and DROPPING_ALT states).
+- `weaponDraw` — 2 bits, **full**: all four values used (`WDRAW_NORMAL`,
+  `WDRAW_FIRST`, `WDRAW_ALT`, `WDRAW_MELEE_CHARGE`): the kind of draw, for a
+  mode change the kind of drop before it (MW2's RAISING_ALTSWITCH and
+  DROPPING_ALT states), and for the knife whether it is MW2's charge
+  (weapAnim 9), written by `BG_BeginWeaponDraw` after its first-draw line (so
+  a charge never spends a gun's first deployment) and set back to
+  `WDRAW_NORMAL` by the two ends of a knife with no draw (the held trigger's
+  lock at its end, its return to an empty hand). A fifth needs `msg.c`
+  widened. Read every value by name.
+- MW2's lunge: **protocol 96, GAME_VERSION -27.** `usercmd_t` gains
+  `meleeChargeYaw` (an int holding MW2's 16-bit wire angle, which the client
+  stores in the command itself, so prediction reads the yaw the server reads)
+  and `meleeChargeDist` (a byte), MW2's usercmd +0x1C and +0x20. The codec
+  compares both in its no-change test and carries them only with
+  `BUTTON_MELEE` (16 and 8 bits, after `weapon`; MW2's
+  MSG_WriteDeltaUsercmdKey 0x60E7CA-0x60E87C); the reader keeps the last
+  command's without it, in both its branches (0x491F00, 0x49232C-0x49238F).
+  The writer's base is the client's own last command and the reader's the
+  one it decoded, so within a packet a fresh press with no lunge after a
+  press that carried one is read with that press's (MW2's own carry, "The
+  knife's reach and lunge are MW2's"; `action_wire_test.c` reads a whole
+  packet as `SV_UserMove` does).
+  The struct grows from 24 to 32 bytes with padding; it already mixed ints
+  and bytes and nothing initialises it statically. `playerState_t` gains
+  `meleeChargeYaw` (a full float), `meleeChargeDist` (8 bits) and
+  `meleeChargeTime` (8 bits: ms left of the move, never more than
+  `BG_MELEE_CHARGE_DELAY`, which `bg_public.h`'s static assert holds below
+  256 with `BG_MELEE_DELAY`), MW2's ps+0x41C..0x424 and netfields 0x742900,
+  0x742910 and 0x7428D0, appended after `grenadeTimeLeft`: a direction, a
+  distance and a duration, none a clock, so the replay rebases none. No
+  pm_flags bit (above) and no event (the four-slot ring is unchanged).
+  GAME_VERSION -27 because pmove moves the same commands differently and
+  `WDRAW_MELEE_CHARGE` is new; protocol 96 because the wire carries the five
+  fields and the client and cgame gained the auto melee's import and export
+  (next): client, server and every module are rebuilt together, and older
+  demos do not play.
 - Slot caches/attachments/flags, first draw, and pickup target/serial/hold are
   explicit playerstate net fields, not extra `stats[]` or `pm_flags` bits.
   Protocol 93 uses six bits per slot for the flags, including `BG_GUN_AUTO`.
@@ -1710,12 +1948,16 @@ read it in a session, never commit it.
 - cgame imports are appended after `CG_KEY_GETBINDINGNAME`:
   `CG_SETUSERCMDKICKANGLES` (115, QVM stub -116 in `cg_syscalls.asm`) passes
   the view kick as three floats by value, which the engine reads as
-  `VMF(1..3)`. Keep the trap's parameters scalar: a QVM call has no C
+  `VMF(1..3)`, and `CG_SETAUTOMELEE` (116, QVM stub -117) the auto melee's
+  answer as two floats and three ints by value (`VMF(1..2)`, `args[3..5]`).
+  Keep the traps' parameters scalar: a QVM call has no C
   wrapper, so a `vec3_t` parameter would push one word, the pointer, and the
-  engine would read garbage. `run-kick.sh` checks it through a q3lcc-built
-  QVM. The import numbers above it never change. A new
+  engine would read garbage. `run-kick.sh` checks both through q3lcc-built
+  QVMs. The import numbers above them never change. The one cgame export
+  added is `CG_AUTO_MELEE`, appended after `CG_EVENT_HANDLING`, two ints. A new
   cgame on an older client calls an import that client does not have, which
-  is one more reason protocol 86 needs the client rebuilt with the modules.
+  is one more reason protocol 86 (and 96, the auto melee's) needs the client
+  rebuilt with the modules.
 - The pose traps (`CG_R_BUILDMODELPOSE`, `CG_R_BLENDMODELPOSES`) and
   `refEntity_t` with its pose (`cl_vm.c`) take their QVM pointers through
   `VM_ExplicitArgBlock`, which drops the game when the block runs past the
@@ -2145,8 +2387,42 @@ drop on the command after the latch would clear without one).
 `ClientEvents`, `FireWeapon`, missiles and `player_die`: every launch velocity,
 start time and fuse, the cook-out's suicide and explosion (also on commands
 the real `Pmove` chops, pmove_fixed or not, gun or empty hand), god mode and a
-kill in its raise, the death drop of every class, and a release on the
-command a fall kills its holder.
+kill in its raise, the death drop of every class, a release on the
+command a fall kills its holder, and `player_die` stopping a lunge across the
+ground (MW2's 0x42BC9A), its move running out on the corpse at 8, 16 and 33ms
+commands (`TestLungeDeath`).
+`knife_lunge_test.c` (`.sh` and `.cmd`) is MW2's lunge through the real
+`Pmove` on the stance suite's brush world, every position and velocity after
+every command against MW2's arithmetic written out apart from the code (the
+x87's 53 bits as doubles, its stores as floats, the engine's snap to
+nearest), every count ceil(time / msec) from the press, at 8, 16 and 33ms,
+a 132ms command and `pmove_fixed`: pmove's frame time MW2's, and the whole
+lunge with it command for command at every length from 1 to 66ms
+(`TestFrameTimes`); the press command's fields and
+`weaponDraw` for every distance (0, 1, `BG_MELEE_RANGE` and one past it, 98,
+146, 255) and four yaws; the first velocity 2d/T along the yaw; the forced
+command; the last move and the hit on one command; the end at 1159 (800
+plain) into the quick raise; sprint and aim refused throughout
+(`TestLunge`); up and down a slope (`TestSlope`); out of an empty hand, the
+gun's first deployment kept (`TestEmptyHand`); the air, no distance and a
+ladder refused, steep ground and a body underfoot taken (`TestRefusals`);
+crouched, prone, out of a sprint and out of an aim, and none with the M300
+scoped (`TestStances`); a wall and the target's body (`TestBlocked`); a
+ledge (`TestLedge`); a ladder (`TestLadder`); equipment in it and on the
+hit's command (`TestEquipment`); the held trigger's lock at 1159 and 800
+(`TestHeldTriggerEnd`); a freeze, knockback, a held jump and a corpse; a
+rise given before its first step kept along it (`TestRise`); the movement
+direction forward from its first step out of a backward or sideways walk
+(`TestMovementDir`); a
+press on a chopped command's first step and a lunge ending inside one, the
+forced forward on its later steps (`TestChopped`); from every command's
+state through the real codec the rest replayed exactly, the server's commands
+read in packets of four as `SV_UserMove` reads them (`TestReplay`); and MW2's
+codec carry, a press refused through the M300's scope with a lunge, a
+release and a fresh press sent with none in one packet: the server reads
+the first press's lunge, lunges and ends its knife at 1159 while the client
+knifes in place and ends at 800, and with the fresh press first in its own
+packet, or with a lunge of its own, both run alike (`TestPacketCarry`).
 Pose checks cover source retention, ladder holsters, loop/endpoint semantics,
 reload/action exclusions, ordinary sprint reversal and frame-only crossfades,
 plus YY flow (reversed draw, MW2's forced idle frame by frame, fire cut-in,
@@ -2298,7 +2574,16 @@ crawl out of prone), the ladder's `ladder_test.c`'s `TestLadderEndsSprint`
 (the grab's command still sprints, the next ends it, the command that leaves
 starts none, and a grab by that command's own ladder check comes after a
 sprint begun on it) and `TestJumpSprint`, at 8, 16 and 33ms.
-`action_wire_test.c` round-trips every `jumpLand` value through the codec.
+`action_wire_test.c` round-trips every `jumpLand` value through the codec,
+and MW2's lunge on the wire (`TestMeleeChargeWire`): the command's yaw and
+distance at every value only with `BUTTON_MELEE`, the last command's kept
+without it in both of the reader's branches; a whole packet in one message as
+`CL_WritePacket` writes it and `SV_UserMove` reads it (a command differing
+only in its distance or only in its yaw, a held press, junk without the bit,
+a byte after them read back as written) and MW2's carry in it (a fresh press
+sent with no lunge after a press that carried one read with that one's); the
+playerstate's yaw, distance and time at every value; the four kinds of
+`weaponDraw`; protocol 96.
 
 `dev/tests/run-stance.sh` (`STANCE_TEST_FLAGS=-DMISSIONPACK`; `.cmd` for the
 pmove half) runs MW2's stance and prone. `stance_test.c` drives the real
@@ -2317,7 +2602,8 @@ ladder, talk and respawn, the over-the-box windows with the hit volume that
 covers them, the ring budget and the turn's cost (both printed), and water.
 `stance_server_test.c` runs the real `ClientThink`, `G_ShotTrace`, railgun,
 knife and `SetClientViewAngle`: the prone legs and the leg over the box are
-hit, a shot past every volume misses, the railgun and the knife keep the box,
+hit, a shot past every volume misses, the railgun keeps the box and the
+knife's rays reach a prone target's legs where none of them meets the box,
 two players prone in a file (the shooter's muzzle inside the other's body:
 over them and turned away, a miss; into their box, a hit, through the real
 `Bullet_Fire`), and the server agrees with `BG_PlayerHitVolumes` on rays
@@ -2465,7 +2751,24 @@ projectile and the fake bullet. With the stance it checks the hit volumes
 over a target's box while its eye is above it, on the server and every
 screen), drop shots drawn from the eye the shooter's entity carries on every
 command of both legs, and every bullet's real `G_Damage` (wrapped by the
-linker) against its mark.
+linker) against its mark. It also builds `knife_server_test.c`, MW2's knife
+hit through the real `ClientThink`, `FireWeapon` and `G_Damage` (wrapped):
+the nine rays' reach a quarter unit inside and outside `BG_MELEE_RANGE` and
+from `BG_MELEE_TRACE_BACK` behind the eye (`TestReach`); the square per side
+and at a corner, a unit inside and outside, for things and players
+(`TestSquare`); a player taken in ray order over a nearer wall, thing or
+player found later (`TestPlayerFirst`); the nearest of the rest, a later ray
+winning a tie, the world or a thing that takes no damage nearest
+(`TestNearest`); a noimpact surface (`TestNoImpact`); a corpse passed and a
+live player behind it hit, Peace's rule (MW2's fresh body stops the ray:
+`TestCorpse`); every damage from 135 to 139 and
+none other, the quad, the exact direction, means of death, point and blood
+(`TestDamage`); the prone legs and the leg over the box (`TestHitVolumes`);
+the Tactical Insertion smashed (`TestInsertion`); and through real presses
+at 8, 16 and 33ms the hit on the knife's delay command and a lunge's hit
+from the moved origin, which the same press without the lunge never reaches
+(`TestPresses`). Every geometry number comes from the constants and
+`BG_PlayerBox`.
 
 `dev/tests/run-kick.sh` (`KICK_TEST_FLAGS=-DMISSIONPACK` for the other
 numbering) runs MW2's view kick through the real `cg_kick.c`, `cg_event.c`,
@@ -2570,8 +2873,59 @@ with the sprint over (ended in the holster for the tac flip, on Y's own
 command for the glide). Linux only (xvfb, SDL2's headers, Mesa);
 `REALGAME_ENGINE` names a client already built.
 
+`dev/tests/run-automelee.sh` (`AUTOMELEE_TEST_FLAGS=-DMISSIONPACK`) runs MW2's
+auto melee end to end: the real `cl_input.c` command builder (`CL_CreateCmd`,
+`CL_AutoMelee`, the mouse and the pad's look; `automelee_client.c`), the real
+`cg_automelee.c` over the cgame state a frame leaves (`automelee_cgame.c`) and
+the real Pmove on every command, at 8, 16 and 33 ms frames, every number from
+the cvars' defaults (cg_local.h's `AIM_*`), the melee constants and the FOV,
+every expectation worked out from MW2's rules apart from the code: the target
+nearest the crosshair, not in space; the range at exactly
+`AIM_AUTOMELEE_RANGE` and past it; the region's edge across and up and down
+the screen, at the hip and zoomed (the same place: MW2's FOV scale); the
+distance less 30 truncated, 0 at 30 or nearer; the yaw's rounding to the
+codec's 16-bit angle; a teammate, a player behind, out of sight or dead
+refused, and in third person one behind the player's view plane by less than
+the radius on the list; a held press, an empty hand,
+`aim_automelee_enabled` 0, prone, a demo, a killcam and following sending
+nothing (following a player in the knife's draw, a target kept from the
+player's own life neither pulled nor kept); frozen and killcam snapshots asking nothing (the press held into the
+first command after is fresh to the auto melee, as MW2's skip leaves its
+record); the pull TARGETED on the press, UPDATING from the knife's draw,
+closing `AIM_AUTOMELEE_LERP` * dt of the angle left per command (all of it at
+33ms), 15 degrees less pitch in third person, followed off the list while the
+target is in the snapshot, reset at the hit, and reset the command after
+equipment cuts the knife in its draw, the next press picking again
+(`TestPullCut`); the pad's look held back and the mouse not; a second press in
+the pull picking nothing; and the owner's stored
+lunge: a press refused in the M300's raise or through its scope, the target
+walked 600 away (or off to one side, out of the region), and the next press
+Pmove takes lunging 255 toward it, its numbers MW2's; a kept target behind a
+wall, out of the snapshot or off the screen forgotten (the search takes one in
+range, or nothing); a plain knife leaving nothing stored. `run-kick.sh` also
+builds the real `cg_automelee.c` into a QVM with q3lcc
+(`automelee_qvm_cgame.c`) and checks that its answers reach the real
+`CL_CgameSystemCalls` and `CL_SetAutoMelee` exactly at 8, 16 and 33ms
+commands, every number from the driver's placement, `AIM_AUTOMELEE_LERP` and
+`BG_MELEE_CHARGE_TARGET_GAP` (`automelee_qvm_test.c`).
+`run-fakereload.sh`'s `Lunges` predicts a lunge command for command (position
+and velocity, at 0, 50 and 100ms of ping, every knife time over a snapshot
+interval), and `WildScopes` runs the owner's fake lunge on the M300: the
+client, not aiming through the fake reload, lunges with a stored 255; the
+server, scoped, never moves; prediction is corrected back to it (it prints how
+far the client went at each ping); the picture never runs alone with a lunge
+(`Record`). `equipment_view_test.c`'s `TestCharge` fits the knife's slash to a
+lunge's 100 and 1059 through the real `CG_EquipmentView` (the plain knife's
+at the same fraction, no snap at the hit) and plays optional `charge_raise`
+and `charge_fire` clips when the config has them; its `TestGameplay` drives a
+lunge through the real `PM_Weapon` at 1ms and at 8, 16 and 33ms commands (the
+hit on ceil(100 / msec), the end on ceil(1159 / msec)); `weapon_pose_test.c`'s
+`TestKnifePicture` runs the gun's quick raise after a lunge's 1159 as after the
+plain knife's 800, at 8, 16 and 33ms.
+
 `run-bullets`, `run-kick`, `run-silentshot`, `run-view`, `run-stanceinput`,
-`run-stancecgame`, `run-stanceflow` and `run-iqmpose` have no `.cmd`. They link
+`run-stancecgame`, `run-stanceflow`, `run-automelee` and `run-iqmpose` have
+no `.cmd`. They link
 whole game, cgame and client files and rely on GNU ld's `--gc-sections` to
 drop the functions that reach engine code they do not build, and MSVC's
 linker resolves every external of every object first. Run them under WSL or
@@ -2795,7 +3149,9 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   horizontal slash. Both use the same blade and animated hand; `throw.cfg` and
   `melee.cfg` supply the frame ranges through the existing clip loader.
   `CG_WeapAnim_ActionFrame` fits the MD3 picture to existing timers only (79ms
-  melee hit / 800ms melee end; the throwing knife has no pull, holdFireTime 0,
+  melee hit / 800ms melee end, a charge's 100/1159 through `BG_MeleeDelay` and
+  `BG_MeleeTime`, with optional `charge_raise`/`charge_fire` clips falling back
+  to `raise`/`fire`; the throwing knife has no pull, holdFireTime 0,
   so it is drawn at the pullout's last frame at once). The grip tag is interpolated with the
   hand, while the blade stays frame 0. `CG_EquipmentView` hides a thrown blade
   on release but keeps melee's blade through the slash. Semtex's gesture and
@@ -2842,7 +3198,13 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   `G_KillBox`, so a corpse not yet respawned is never gibbed or credited, as
   MW2's spawn there has no telefrag), and frees it on pickup,
   smash, more than 20 counted damage, a new plant, the spawn, a team change,
-  disconnect and S&D resets. Placeholder art: the flash's grenade model and
+  disconnect and S&D resets. It is `CONTENTS_CLIPSHOT`, MW2's script-model
+  contents (`SP_script_model`, 0x4591F3; MW2's TI is a script model): shot,
+  knifed (`MASK_MELEE`, which Peace's corpses are not in), hit by missiles
+  and splash, never in a player's way. Whether MW2's own knife reaches it
+  also rests on its model's collision contents, in the zone files, not
+  read: kept knifeable, unverified (`dev/MW2_DIFFERENCES.md`, "The knife
+  against a Tactical Insertion"). Placeholder art: the flash's grenade model and
   icon. See `dev/TACTICAL_INSERTION.md`.
 
 The enum is not enough. A weapon in `STAT_WEAPONS` with no `bg_itemlist` entry

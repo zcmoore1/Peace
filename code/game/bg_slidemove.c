@@ -249,7 +249,7 @@ MW2's (0x417a80): lay the velocity along a plane, keeping its length, so a
 step taken while rising carries the rise on as speed along the ground.
 ==================
 */
-static void PM_ProjectVelocity( const vec3_t in, const vec3_t normal, vec3_t out ) {
+void PM_ProjectVelocity( const vec3_t in, const vec3_t normal, vec3_t out ) {
 	float	lengthSq2D = in[0] * in[0] + in[1] * in[1];
 	float	newZ, scale;
 

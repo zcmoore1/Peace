@@ -70,8 +70,8 @@ OffHandPrepare; the frag and flash have the same 600). After release it shares
 `BG_QUICK_ACTION_HOLD` (500ms, whole from the release's command: the pullback's
 end leaves no time over, MW2's crossing, 0x578B71) and `BG_RAPID_DROP_TIME`
 (50ms) with frag/flash
-(the knife has neither: it ends at `BG_MELEE_TIME`), then the original gun's MW2
-quick raise
+(the knife has neither: it ends at `BG_MeleeTime`, 800ms, a charge's 1159),
+then the original gun's MW2 quick raise
 (`BG_WeaponQuickRaiseTime`; SPAS 750ms, M300 250ms) - a pre-release cancel's
 return too. `BG_HolsterTime` and `BG_WeaponDrawTime` supply the same durations
 to gameplay and presentation. The pullback, the hold, the launch and the fuse

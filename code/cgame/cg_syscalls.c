@@ -342,6 +342,12 @@ void		trap_SetUserCmdKickAngles( float pitch, float yaw, float roll ) {
 	syscall( CG_SETUSERCMDKICKANGLES, PASSFLOAT(pitch), PASSFLOAT(yaw), PASSFLOAT(roll) );
 }
 
+// MW2's auto melee answer: scalars only, so a QVM pushes the same five words
+// and the engine reads them as VMF(1..2) and args[3..5].
+void		trap_SetAutoMelee( float pitchDelta, float yawDelta, int chargeYaw, int chargeDist, int pulling ) {
+	syscall( CG_SETAUTOMELEE, PASSFLOAT(pitchDelta), PASSFLOAT(yawDelta), chargeYaw, chargeDist, pulling );
+}
+
 void		testPrintInt( char *string, int i ) {
 	syscall( CG_TESTPRINTINT, string, i );
 }

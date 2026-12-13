@@ -121,10 +121,17 @@ the TI from the throw's `grenade_fire`. Peace plants on the TI's
    `pers.enterTime`, so a new connection in the slot is not the owner),
    `s.clientNum` = owner and `s.generic1` = the owner's team (picture only),
    and `timestamp`, which names it to a use hold. It is a small box (16 x 16 x
-   8) of `CONTENTS_CORPSE`: in `MASK_SHOT`, so shots, missiles and splash hit
-   it, but not in `MASK_PLAYERSOLID`, so it never blocks movement (and
-   `s.solid` 0, so prediction agrees). `r.ownerNum` is no one, so no trace
-   passes it for its owner. `G_RunMissile` leaves it alone.
+   8) of `CONTENTS_CLIPSHOT`, MW2's clipshot: MW2's glowstick is a script
+   model, and `SP_script_model` (iw4x 0x4591F3) gives every script model
+   clipshot | clipmissile. It is in `MASK_SHOT`, so shots, missiles and
+   splash hit it, and in the knife's `MASK_MELEE` (which passes corpses;
+   MW2's passes its body clone once the clone's death animation is over),
+   but not in `MASK_PLAYERSOLID`, so it never blocks movement
+   (and `s.solid` 0, so prediction agrees). Whether MW2's knife reaches it
+   also rests on its model's collision contents, which are not read
+   (`dev/MW2_DIFFERENCES.md`, "The knife against a Tactical Insertion").
+   `r.ownerNum` is no one, so no trace passes it for its owner.
+   `G_RunMissile` leaves it alone.
 
 ## Use (`g_items.c`, `g_insertion.c`)
 
@@ -168,8 +175,9 @@ from an enemy, the owner or the world counts (FFA: anyone's); in a team game a
 teammate's, the owner's aside, is given back. Peace keeps the counted damage
 in `count` and holds `health` at 5000, so no refund or huge hit can wrap it.
 The real `G_Damage` reaches it through its `pain`/`die` callbacks (a
-non-client with `takedamage`); bullets, the railgun, the knife and missiles hit
-its box, and `G_RadiusDamage` reaches it as any damageable entity. Destroyed,
+non-client with `takedamage`); bullets, the railgun, the knife's rays
+(`MASK_MELEE`, which takes its `CONTENTS_CLIPSHOT`) and missiles hit its box,
+and `G_RadiusDamage` reaches it as any damageable entity. Destroyed,
 it is freed at once; the railgun no longer relinks an entity its beam freed.
 
 ## Spawn (`ClientSpawn`, `G_InsertionSpawn`)
@@ -281,5 +289,7 @@ or `weaponAction` bit is used.
   real `G_Damage` that the spawn neither gibs nor credits (FFA and team games),
   S&D, a reused slot, and cleanup through the real `SetTeam` and
   `ClientDisconnect`).
+- `run-bullets.sh`: `knife_server_test.c`'s `TestInsertion`, another player's TI
+  smashed by the knife's rays through the real `FireWeapon` and `G_Damage`.
 - `run-snd.sh` (`snd_test.c`): freed by the round reset and by waiting for
   players.

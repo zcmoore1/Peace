@@ -1217,6 +1217,12 @@ typedef struct playerState_s {
 	int             cursorHintEntIndex;	// MW2's sticky use hint, written only by the server
 	int             cursorHint;	// MW2's cursorHint: what that hint is usable as now (cursorHint_t), rewritten every end-frame
 	int             grenadeTimeLeft;	// MW2's: ms of fuse left on the offhand in hand (from HOLD entry), -1 cooked out; a duration, never rebased
+	// MW2's lunge (ps+0x41C..0x424). Charging is meleeChargeDist != 0 (MW2's
+	// PMF_MELEE_CHARGE is set and cleared with it, BG_MeleeCharging). None is
+	// a clock: the replay rebases none of them.
+	float           meleeChargeYaw;		// the lunge's world yaw, from the press command
+	int             meleeChargeDist;	// the distance to lunge, 0 none (a byte)
+	int             meleeChargeTime;	// ms left of the running lunge's move, 0 before its first
 
 	vec3_t		viewangles;		// for fixed views
 	float		viewheight;		// the eye above the origin (Peace units); a float for MW2's eye curve
@@ -1318,6 +1324,13 @@ typedef struct usercmd_s {
 	int 			buttons;
 	byte			weapon;           // weapon 
 	signed char	forwardmove, rightmove, upmove;
+	// MW2's lunge (usercmd_s +0x1C, +0x20), which its client's auto melee
+	// writes on a knife press: the world yaw to the target, here as MW2's wire
+	// carries it (a 16-bit angle, so prediction reads what the server reads),
+	// and the distance to charge, 0 for none. On the wire only with
+	// BUTTON_MELEE; a command without it carries the last command's (msg.c).
+	int				meleeChargeYaw;
+	byte			meleeChargeDist;
 } usercmd_t;
 
 //===================================================================

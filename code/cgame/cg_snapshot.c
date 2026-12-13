@@ -119,6 +119,10 @@ void CG_SetInitialSnapshot( snapshot_t *snap ) {
 
 	cg.snap = snap;
 
+	// MW2's AimAssist_Init (0x4CFC00), from cgame's first snapshot (0x4E8A13):
+	// the auto melee starts here
+	CG_AutoMeleeInit();
+
 	BG_PlayerStateToEntityState( &snap->ps, &cg_entities[ snap->ps.clientNum ].currentState, qfalse );
 
 	// sort out solid entities

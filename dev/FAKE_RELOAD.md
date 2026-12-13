@@ -59,6 +59,18 @@ scripts do every one of these with `+usereload`.
 - **Wild scope.** With a scoped gun (the M300), hold aim, do the fake reload,
   and knife straight after. The knife plays while you stay scoped (a fake
   knife).
+- **Fake lunge.** The same with a lunge stored (MW2's auto melee keeps the
+  target of a press Pmove refused, and the next press sends its distance,
+  255 at most, however far: the stored lunge, `cg_automelee.c`). The client,
+  not aiming through the fake reload, predicts the knife and its lunge; the
+  server, scoped, refuses the knife and never moves; prediction is corrected
+  back to where the server is. Nothing names it. In the harness
+  (`WildScopes`) the client moves for as long as its snapshot base is older
+  than the press: on your own host up to 166 units of the 255 (the snapshot
+  that refuses it comes within sv_fps 20's 50ms and the held frame), and the
+  whole lunge at 50, 100 and 200ms of ping, every time back on the server's
+  spot. The picture only finishes a knife it showed (its position is never
+  drawn) and never lunges by itself.
 - **A knife alone** is never a knife you can scope through. Pressed while the
   gun is still coming back it is nothing (late or nothing, as MW2's knife check
   skips the quick raise). Once the gun is back it is a real knife hip-fired, and
@@ -755,7 +767,8 @@ offhand check 0x579030, offhand init/end 0x578E00/0x577A10, knife end 0x578D80).
 - **The knife's own timing** now agrees: as MW2's, it never drops the gun. It
   is out on the press, hits `BG_MELEE_DELAY` (meleeDelay, 79ms) in, and is over
   at `BG_MELEE_TIME` (meleeTime, 800ms), straight into the quick raise (MW2's
-  MeleeInit, MeleeFire, MeleeEnd). It is drawn with its own knife and hand
-  (a horizontal slash), not on the gun's model.
+  MeleeInit, MeleeFire, MeleeEnd); a charge, a lunge further than 64, hits at
+  100ms and is over at 1159ms (meleeChargeDelay, meleeChargeTime). It is drawn
+  with its own knife and hand (a horizontal slash), not on the gun's model.
   With no drops left either side, its return times much like a Semtex
   cancel's, and the knife rows above sit close to that one's.

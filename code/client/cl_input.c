@@ -708,6 +708,13 @@ static void CL_JoystickAim( void ) {
 	tuning.scaleViewAxis = aim_scale_view_axis->integer != 0;
 	tuning.graph = aim_input_graph_enabled->integer && graph.knotCount ? &graph : NULL;
 
+	// IW4x's pad (AimAssist_ApplyTurnRates): while MW2's auto melee pulls the
+	// view (UPDATING, as the last command left it) the look stick turns
+	// nothing. The mouse is never held back.
+	if ( cl.autoMeleePulling ) {
+		yawAxis = pitchAxis = 0.0f;
+	}
+
 	CL_AimTurn( &tuning, &state, yawAxis, pitchAxis, cl.cgameAimFraction,
 		0.001f * cls.frametime, &yawDelta, &pitchDelta );
 
@@ -1040,6 +1047,55 @@ static void CL_DebugButtons( const usercmd_t *cmd ) {
 
 /*
 =================
+CL_SetAutoMelee
+
+cgame's answer to CG_AUTO_MELEE (trap_SetAutoMelee), for the command being
+built: MW2's AimOutput (pitch, yaw, meleeChargeYaw, meleeChargeDist) and its
+autoMeleeState being UPDATING.
+=================
+*/
+void CL_SetAutoMelee( float pitchDelta, float yawDelta, int chargeYaw, int chargeDist, qboolean pulling ) {
+	cl.autoMeleePitch = pitchDelta;
+	cl.autoMeleeYaw = yawDelta;
+	cl.autoMeleeChargeYaw = chargeYaw & 0xFFFF;
+	cl.autoMeleeChargeDist = chargeDist & 0xFF;
+	cl.autoMeleePulling = pulling;
+}
+
+/*
+=================
+CL_AutoMelee
+
+MW2's auto melee, asked once for each command (cgame's third exception to
+"picture only", the owner's decision): MW2's CL_MouseMove (0x5A6240) runs
+AimAssist_ApplyAutoMelee (0x56A360, from 0x4CF8CE) after the look input and
+writes its answer back: the pull into cl.viewangles (0x5A64E0-0x5A64F5), so
+into this command's aim, and the lunge into the command, cmd.meleeChargeDist
+(0x5A64FB) and cmd.meleeChargeYaw (0x5A64FE-0x5A6502). There is no device
+test on the way: a mouse lunges as a pad does (IW4x's pad path calls the same
+0x56A360). Nothing at all runs, the fields, the pull and cgame's record of the
+last command's buttons alike, when the frame's msec is 0 (0x5A6243) or the
+last snapshot is frozen (0x5A626B), nor in a killcam, whose snapshots carry
+the killer's state and whose input is thrown away below. cgame refuses a demo
+and a followed player itself. The frame's msec is MW2's deltaTime source
+(0x5A6D90 -> 0x4655A0: the frame in seconds, at least 0.001).
+=================
+*/
+static void CL_AutoMelee( usercmd_t *cmd ) {
+	if ( !frame_msec || !cgvm || ( cl.snap.ps.pm_flags & PMF_FROZEN ) || ( cl.snap.snapFlags & SNAPFLAG_REPLAY ) ) {
+		return;
+	}
+	cl.autoMeleePitch = cl.autoMeleeYaw = 0.0f;
+	cl.autoMeleeChargeYaw = cl.autoMeleeChargeDist = 0;
+	VM_Call( cgvm, CG_AUTO_MELEE, cmd->buttons, frame_msec );
+	cl.viewangles[PITCH] += cl.autoMeleePitch;
+	cl.viewangles[YAW] += cl.autoMeleeYaw;
+	cmd->meleeChargeYaw = cl.autoMeleeChargeYaw;
+	cmd->meleeChargeDist = cl.autoMeleeChargeDist;
+}
+
+/*
+=================
 CL_CreateCmd
 =================
 */
@@ -1064,6 +1120,9 @@ usercmd_t CL_CreateCmd( void ) {
 
 	// get basic movement from joystick
 	CL_JoystickMove( &cmd );
+
+	// MW2's auto melee, after the look input (cgame's answer)
+	CL_AutoMelee( &cmd );
 
 	// MW2 takes no look input for a frozen player: its mouse, keyboard and
 	// pad turns all return when the last snapshot says PMF_FROZEN (CL_MouseMove

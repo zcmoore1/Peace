@@ -129,6 +129,16 @@ See `dev/SEARCH_AND_DESTROY.md` for multiplayer and solo objective practice.
   starts on it; so does the knife's own end under the lock, which is READY
   with no quick raise, 0x578B2A-0x578B39.) Jump off first and there is no
   ladder drop at all.
+- A lunge onto a ladder climbs it. The knife's lunge (CLAUDE.md, "The knife's
+  reach and lunge are MW2's") never starts on a ladder (MW2's
+  `PM_SetMeleeCharge` refuses it there, 0x470EF9, and Peace's knife never
+  starts on one), but one that reaches a ladder takes the ladder's move: MW2's
+  move order puts the ladder before the lunge (0x574B06-0x574B45), so the
+  ladder move climbs with the command the lunge forces full forward (127,
+  0x5743FC-0x574409) and the lunge's time waits while the ladder is held. Off
+  the ladder the lunge's move takes over again for what is left of its time.
+  The knife is out all the while, and the ladder's drop waits for its end as
+  for any knife (above). `knife_lunge_test.c`'s `TestLadder`.
 - What that gives with the trigger held from a single-shot gun's shot (owner's
   rule: MW2's behaviour; `ladder_test.c`'s `TestHeldTriggerHolster`). Hold the
   trigger, grab the ladder, hang as long as you like, 3 seconds or 10, and jump

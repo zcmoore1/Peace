@@ -109,7 +109,7 @@ jobs:
               sh dev/tests/run-silentshot.sh
           - name: silent shot (missionpack)
             run: SILENTSHOT_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-silentshot.sh
-          - name: stance button, its cgame half, the view, pad aim and the skeletal pose
+          - name: stance button, its cgame half, the auto melee, the view, pad aim and the skeletal pose
             run: |
               sh dev/tests/run-stanceinput.sh
               STANCEINPUT_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-stanceinput.sh
@@ -117,6 +117,8 @@ jobs:
               STANCECGAME_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-stancecgame.sh
               sh dev/tests/run-stanceflow.sh
               STANCEFLOW_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-stanceflow.sh
+              sh dev/tests/run-automelee.sh
+              AUTOMELEE_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-automelee.sh
               sh dev/tests/run-view.sh
               sh dev/tests/run-gamepad-aim.sh
               sh dev/tests/run-iqmpose.sh

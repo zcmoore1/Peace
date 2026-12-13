@@ -96,8 +96,9 @@ damage traces and every client's drawn bullets both use it, fed from the target'
 `BG_HitVolumeTrace` is the ray test. A shot that starts inside a volume and leaves it is no hit
 there, as the engine's own box passes one (`CM_TraceThroughBrush`: startsolid, the fraction
 kept), so a muzzle over another prone player's legs fires over them or away from them freely;
-only a segment that never leaves is a hit, at 0. Only bullets and pellets test the volumes: the
-railgun, the lightning gun, knives, melee, the throwing knife and explosions keep the move box.
+only a segment that never leaves is a hit, at 0. Only bullets, pellets and the melee knife's nine
+rays test the volumes (MW2's knife traces the same posed model as its bullets; owner's decision):
+the railgun, the lightning gun, the throwing knife and explosions keep the move box.
 This is Peace's approximation of MW2's skeleton, a placeholder (`dev/MW2_DIFFERENCES.md`, "Prone
 and leg hit volumes"). The full contract is in `bg_public.h`.
 
@@ -198,6 +199,12 @@ the curve, so on the way down the eye is above the new box for 110ms of stand to
   client still asks for ends the sprint on the next command (test 51).
 - No jump unless standing (the press is spent); no ladder prone; a prone landing's fall damage
   is not doubled (only Q3's crouch doubling remains).
+- The knife's lunge (CLAUDE.md, "The knife's reach and lunge are MW2's"): MW2's auto melee sends
+  no lunge while the predicted player is prone (0x56A457; it still pulls the view), so a prone
+  knife is the plain knife where it lies. Crouched, the lunge is the standing one: neither MW2's
+  `PM_SetMeleeCharge` nor its move reads a stance, and the move has no stance scale. A lunge
+  that reached Pmove prone would run as any other (`knife_lunge_test.c`'s `TestStances`); only
+  the client keeps it from being sent.
 - Bots crouch with the crouch bit and the held-key bit; S&D's use refuses a jump (`upmove > 0`)
   but no stance.
 
@@ -210,7 +217,10 @@ everyone else (above).
 the shots every client draws through `CG_ShotTrace` with the volumes. It takes the engine's trace
 of the boxes and the world, then each linked player's extra volumes from `BG_PlayerHitVolumes` on
 that player's entity and box (`r.currentOrigin`, `r.mins`, `r.maxs`); the nearest entry wins. The
-railgun, the lightning gun, knives, melee and missiles keep the box.
+melee knife's nine rays take the same volumes through the same code (`G_TraceVolumes`, which
+`G_ShotTrace` and the knife's `G_MeleeTrace` share, the knife against `MASK_MELEE`, which passes
+Peace's corpses; owner's decision): a prone player is knifed through his legs behind the box. The
+railgun, the lightning gun, the throwing knife and missiles keep the box.
 
 **The event ring.** Stance events can come every Pmove step, so a command Pmove chops into several
 steps can push its shot out of the last four events the server reads, as MW2's four slots would.
@@ -219,7 +229,8 @@ Nothing special-cases it; `stance_test.c` prints the cases.
 Tests: `dev/tests/run-stance.sh` (and `.cmd` for the pmove half): `stance_test.c` drives the
 real Pmove through brushes traced as the engine traces them, every command counted from the
 tables and constants; `stance_server_test.c` runs the real `ClientThink`, `G_ShotTrace`, the
-railgun and the knife (which keep the box) and `SetClientViewAngle`.
+railgun (which keeps the box), the knife (whose rays reach a prone target's legs, where none of
+them meets the box) and `SetClientViewAngle`.
 
 ## Input, cgame and binds
 

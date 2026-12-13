@@ -2984,13 +2984,15 @@ def cmd_rules(args):
 # prompt or admin rights.
 MAPCHECK_LIST = MAPCHECK_DIR / "sources.txt"
 MAPCHECK_NAME = "mapcheck" + EXE
-VISUAL_STUDIO_FIX = ('install Visual Studio 2022 Community (free) or Build Tools for Visual Studio 2022 '
-                     'with "Desktop development with C++" ticked, then try again')
+VISUAL_STUDIO_FIX = ('install Visual Studio 2022 Community (free; a newer Visual Studio works too) or its '
+                     'Build Tools, with "Desktop development with C++" ticked, then try again')
 # The same flags as cmake/mapcheck.cmake and the run-mapcheck scripts:
 # optimised (the movement checks run the game's movement code millions of
 # times); MSVC's static runtime, so it runs anywhere; Linux's 8 MB stack on
-# Windows.
-MSVC_MAPCHECK_FLAGS = ["/nologo", "/TC", "/W3", "/O2", "/Gy", "/MT", "/MP", "/D_CRT_SECURE_NO_WARNINGS"]
+# Windows; and MSVC's size_t-to-int warning off, as the game's own build has
+# it (cmake/compilers/msvc.cmake: too many in the engine's code to deal with).
+MSVC_MAPCHECK_FLAGS = ["/nologo", "/TC", "/W3", "/wd4267", "/O2", "/Gy", "/MT", "/MP",
+                       "/D_CRT_SECURE_NO_WARNINGS"]
 MSVC_MAPCHECK_LINK = ["/link", "/OPT:REF", "/STACK:8388608"]
 CC_MAPCHECK_FLAGS = ["-std=c99", "-O2", "-fno-strict-aliasing"]
 CC_MAPCHECK_LINK = ["-lm"]
@@ -3145,8 +3147,8 @@ def build_mapcheck():
     except OSError as err:
         raise EnvError("the map checker could not be built: %s" % err)
     if r.returncode != 0 or not new.is_file():
-        raise EnvError("the map checker did not compile with this version of the game's code "
-                       "(what the compiler said is in %s)" % log)
+        raise EnvError("the map checker does not compile with this version of the game's code: get the newest "
+                       "Peace (git pull) and try again; what the compiler said is in %s" % log)
     try:
         os.replace(str(new), str(exe))
     except OSError:

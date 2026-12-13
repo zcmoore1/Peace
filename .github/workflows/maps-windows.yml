@@ -2,14 +2,16 @@ name: Map tools on Windows
 # The owner builds Peace on Windows with Visual Studio: CMakeSettings.json's
 # x64-Debug configuration (Ninja, MSVC, Debug, out\build\x64-Debug), then
 # CLAUDE.md's build command in an x64 Native Tools prompt. This job does the
-# same on a fresh windows-latest machine and checks that the map checker comes
-# out of that build beside ioquake3.exe and works (cmake/mapcheck.cmake): that
-# a build with nothing changed leaves it alone, a clean keeps it, and a checker
-# that does not compile leaves the game's build to finish with a warning.
-# Then, with no developer prompt at all, as when the owner double-clicks the
-# map tools, it checks that they build their own checker with Visual Studio
-# found through vswhere (mapping/tools/peacemap.py), and that
-# mapping\check\run-mapcheck.cmd does too.
+# same on a fresh machine, with the newest Visual Studio (windows-latest) and
+# with Visual Studio 2022 (windows-2022), and checks that the map checker
+# comes out of that build beside ioquake3.exe and works (cmake/mapcheck.cmake):
+# that a build with nothing changed leaves it alone, a clean keeps it, a
+# checker that does not compile leaves the game's build to finish with a
+# warning, and a space in every path changes nothing. Then, with no developer
+# prompt at all, as when the owner double-clicks the map tools, it checks that
+# they build their own checker with Visual Studio found through vswhere
+# (mapping/tools/peacemap.py), and that mapping\check\run-mapcheck.cmd does
+# too, from a path with spaces as well.
 #
 # A manual run (Actions tab, workflow_dispatch) with "compare" ticked also
 # times the owner's build again with the checker up to date and once without
@@ -37,9 +39,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    name: The owner's Windows build and the map checker
-    runs-on: windows-latest
-    timeout-minutes: 90
+    name: The owner's Windows build and the map checker (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       BUILD_DIR: out\build\x64-Debug
       GAME_DIR: out\build\x64-Debug\Debug
@@ -158,6 +164,28 @@ jobs:
           $out = cmake --build $env:BUILD_DIR --target peace_mapcheck 2>&1; $out
           if ((Get-Item "$env:GAME_DIR\mapcheck.exe").LastWriteTimeUtc -le $before) { throw 'the mended checker was not built' }
 
+      # The same checker target with a space in every path, as in a folder on
+      # a desktop: a worktree of this checkout, built in a folder with spaces
+      - name: With spaces in the paths, the game's build makes the checker
+        shell: pwsh
+        run: |
+          cmd /c "call `"$env:VCVARS64`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] } }
+          $src = Join-Path $env:RUNNER_TEMP 'Peace with spaces'
+          git worktree add --detach $src HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
+          $build = Join-Path $src 'out\build\x64 Debug'
+          cmake -G Ninja -S $src -B $build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=cl | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'the configure failed' }
+          cmake --build $build --target peace_mapcheck
+          if ($LASTEXITCODE -ne 0) { throw 'the checker target failed' }
+          $exe = Join-Path $build 'Debug\mapcheck.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe" }
+          $out = & $exe --gametype sd (Join-Path $src 'assets\baseq3\maps\peace_sd.bsp')
+          $out[-1]
+          if ($LASTEXITCODE -ne 0 -or $out[-1] -notmatch '^PASS') { throw 'it did not pass peace_sd' }
+          $again = cmake --build $build --target peace_mapcheck 2>&1; $again
+          if ($again -match "Building Peace's map checker") { throw 'the checker step ran again with nothing changed' }
+
       # No developer prompt from here on, as on the owner's desktop: cl is not
       # on PATH, and the map tools find Visual Studio themselves.
       - name: With no developer prompt, the map tools build their own checker
@@ -184,17 +212,47 @@ jobs:
           if errorlevel 1 exit /b 1
           if not exist out\build\mapcheck\mapcheck.exe exit /b 1
 
-      # Timings for the record (a manual run with "compare"): the owner's build
-      # again with the checker up to date, and once without the checker
-      - name: 'Timing: the owner''s build again, the checker up to date'
+      - name: With no developer prompt and spaces in the paths, the map tools build their own checker
+        shell: pwsh
+        run: |
+          if (Get-Command cl -ErrorAction SilentlyContinue) { throw 'cl is on PATH: this step must run without the developer environment' }
+          $src = Join-Path $env:RUNNER_TEMP 'Peace with spaces'
+          python -c "import sys; sys.path.insert(0, sys.argv[1]); import peacemap; exe, problem = peacemap.mapcheck_status(); print(exe); print(problem or 'ready'); sys.exit(1 if problem else 0)" (Join-Path $src 'mapping\tools')
+          if ($LASTEXITCODE -ne 0) { throw 'peacemap could not build the checker' }
+          $own = Join-Path $src 'out\build\mapcheck\mapcheck.exe'
+          if (-not (Test-Path -LiteralPath $own)) { throw "no $own" }
+
+      - name: With no developer prompt and spaces in the paths, run-mapcheck.cmd builds the checker
+        shell: cmd
+        run: |
+          where cl >nul 2>nul && (echo cl is on PATH & exit /b 1)
+          del "%RUNNER_TEMP%\Peace with spaces\out\build\mapcheck\mapcheck.exe"
+          call "%RUNNER_TEMP%\Peace with spaces\mapping\check\run-mapcheck.cmd" --gametype sd "%RUNNER_TEMP%\Peace with spaces\assets\baseq3\maps\peace_sd.bsp"
+          if errorlevel 1 exit /b 1
+          if not exist "%RUNNER_TEMP%\Peace with spaces\out\build\mapcheck\mapcheck.exe" exit /b 1
+
+      # Timings for the record (a manual run with "compare"), each the owner's
+      # command again: with the checker compiling (the steps above removed the
+      # one beside the game), with it up to date, and without it
+      - name: 'Timing: the owner''s build, the checker compiling'
         if: github.event_name == 'workflow_dispatch' && inputs.compare
         shell: cmd
         run: |
           call "%VCVARS64%" >nul
-          cmake -S . -B %BUILD_DIR% -DBUILD_MAPCHECK=ON > nul
-          cmake --build out\build\x64-Debug --clean-first > again.log 2>&1
+          cmake --build out\build\x64-Debug --clean-first > timing.log 2>&1
           set status=%errorlevel%
-          findstr /c:"map checker" again.log
+          findstr /c:"map checker" timing.log
+          if not exist %GAME_DIR%\mapcheck.exe exit /b 1
+          exit /b %status%
+
+      - name: 'Timing: the owner''s build, the checker up to date'
+        if: github.event_name == 'workflow_dispatch' && inputs.compare
+        shell: cmd
+        run: |
+          call "%VCVARS64%" >nul
+          cmake --build out\build\x64-Debug --clean-first > timing.log 2>&1
+          set status=%errorlevel%
+          findstr /c:"map checker" timing.log
           exit /b %status%
 
       - name: 'Timing: the owner''s build without the checker'
@@ -203,7 +261,7 @@ jobs:
         run: |
           call "%VCVARS64%" >nul
           cmake -S . -B %BUILD_DIR% -DBUILD_MAPCHECK=OFF > nul
-          cmake --build out\build\x64-Debug --clean-first > off.log 2>&1
+          cmake --build out\build\x64-Debug --clean-first > timing.log 2>&1
           set status=%errorlevel%
-          findstr /c:"map checker" off.log
+          findstr /c:"map checker" timing.log
           exit /b %status%

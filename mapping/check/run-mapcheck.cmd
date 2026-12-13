@@ -36,7 +36,7 @@ if not exist out\build\mapcheck mkdir out\build\mapcheck
 setlocal EnableDelayedExpansion
 set "sources="
 for /f "usebackq eol=# tokens=* delims=" %%f in ("mapping\check\sources.txt") do set "sources=!sources! %%f"
-cl /nologo /TC /W3 /O2 /Gy /MT /MP /D_CRT_SECURE_NO_WARNINGS /Foout\build\mapcheck\ /Feout\build\mapcheck\mapcheck.exe !sources! /link /OPT:REF /STACK:8388608
+cl /nologo /TC /W3 /wd4267 /O2 /Gy /MT /MP /D_CRT_SECURE_NO_WARNINGS /Foout\build\mapcheck\ /Feout\build\mapcheck\mapcheck.exe !sources! /link /OPT:REF /STACK:8388608
 if errorlevel 1 goto fail
 endlocal
 popd
@@ -44,7 +44,7 @@ if "%~1"=="" exit /b 0
 "%~dp0..\..\out\build\mapcheck\mapcheck.exe" %*
 exit /b %errorlevel%
 :no_vs
-echo run-mapcheck: the map checker needs Visual Studio's C++ compiler: install Visual Studio 2022 Community (free) or Build Tools for Visual Studio 2022 with "Desktop development with C++" ticked, then try again 1>&2
+echo run-mapcheck: the map checker needs Visual Studio's C++ compiler: install Visual Studio 2022 Community (free; a newer Visual Studio works too) or its Build Tools, with "Desktop development with C++" ticked, then try again 1>&2
 popd
 exit /b 1
 :fail

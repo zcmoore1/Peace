@@ -2923,77 +2923,220 @@ def cmd_rules(args):
 # physics: mapping/check's mapcheck
 # ---------------------------------------------------------------------------
 
-def mapcheck_exe():
-    return MAPCHECK_OUT / ("mapcheck" + EXE)
+# Where the map checker comes from. The game's own build puts one beside
+# ioquake3 (cmake/mapcheck.cmake: <build>/<config>/mapcheck.exe); when that
+# one is missing or older than what it is built from, peacemap builds its own
+# into out/build/mapcheck/ from the same list of sources with the same flags:
+# cc (or $CC) on Linux and macOS, and on Windows Visual Studio's compiler,
+# found with vswhere and set up in a child process, so nobody needs a special
+# prompt or admin rights.
+MAPCHECK_LIST = MAPCHECK_DIR / "sources.txt"
+MAPCHECK_NAME = "mapcheck" + EXE
+VISUAL_STUDIO_FIX = ('install Visual Studio 2022 Community (free) or Build Tools for Visual Studio 2022 '
+                     'with "Desktop development with C++" ticked, then try again')
+# The same flags as cmake/mapcheck.cmake and the run-mapcheck scripts:
+# optimised (the movement checks run the game's movement code millions of
+# times); MSVC's static runtime, so it runs anywhere; Linux's 8 MB stack on
+# Windows.
+MSVC_MAPCHECK_FLAGS = ["/nologo", "/TC", "/W3", "/O2", "/Gy", "/MT", "/MP", "/D_CRT_SECURE_NO_WARNINGS"]
+MSVC_MAPCHECK_LINK = ["/link", "/OPT:REF", "/STACK:8388608"]
+CC_MAPCHECK_FLAGS = ["-std=c99", "-O2", "-fno-strict-aliasing"]
+CC_MAPCHECK_LINK = ["-lm"]
 
 
-def mapcheck_stale(exe):
-    if not exe.is_file():
-        return True
-    t = exe.stat().st_mtime
-    globs = [(MAPCHECK_DIR, "*"), (REPO / "code" / "game", "bg_*"), (REPO / "code" / "qcommon", "cm_*"),
-             (REPO / "code" / "qcommon", "q_*"), (REPO / "code" / "qcommon", "qfiles.h"),
-             (REPO / "code" / "qcommon", "surfaceflags.h")]
-    for d, pattern in globs:
-        for p in d.glob(pattern):
-            if p.is_file() and p.stat().st_mtime > t:
-                return True
-    return False
+def mapcheck_sources():
+    """The checker's sources, mapping/check/sources.txt: the files every build
+    of it compiles."""
+    try:
+        lines = MAPCHECK_LIST.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        raise EnvError("the map checker's list of sources (%s) is missing: get a fresh copy of Peace "
+                       "(git pull)" % MAPCHECK_LIST)
+    return [REPO / ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+
+
+def mapcheck_inputs():
+    """Everything the checker is built from, as cmake/mapcheck.cmake watches it:
+    its sources, mapping/check, code/game's bg_* files and code/qcommon's
+    headers (what the sources include)."""
+    files = [MAPCHECK_LIST] + mapcheck_sources()
+    for folder, pattern in ((MAPCHECK_DIR, "*.c"), (MAPCHECK_DIR, "*.h"), (REPO / "code" / "game", "bg_*.c"),
+                            (REPO / "code" / "game", "bg_*.h"), (REPO / "code" / "qcommon", "*.h")):
+        files += sorted(folder.glob(pattern))
+    return list(dict.fromkeys(files))
+
+
+def mapcheck_fresh(exe):
+    """True when exe exists and nothing it is built from is newer (or gone)."""
+    try:
+        built = exe.stat().st_mtime
+        return all(p.stat().st_mtime <= built for p in mapcheck_inputs())
+    except (OSError, EnvError):
+        return False
+
+
+def find_mapcheck():
+    """The map checker to run, as (path, fresh). Looks beside the game's
+    binaries first (the game folder peacemap uses, then the other Peace
+    builds in the repo, newest first), then in out/build/mapcheck/ (peacemap's
+    own). The first that is up to date wins (fresh True); else the newest one
+    found (fresh False: older than its sources); (None, False) when there is
+    none."""
+    folders = []
+    try:
+        game, _ = resolve_game(required=False, report=False)
+        if game:
+            folders.append(Path(game))
+        folders += game_candidates()
+    except (EnvError, OSError):
+        pass
+    folders.append(MAPCHECK_OUT)
+    found = [p for p in dict.fromkeys(f / MAPCHECK_NAME for f in folders) if p.is_file()]
+    for p in found:
+        if mapcheck_fresh(p):
+            return p, True
+    if found:
+        return max(found, key=lambda p: p.stat().st_mtime), False
+    return None, False
 
 
 def find_vcvars():
-    """vcvars64.bat of the newest Visual Studio with the C++ tools (vswhere)."""
-    pf = os.environ.get("ProgramFiles(x86)") or os.environ.get("ProgramFiles") or "C:/Program Files (x86)"
-    vswhere = Path(pf) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
-    if not vswhere.is_file():
+    """vcvars64.bat of the newest Visual Studio (or Build Tools) with the C++
+    compiler, from vswhere, which every Visual Studio since 2017 installs; or
+    None."""
+    vswhere = None
+    for var in ("ProgramFiles(x86)", "ProgramFiles"):
+        root = os.environ.get(var)
+        if root and (Path(root) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe").is_file():
+            vswhere = Path(root) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+            break
+    if not vswhere:
         return None
-    r = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires",
-                        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
-                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    path = r.stdout.decode("utf-8", "replace").strip().splitlines()
-    if not path:
-        return None
-    bat = Path(path[0]) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
-    return bat if bat.is_file() else None
+    for extra in ([], ["-prerelease"]):
+        try:
+            r = subprocess.run([str(vswhere), "-latest", "-products", "*", "-utf8", "-requires",
+                                "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                                "-property", "installationPath"] + extra,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            bat = Path(line.strip()) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+            if line.strip() and bat.is_file():
+                return bat
+    return None
+
+
+def msvc_environment():
+    """The environment an x64 Native Tools prompt would have, for running cl:
+    this one when cl is already on PATH, else vcvars64.bat's, run in a child
+    cmd whose variables are read back (so nobody opens a special prompt).
+    Raises EnvError with one plain line when there is no Visual Studio C++."""
+    if shutil.which("cl"):
+        return dict(os.environ)
+    bat = find_vcvars()
+    if not bat:
+        raise EnvError("the map checker needs Visual Studio's C++ compiler, which is not installed: "
+                       + VISUAL_STUDIO_FIX)
+    # cmd /u writes what its own commands print (set) as UTF-16, so paths with
+    # any letters in them come back whole
+    for unicode in (True, False):
+        cmd = 'cmd /d %s/s /c ""%s" >nul 2>&1 && set"' % ("/u " if unicode else "", bat)
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        text = r.stdout.decode("utf-16-le" if unicode else "mbcs", "replace")
+        env = {}
+        for line in text.splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key:
+                env[key] = value
+        path = next((v for k, v in env.items() if k.upper() == "PATH"), "")
+        if r.returncode == 0 and shutil.which("cl", path=path):
+            return env
+    raise EnvError("Visual Studio's C++ compiler (%s) did not start: repair Visual Studio in the Visual Studio "
+                   "Installer, or %s" % (bat, VISUAL_STUDIO_FIX))
 
 
 def build_mapcheck():
-    """Builds the checker with mapping/check's own scripts: cc on Linux,
-    MSVC's cl on Windows (from a Native Tools prompt, or found with
-    vswhere)."""
+    """Builds peacemap's own map checker into out/build/mapcheck/ and returns
+    it. Raises EnvError with one plain line when it cannot."""
+    sources = mapcheck_sources()
+    missing = [p for p in sources if not p.is_file()]
+    if missing:
+        raise EnvError("the map checker cannot be built: %s is missing; get a fresh copy of Peace (git pull)"
+                       % missing[0])
+    MAPCHECK_OUT.mkdir(parents=True, exist_ok=True)
+    exe = MAPCHECK_OUT / MAPCHECK_NAME
+    new = MAPCHECK_OUT / ("mapcheck-new" + EXE)
     if WINDOWS:
-        script = MAPCHECK_DIR / "run-mapcheck.cmd"
-        if shutil.which("cl"):
-            cmd = ["cmd", "/d", "/c", str(script)]
-        else:
-            bat = find_vcvars()
-            if not bat:
-                raise EnvError("cannot build the map checker: no cl.exe (run from an x64 Native Tools "
-                               "Command Prompt for VS) and no Visual Studio found with vswhere")
-            cmd = 'cmd /d /s /c ""%s" >nul && "%s""' % (bat, script)
+        env = msvc_environment()
+        path = next((v for k, v in env.items() if k.upper() == "PATH"), "")
+        cmd = ([shutil.which("cl", path=path)] + MSVC_MAPCHECK_FLAGS + ["/Fe" + new.name]
+               + [str(p) for p in sources] + MSVC_MAPCHECK_LINK)
     else:
-        cc = os.environ.get("CC", "cc")
-        if not shutil.which(cc.split()[0]):
-            raise EnvError("cannot build the map checker: no C compiler (%s); install gcc or clang" % cc)
-        cmd = ["sh", str(MAPCHECK_DIR / "run-mapcheck.sh")]
-    note("building the map checker (%s)" % (MAPCHECK_DIR / ("run-mapcheck.cmd" if WINDOWS else "run-mapcheck.sh")))
-    r = subprocess.run(cmd, cwd=str(REPO))
-    if r.returncode != 0 or not mapcheck_exe().is_file():
-        raise EnvError("the map checker did not build (exit %d)" % r.returncode)
-    return mapcheck_exe()
+        env = None
+        cc = (os.environ.get("CC") or "cc").split()
+        if not shutil.which(cc[0]):
+            raise EnvError("the map checker needs a C compiler, and there is none (%s): install gcc "
+                           "(on Ubuntu: sudo apt install gcc) and try again" % cc[0])
+        cmd = cc + CC_MAPCHECK_FLAGS + ["-o", new.name] + [str(p) for p in sources] + CC_MAPCHECK_LINK
+    note("building the map checker (once, well under a minute)")
+    log = MAPCHECK_OUT / "mapcheck.log"
+    try:
+        if new.exists():
+            new.unlink()
+        r = subprocess.run(cmd, cwd=str(MAPCHECK_OUT), env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+        log.write_bytes(subprocess.list2cmdline(cmd).encode("utf-8") + b"\n\n" + r.stdout)
+    except OSError as err:
+        raise EnvError("the map checker could not be built: %s" % err)
+    if r.returncode != 0 or not new.is_file():
+        raise EnvError("the map checker did not compile with this version of the game's code "
+                       "(what the compiler said is in %s)" % log)
+    try:
+        os.replace(str(new), str(exe))
+    except OSError:
+        raise EnvError("the map checker was built, but %s could not be replaced: close whatever is running "
+                       "it and try again" % exe)
+    return exe
 
 
 def ensure_mapcheck():
-    exe = mapcheck_exe()
-    if mapcheck_stale(exe):
+    """The map checker to run: an up-to-date one (find_mapcheck), else
+    peacemap's own built now. When it cannot be built, an older one found is
+    used with a warning; with none at all, EnvError (one plain line)."""
+    exe, fresh = find_mapcheck()
+    if exe and fresh:
+        return exe
+    try:
+        return build_mapcheck()
+    except EnvError as err:
+        if exe:
+            warn("the map checker could not be updated (%s), so the one built before is used: a check that "
+                 "depends on the newest game code may be out of date" % err)
+            return exe
+        raise
+
+
+def mapcheck_status(build=True):
+    """For setup: (path, problem). path is the checker that would run (built
+    now when none is up to date and build is true); problem is None when it is
+    ready, else one plain line on what to do."""
+    exe, fresh = find_mapcheck()
+    if exe and fresh:
+        return exe, None
+    if build:
         try:
-            return build_mapcheck()
-        except EnvError:
-            if exe.is_file():
-                warn("the map checker is older than its sources and cannot be rebuilt here: using it as it is")
-                return exe
-            raise
-    return exe
+            return build_mapcheck(), None
+        except EnvError as err:
+            problem = str(err) + ("; until then the one built before is used" if exe else "")
+    elif exe:
+        problem = "the map checker is older than the game's code; it is built again the next time it is needed"
+    else:
+        problem = "the map checker is not built yet; it is built the first time it is needed"
+    return exe, problem
 
 
 MAPCHECK_LINE = re.compile(r"^(ERROR|WARN|OK) (\d+) (\S+) (\([^)]*\)): (.*)$")

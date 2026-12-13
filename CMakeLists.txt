@@ -18,6 +18,7 @@ option(BUILD_RENDERER_GL2 "Build GL2 renderer" ON)
 option(BUILD_GAME_LIBRARIES "Build game module libraries" ON)
 option(BUILD_GAME_QVMS "Build game module qvms" ON)
 option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
+option(BUILD_MAPCHECK "Build Peace's map checker beside the game (it never fails the build)" ON)
 
 option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
 option(USE_OPENAL "OpenAL audio" ON)
@@ -111,6 +112,10 @@ add_custom_target(peace_assets ALL
         "${CMAKE_BINARY_DIR}/$<CONFIG>/${BASEGAME}"
     COMMENT "Copying Peace runtime assets"
     VERBATIM)
+
+# Peace's map checker, built beside the game binaries; a checker that does not
+# compile is a warning, never a failed build (cmake/mapcheck.cmake)
+include(mapcheck)
 
 include(post_configure)
 include(installer)

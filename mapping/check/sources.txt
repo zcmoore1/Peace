@@ -1,0 +1,18 @@
+# The map checker's sources, one path a line from the repository's root.
+# Everything that builds the checker compiles exactly these: the game's own
+# CMake build (cmake/mapcheck.cmake), mapping/tools/peacemap.py when it builds
+# its own copy, and run-mapcheck.sh and run-mapcheck.cmd. mapcheck.c itself
+# #includes code/game/bg_pmove.c, navgraph.c and audit.c, so they are not here.
+# A line starting with # is a comment.
+mapping/check/mapcheck.c
+code/game/bg_loadout.c
+code/game/bg_misc.c
+code/game/bg_slidemove.c
+code/qcommon/cm_load.c
+code/qcommon/cm_trace.c
+code/qcommon/cm_test.c
+code/qcommon/cm_patch.c
+code/qcommon/cm_polylib.c
+code/qcommon/md4.c
+code/qcommon/q_math.c
+code/qcommon/q_shared.c

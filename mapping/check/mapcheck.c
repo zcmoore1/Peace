@@ -563,11 +563,15 @@ typedef struct {
 	float dist;
 } mcReach_t;
 
-typedef struct { vec3_t at; float dist; } mcSpot_t;
+typedef struct { vec3_t at; float dist; int seq; } mcSpot_t;
 
+/* Nearest first; spots as near as each other in the order they were found,
+ * so every C library's qsort gives the same order (glibc's merge sort keeps
+ * it, MSVC's does not) and Windows reports the spot Linux does. */
 static int QDECL CompareSpots( const void *a, const void *b ) {
-	float d = ( (const mcSpot_t *)a )->dist - ( (const mcSpot_t *)b )->dist;
-	return d < 0 ? -1 : d > 0;
+	const mcSpot_t *x = a, *y = b;
+	if ( x->dist != y->dist ) return x->dist < y->dist ? -1 : 1;
+	return x->seq - y->seq;
 }
 
 /* Every place a standing player's box comes to rest within radius of point,
@@ -609,6 +613,7 @@ static void FindReach( const vec3_t point, float radius, mcReach_t *r ) {
 							}
 							VectorCopy( tr.endpos, spots[numSpots].at );
 							spots[numSpots].dist = VectorLength( d );
+							spots[numSpots].seq = numSpots;
 							numSpots++;
 						}
 					}

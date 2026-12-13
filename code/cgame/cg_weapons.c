@@ -749,6 +749,9 @@ void CG_RegisterWeapon( int weaponNum ) {
 
 	switch ( weaponNum ) {
 	case WP_G19:
+		weaponInfo->knifeModel[0] = trap_R_RegisterModel("models/weapons2/g19/knife.iqm");
+		weaponInfo->knifeModel[1] = trap_R_RegisterModel("models/weapons2/g19/knife_semi.iqm");
+		weaponInfo->knifeModel[2] = trap_R_RegisterModel("models/weapons2/g19/knife_auto.iqm");
 		weaponInfo->selectorModel[0] = trap_R_RegisterModel("models/weapons2/g19/semi.iqm");
 		weaponInfo->selectorModel[1] = trap_R_RegisterModel("models/weapons2/g19/auto.iqm");
 		weaponInfo->flashSound[0] = trap_S_RegisterSound("sound/weapons/g19/fire.wav", qfalse);
@@ -1619,11 +1622,20 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 
 	if ( weapon->viewModel ) {
 		refEntity_t flash;
+		qboolean knifeFitted = qfalse;
 		hand.hModel = weapon->viewModel;
-		if (BG_HasSelector(ps, ps->weapon)) {
+		if (ps->weapon == WP_G19) {
+			int slot = ps->stats[STAT_ACTIVE_SLOT];
+			qboolean selector = BG_HasSelector(ps, ps->weapon);
+			qhandle_t fitted = 0;
 			// The fitted mode is the gun's real one, prediction's, as the HUD
 			// shows it; only the clips come from the picture's own state.
-			qhandle_t fitted = weapon->selectorModel[CG_WeapPicture_Auto(ps, &cg.predictedPlayerState)];
+			int mode = selector ? 1 + CG_WeapPicture_Auto(ps, &cg.predictedPlayerState) : 0;
+			if (slot >= 0 && slot < SLOT_COUNT && (ps->slotAttachments[slot] & BG_ATTACHMENT_TACTICAL_KNIFE)) {
+				fitted = weapon->knifeModel[mode];
+				knifeFitted = fitted != 0;
+			}
+			if (!fitted && selector) fitted = weapon->selectorModel[mode - 1];
 			if (fitted) hand.hModel = fitted;
 		}
 		hand.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT;
@@ -1639,7 +1651,11 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		}
 		// Align the whole animated viewmodel. Never replace a playing clip
 		// with idle or read its layer to decide whether aiming is permitted.
+		// At the hip the G19 sights sit just below screen center. Apply
+		// this offset before ADS so the iron sights still converge on target.
+		if (knifeFitted) VectorMA(hand.origin, 1.0f, cg.refdef.viewaxis[2], hand.origin);
 		CG_Sights_Apply( ps->weapon, &hand );
+		if (knifeFitted) VectorMA(hand.origin, 9.0f, hand.axis[0], hand.origin);
 		// A full-screen ocular replaces the model only once fully aimed. Keep
 		// evaluating its layers above, so unscoping never resumes stale frames.
 		if (CG_Sights_HideViewModel()) return;

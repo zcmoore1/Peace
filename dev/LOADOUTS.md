@@ -58,7 +58,7 @@ are unchanged.
   It is not a mute-all perk: shots, reloads, jump sounds, heavier landing impacts
   and entering/leaving water still behave normally.
 - Second Nature unlocks a second optional attachment slot **on each gun**.
-  By default the editor allows one. The G19 accepts Select Fire. Other
+  By default the editor allows one. The G19 accepts Select Fire and Tactical Knife. Other
   compatible guns accept Red dot. The M300 has an integral scope.
 - Lightweight is MW2's (`_perkfunctions.gsc` setLightWeight): **x1.07 on the
   class speed**, so on the ground only (running, sprinting, crouching, aiming
@@ -94,10 +94,16 @@ view kick's cgame import and client-side bullets, MW2's spawn class speed and
 stance, the M16's per-instance underbarrel ammunition, MW2's mode switch, its
 frozen flag, its held trigger, the G19's select fire, MW2's burst fire and the
 G19's select-fire switch (SF) worked as a bolt, MW2's reload that takes its
-gun's action delay, and MW2's order of the sprint and the aim) uses protocol
-**95**, game **-26**. Game -26 is MW2's order: the sprint and the aim are
+gun's action delay, MW2's order of the sprint and the aim, and MW2's knife
+lunge) uses protocol **96**, game **-27**. Protocol 96 / game -27 is the
+lunge: the command's `meleeChargeYaw` (16 bits) and `meleeChargeDist` (8),
+sent only with `BUTTON_MELEE`; the playerstate's `meleeChargeYaw`,
+`meleeChargeDist` and `meleeChargeTime`; `weaponDraw`'s fourth value,
+`WDRAW_MELEE_CHARGE`; and the auto melee's cgame export `CG_AUTO_MELEE` and
+import `CG_SETAUTOMELEE`; pmove moves the same commands differently, and the
+version bumps say so. Game -26 is MW2's order: the sprint and the aim are
 decided before the move, so a game module and a cgame from different builds
-would predict different moves; the wire is unchanged, so the protocol stays
+would predict different moves; the wire was unchanged, so the protocol stayed
 95. Protocol 95 / game -25 added `PWF_RELOAD_TOOK_DELAY` in `weapFlags` (now 6 bits: MW2 nets
 the delay itself, `weaponDelay`, netfield 0x7422F0), so prediction replays a
 reload that took its pump's or bolt's delay as the server ran it (the owner's
@@ -154,6 +160,70 @@ In a match, press Escape and choose **CHANGE CLASS**, or enter `class` in the
 console. Highlight a saved class and activate it with Enter/A or a mouse click
 to equip it and resume the match. `class 4` directly selects the first saved custom
 class. The new loadout arrives on the next spawn (next round in S&D), not instantly.
+
+### G19 Tactical Knife
+
+Choose **Pistols → G19 → Attachments → Tactical Knife** in either slot. Equip
+Second Nature to fit Select Fire as well. The blade points forward from the
+pinky side of the left hand, parallel to the barrel, beneath the pistol hand.
+The regular melee input still uses the existing melee action.
+
+The knife's flip is not a feature in code. With the G19 out, start a sprint
+and tap **Y** with it (or tap **Y** once the sprint is under way), end the
+sprint, then tap **Y** again: the gun is ready at once and the blade goes on
+round a full turn, out of the hand and back into it, as idle takes the
+picture over half a second, while the hand under it comes straight back. It
+is the input the tac flip macros press (`+forward; +sprint; weapnext; wait;
+-forward; -sprint; weapnext`).
+
+- The first **Y** has to land in the sprint: with the sprint's press or
+  after it. A **Y** before the sprint, or after the sprint has ended (in its
+  exit), is an ordinary swap, and **YY** from there does not flip.
+- With the first **Y** inside the sprint's 300ms entry, the second has to
+  come before that entry has run out, 300ms after the sprint began; the
+  sooner, the more of the turn is left to make (nearly all of it on the
+  macro's line, which has the gun ready 53ms into the sprint). With the
+  first **Y** in the sprint's carry, the second can
+  come any time before the G19 is down (449ms), and the blade goes 260
+  degrees round.
+- The sprint has to be over at the second **Y** (ease the stick off, press
+  sprint again, or aim): it latches, so letting go of the button alone does
+  not end it, and with it still on the gun simply lowers again.
+- A shot during the turn takes the blade straight back.
+- Plain **YY**, **YY** while the G19 is coming up (with a sprint or
+  without) and **YY** with the sprint still on do not flip it.
+
+All of that comes from MW2's blend and what the G19's clips store; see "The
+turns emerge from the mix" in `CLAUDE.md` and `dev/MW2_VIEWMODEL_ANIM.md`.
+Which clips hold the blade the other way round is provisional: it follows
+MW2's plain Desert Eagle, and MW2's own tactical knife clips for the USP are
+in the game's zone files and have not been read yet.
+
+To see it with the timing taken out, stand still with a G19 with the
+Tactical Knife out and at rest, and press a key bound like this:
+
+```
+bind F6 "+forward; +sprint; weapnext; wait 12; -forward; -sprint; weapnext"
+```
+
+That is the community macro's line with its `wait 5` made `wait 12`. The
+client runs its command buffer twice a frame and each run takes one off a
+`wait`, the run that reads it included, and a `weapnext` reaches the game a
+frame after a button pressed with it: so the gun starts down a frame after
+the sprint begins, the stick is let go N / 2 frames (rounded down) after it
+begins, and the gun is ready a frame after that. MW2's client does all of
+that the same way (`dev/MW2_VIEWMODEL_ANIM.md`), so the macro's `wait 5` at
+the 57 frames a second it is written for is the gun ready 53ms into the
+sprint; `wait 12` is that at `com_maxfps 125` (56ms), which these numbers are
+for. With a 57 frame cap, use the macro's own `wait 5`.
+
+From `wait 4` to about `wait 74` the blade flips. With `wait 2` the sprint
+has ended on the command the gun starts down, and from `wait 76` the sprint's
+entry has run out before the second **Y**: neither flips. This line (with
+`wait 12`, `wait 14` and `wait 22`), and the same inputs a frame at a time,
+were run in the real client (a Linux build, 8ms frames, a state dump and a
+screenshot a frame): READY on the second **Y**'s command, and the blade
+going round on screen over the 400ms after it.
 
 ### G19 Select Fire
 
@@ -267,12 +337,12 @@ When the request returns to the gun still held during an unfinished ordinary
 drop, shared pmove makes it READY with no remaining drop timer. The normal firing
 checks run in that same update, without an extra raise or animation lock. This
 also allows YY after a new gun appears during its raise, or during a reload tail.
-The viewmodel travels back along its current draw/drop clip, easing over the
-remaining motion's natural duration, capped at 250ms, then fading to idle over
-40ms. An interrupted draw reverses that same clip from its current position.
+The picture is MW2's forced idle: the draw or drop clip on screen plays on at
+its own speed while idle takes its weight in a straight line over 500ms. An
+interrupted draw reverses that same clip from its current position.
 Base-action releases (including a reload interrupted by a holster) blend from
 the last rendered pose over 100ms. These add no gameplay delay; a new shot
-cancels the visual return.
+takes the picture at once.
 
 This does not manufacture ammunition, erase an unfinished bolt/pump cycle, or
 override sprint/ladder restrictions. A reload canceled before insertion does
@@ -308,22 +378,19 @@ the close note never meets a sprint lock. A reload is still lowered at once
 (MW2's sprint raise is taken out of its reload states).
 
 Sprint + Y and sprint + YY use the ordinary cycle/drop-cancellation path.
-On cancellation a retained draw/drop or sprint transition returns along its
-visible clip. A swap does not end a sprint (a sprint latches, as in MW2), so
-its entry resumes without jumping back to frame zero: the YY command readies the
-gun (MW2's double-tap cancel comes after its sprint check, iw4x 0x44C4D7, so
-a pump or bolt still owed is worked first) and the next command lowers it again
-from the pose its return shows. Sprint, Y, end the
-sprint (a fresh sprint press, aim, letting go of forward), Y brings the
-retained entry, carry or exit home through the same move-layer return, as
-the ordinary sprint exit would bring that posture home. A carry (finished
-entry or the loop) plays the whole exit, `BG_WeaponSprintOutTime` (300ms
-for the SPAS and the M300, MW2's); a partial entry runs back over the same whole
-exit time, like a sprint tap's reversal, so a slight entry eases home rather
-than flicking back; an exit under way keeps its pace. The clock is linear
-and uncapped by `MOVE_RETURN_MS`: the authored clip already eases the pose,
-and easing the clock as well made the start nearly motionless. A carry loop
-drops its bob onto the exit's first frame, as an ordinary stop in the loop does.
+A holster begun in a sprint keeps the picture it interrupted (MW2 starts no
+drop animation while sprinting): the sprint carry, an entry or exit, a shot,
+or a raise the sprint never took. A swap does not end a sprint (a sprint
+latches, as in MW2): the YY command readies the gun (MW2's double-tap cancel
+comes after its sprint check, iw4x 0x44C4D7, so a pump or bolt still owed is
+worked first) and the next command lowers it again, its entry started over
+and released from the pose on screen. Sprint, Y, end the sprint (a fresh
+sprint press, aim, letting go of forward), Y is the glide: the gun is ready
+at once and the kept picture goes into MW2's forced idle. The carry keeps
+looping, an entry or exit plays on to its end, and idle takes the weight in
+a straight line over 500ms. An entry that had already finished is not
+blended (MW2 takes idle at once when nothing is still running); it is let
+go over the retained layer's 80ms.
 This is only visual travel after gameplay has already become ready. Firing owns
 the picture immediately once gameplay permits it. The blend never changes a
 busy timer, ammunition or chamber debt.
@@ -350,8 +417,19 @@ raise (`BG_WeaponQuickRaiseTime`) starts with nothing put down in between -
 unless the trigger is down there and the gun's pull has fired (a knife pressed
 in a single-shot gun's shot, or with the trigger held since it): then MW2's
 held-trigger lock leaves the gun READY in hand at once, with no quick raise,
-and an owed pump or bolt starts there. Both
-numbers are MW2 weapon data, the same for every MW2 MP gun. Equipment (frag,
+and an owed pump or bolt starts there. A knife pressed with a lunge (MW2's
+auto melee puts the target's distance less 30 and its yaw into the press's
+command; the client's `cg_automelee.c`) carries the player toward the target
+over the knife's draw: further than `BG_MELEE_RANGE` (64) it is the charge,
+whose hit lands `BG_MELEE_CHARGE_DELAY` (100ms) after the press and whose end
+is `BG_MELEE_CHARGE_TIME` (1159ms) after it; nearer, it lunges over the plain
+knife's 79ms and ends at 800ms. Sprint and aim are out of the knife all the
+while, a jump pressed while the lunge moves is spent, and nothing but its
+time ends the lunge (CLAUDE.md, "The knife's reach and lunge are MW2's"). The
+hit is MW2's nine rays, 64 ahead of the eye and 10 to each side and up and
+down, a player first, corpses passed (MW2's fresh body stops them during its
+death animation, which Peace does not model), 135 to 139. All four times are
+MW2 weapon data, the same for every MW2 MP gun with a knife. Equipment (frag,
 flash, Semtex, throwing knife, Tactical Insertion) goes the other way, through
 MW2's offhand machine with each item's own weapon data (the IW4 dump's
 `weapons/mp` files; the table in `bg_loadout.c` and the raise table in

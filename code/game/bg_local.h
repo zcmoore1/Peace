@@ -129,5 +129,6 @@ void PM_AddEvent( int newEvent );
 
 qboolean	PM_SlideMove( qboolean gravity );
 void		PM_StepSlideMove( qboolean gravity );
+void		PM_ProjectVelocity( const vec3_t in, const vec3_t normal, vec3_t out );	// MW2's 0x417A80
 qboolean	PM_VerifyPronePosition( const vec3_t startOrigin, const vec3_t startVelocity );
 

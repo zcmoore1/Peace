@@ -129,6 +129,16 @@ See `dev/SEARCH_AND_DESTROY.md` for multiplayer and solo objective practice.
   starts on it; so does the knife's own end under the lock, which is READY
   with no quick raise, 0x578B2A-0x578B39.) Jump off first and there is no
   ladder drop at all.
+- A lunge onto a ladder climbs it. The knife's lunge (CLAUDE.md, "The knife's
+  reach and lunge are MW2's") never starts on a ladder (MW2's
+  `PM_SetMeleeCharge` refuses it there, 0x470EF9, and Peace's knife never
+  starts on one), but one that reaches a ladder takes the ladder's move: MW2's
+  move order puts the ladder before the lunge (0x574B06-0x574B45), so the
+  ladder move climbs with the command the lunge forces full forward (127,
+  0x5743FC-0x574409) and the lunge's time waits while the ladder is held. Off
+  the ladder the lunge's move takes over again for what is left of its time.
+  The knife is out all the while, and the ladder's drop waits for its end as
+  for any knife (above). `knife_lunge_test.c`'s `TestLadder`.
 - What that gives with the trigger held from a single-shot gun's shot (owner's
   rule: MW2's behaviour; `ladder_test.c`'s `TestHeldTriggerHolster`). Hold the
   trigger, grab the ladder, hang as long as you like, 3 seconds or 10, and jump
@@ -212,15 +222,16 @@ See `dev/SEARCH_AND_DESTROY.md` for multiplayer and solo objective practice.
   is stowed for as long as the trigger is held, though pmove still has it in
   hand. Dedicated climbing-hand animations are not supplied. The existing
   still-swap presentation ownership is retained. When leaving cancels the
-  holster the picture never snaps with the gun READY: it comes home up the
-  drop it went down, the lowering with it (YY flows). A shot or the action
+  holster the picture never snaps with the gun READY: the drop goes into
+  MW2's forced idle, the lowering with its weight (YY flows). A shot or the action
   started on that command takes the picture instead: from the pose shown when
   the holster was still on screen, and at once out of a hung one, where there
   was no gun on screen to flow from (the gun is in hand, firing or being
   pumped, on that frame).
-  - **Grabbed again while it is still coming home**, the new holster takes the
-    gun down from the lowering and the pose on screen, over its own time
-    (`cg_anim.c`, `cg_ladderLowerStart`): it never starts again from the top.
+  - **Grabbed again while it is still in that forced idle**, the new holster
+    starts its drop over from the pose on screen and takes the lowering down
+    from where it is, over its own time (`cg_anim.c`, `cg_ladderLowerStart`):
+    it never starts again from the top.
     Reachable by sliding to the floor inside the holster and pressing forward
     again, or slipping off and back on at a ladder's edge.
   - **A gun with no view model** (the machinegun and the Quake 3 guns) has only
@@ -294,7 +305,7 @@ it, Y back on the ladder, the hang and the jump's shot with the trigger held),
 and `TestG19Ladder` the G19 in semi, in auto and grabbed during its
 SF. The picture is checked in the loadout suite:
 `weapon_pose_test.c` (`TestLadderHeldPicture`, with the ladder grabbed again
-inside the return and the raise after the empty hands; `TestLadderKeepsDrop`)
+inside the forced idle and the raise after the empty hands; `TestLadderKeepsDrop`)
 and, through the real `CG_AddViewWeapon`, `equipment_view_test.c`
 (`TestLadderView`, `TestLadderViewEdges`, `TestLadderPlainGun`).
 Linux: repeat with `LADDER_TEST_DEFINES=-DMISSIONPACK` to check the full stat layout.

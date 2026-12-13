@@ -74,6 +74,9 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, i
 	case CG_EVENT_HANDLING:
 		CG_EventHandling(arg0);
 		return 0;
+	case CG_AUTO_MELEE:
+		CG_AutoMelee( arg0, arg1 );
+		return 0;
 	default:
 		CG_Error( "vmMain: unknown command %i", command );
 		break;
@@ -324,7 +327,16 @@ static cvarTable_t cvarTable[] = {
 	{ &cg_oldRail, "cg_oldRail", "1", CVAR_ARCHIVE},
 	{ &cg_oldRocket, "cg_oldRocket", "1", CVAR_ARCHIVE},
 	{ &cg_oldPlasma, "cg_oldPlasma", "1", CVAR_ARCHIVE},
-	{ &cg_trueLightning, "cg_trueLightning", "0.0", CVAR_ARCHIVE}
+	{ &cg_trueLightning, "cg_trueLightning", "0.0", CVAR_ARCHIVE},
+	// MW2's auto melee (cg_automelee.c), its cheat dvars at their defaults
+	// (0x43FB6C-0x43FC83, 0x492D2A, 0x4B4D9F)
+	{ &aim_automelee_enabled, "aim_automelee_enabled", "1", CVAR_CHEAT },
+	{ &aim_automelee_range, "aim_automelee_range", XSTRING( AIM_AUTOMELEE_RANGE ), CVAR_CHEAT },
+	{ &aim_automelee_lerp, "aim_automelee_lerp", XSTRING( AIM_AUTOMELEE_LERP ), CVAR_CHEAT },
+	{ &aim_automelee_region_width, "aim_automelee_region_width", XSTRING( AIM_AUTOMELEE_REGION_WIDTH ), CVAR_CHEAT },
+	{ &aim_automelee_region_height, "aim_automelee_region_height", XSTRING( AIM_AUTOMELEE_REGION_HEIGHT ), CVAR_CHEAT },
+	{ &perk_extendedMeleeRange, "perk_extendedMeleeRange", XSTRING( PERK_EXTENDED_MELEE_RANGE ), CVAR_CHEAT },
+	{ &aim_target_sentient_radius, "aim_target_sentient_radius", XSTRING( AIM_TARGET_SENTIENT_RADIUS ), CVAR_CHEAT }
 //	{ &cg_pmove_fixed, "cg_pmove_fixed", "0", CVAR_USERINFO | CVAR_ARCHIVE }
 };
 
@@ -1858,6 +1870,8 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 	memset( cg_entities, 0, sizeof(cg_entities) );
 	memset( cg_weapons, 0, sizeof(cg_weapons) );
 	memset( cg_items, 0, sizeof(cg_items) );
+	// MW2's auto melee waits for the first snapshot (AimAssist_Init)
+	CG_AutoMeleeReset();
 
 	cg.clientNum = clientNum;
 

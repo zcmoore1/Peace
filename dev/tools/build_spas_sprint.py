@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Bake original sprint clips into the SPAS IQM using only Python's stdlib.
+"""Bake the SPAS IQM's clips using only Python's stdlib.
 
 Geometry, materials, bind skeleton and original clip ranges are retained.
-All animation channels are rebuilt from the source SMDs, so repeated bakes do
-not accumulate quantization error. Sprint authoring lives in sprint.json.
-The synthetic holster resamples the draw backwards with an earlier departure
-from ready. No Blender installation is needed; the Blender importer invokes
-this too.
+All animation channels are rebuilt from the sources, so repeated bakes do
+not accumulate quantization error. Sprint authoring lives in sprint.json and
+the draw's in draw.json: both move the rig as idle holds it. The synthetic
+holster resamples the draw backwards with an earlier departure from ready.
+No Blender installation is needed; the Blender importer invokes this too.
+
+Every clip's rotations are written as continuous tracks (tracks), each
+starting within half a turn of its joint's zero, and view.cfg says so with the
+line `tracks`: cgame's MW2 mix adds rotations as they are stored
+(dev/MW2_VIEWMODEL_ANIM.md). A joint's zero is where idle's first frame holds
+it, except the gun's own joint, whose zero is gun.json's.
 """
 import argparse
 import json
@@ -25,6 +31,8 @@ SOURCE_CLIPS = [
 ]
 SPRINT_NAMES = ("sprint_in", "sprint_loop", "sprint_out")
 BAKED_NAMES = SPRINT_NAMES + ("first_raise",)
+# The clip draw.json authors, in place of the pack's (draw.smd, 26 frames too).
+DRAW_NAME = "raise"
 
 
 def mul(a, b):
@@ -42,6 +50,16 @@ def rotate(q, v):
 def unit(q):
     scale = (1 if q[3] >= 0 else -1) / math.sqrt(sum(v*v for v in q))
     return tuple(v*scale for v in q)
+
+
+def inverse(q):
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def turn(axis, degrees):
+    """A rotation about a unit axis, on the side its angle says: not unit()'s."""
+    half = math.radians(degrees)/2
+    return (*[v*math.sin(half) for v in axis], math.cos(half))
 
 
 def euler(x, y, z):
@@ -117,6 +135,92 @@ def holster_clip(draw):
             position = tuple(a[k]+(b[k]-a[k])*fraction for k in range(3))
             scale = tuple(a[k]+(b[k]-a[k])*fraction for k in range(7, 10))
             frame.append((*position, *rotation, *scale))
+        result.append(frame)
+    return result
+
+
+def eased(fraction, part):
+    """A part's value at a fraction of the clip: its `from` until its span
+    starts, 0 (rest) once the span has ended. "out" leaves at full speed and
+    settles; "inout" eases both ends.
+    """
+    start, end = part["span"]
+    assert 0 <= start < end <= 1
+    f = min(1, max(0, (fraction-start)/(end-start)))
+    left = {"out": (1-f)*(1-f), "inout": 1-f*f*(3-2*f)}[part["ease"]]
+    return [left*v for v in part["from"]] if isinstance(part["from"], list) else left*part["from"]
+
+
+def draw_clip(nodes, idle, recipe):
+    """The draw: the rig as idle holds it (the gun with both hands on it) comes
+    up from below the view. It starts lowered by `offset` and turned about
+    `pivot`: rolled about the barrel, then pitched, then yawed. Each part goes
+    from its `from` to rest over its own span of the clip, so the last frame
+    is idle's. Authored pose data: no gameplay time, note or state is in it.
+    """
+    count = recipe["frames"]
+    pivot = recipe["pivot"]
+    stowed = recipe["stowed"]
+    assert all(any(name == key and parent >= 0 for name, parent in nodes) for key in stowed["joints"])
+    result = []
+    for i in range(count):
+        f = i/(count-1)
+        pitch, yaw, roll = [math.radians(eased(f, recipe[key])) for key in ("pitch", "yaw", "roll")]
+        q = euler(roll, pitch, yaw)
+        rp = rotate(q, pivot)
+        lowered = eased(f, recipe["offset"])
+        offset = [pivot[k]-rp[k]+lowered[k] for k in range(3)]
+        hidden = eased(f, stowed)
+        frame = []
+        for (name, parent), c in zip(nodes, idle):
+            if parent >= 0:
+                # The loose reload shell and its holder sit behind the eye at
+                # rest. Keep them behind the gun while it is turned.
+                delta = stowed["joints"].get(name, 0)
+                frame.append((*[c[k]+delta*hidden[k] for k in range(3)], *c[3:]))
+            else:
+                p = rotate(q, c[:3])
+                frame.append((*[p[k]+offset[k] for k in range(3)],
+                              *unit(mul(q, c[3:7])), *c[7:10]))
+        result.append(frame)
+    return result
+
+
+def zeros(nodes, idle, flash, gun):
+    """Each joint's zero, as a rotation in the joint's own stored terms: where
+    idle's first frame holds it. The gun's own joint is the exception: its
+    zero is idle's hold turned gun.json's `zero` degrees about its `axis`
+    (model space), which is where that joint rests in its rig. Nothing in the
+    skeleton is turned for this: a joint's zero only decides which of q and -q
+    each of its clips starts on (tracks).
+    """
+    result = [unit(c[3:7]) for c in idle] + [unit(flash[3:7])]
+    index = [name for name, _ in nodes].index(gun["joint"])
+    assert nodes[index][1] < 0, "the gun's joint is a root: its rotation is in model space"
+    assert abs(math.sqrt(sum(v*v for v in gun["axis"]))-1) < 1e-9 and 0 < gun["zero"] < 180
+    result[index] = mul(turn(gun["axis"], gun["zero"]), result[index])
+    return result
+
+
+def tracks(poses, zero):
+    """One clip's rotations as continuous tracks. MW2's mix adds rotations as
+    they are stored, so which of q and -q a key is stored as is part of the
+    clip: the first key is the one within half a turn of its joint's zero, and
+    each later key is on the side of the one before it. Two clips whose first
+    frames hold a joint on opposite sides of the half turn from its zero are
+    therefore stored on opposite sides, and that mix takes the joint between
+    them the long way round.
+    """
+    result = []
+    for pose in poses:
+        frame = []
+        for i, c in enumerate(pose):
+            scale = 1/math.sqrt(sum(v*v for v in c[3:7]))
+            q = [v*scale for v in c[3:7]]
+            before = result[-1][i][3:7] if result else zero[i]
+            if sum(a*b for a, b in zip(q, before)) < 0:
+                q = [-v for v in q]
+            frame.append((*c[:3], *q, *c[7:]))
         result.append(frame)
     return result
 
@@ -213,7 +317,7 @@ def build(model=None, config=None):
     configured = {}
     for line in config.splitlines():
         fields = line.split("//", 1)[0].split()
-        if fields:
+        if len(fields) == 5:
             name, first, count, fps, loop = fields
             configured[name] = (int(first), int(count), float(fps), int(loop))
     old_sprint = [a[0] for a in metadata if label(a[0]) in BAKED_NAMES]
@@ -222,19 +326,29 @@ def build(model=None, config=None):
     for name, filename, loop in SOURCE_CLIPS:
         nodes, frames = skeleton(SOURCE / filename)
         assert nodes == [(label(j[0]), j[1]) for j in joints[:-1]]
+        if name == DRAW_NAME:
+            # The draw is authored from idle's hold (draw.json), as the sprint is.
+            frames = draw_clip(nodes, clips[0][1][0], json.loads((SOURCE / "draw.json").read_text()))
         clips.append((name, frames, rates[name], loop))
-    clips.append(("drop", holster_clip(clips[1][1]), rates["drop"], False))
+    draw = dict((clip[0], clip[1]) for clip in clips)[DRAW_NAME]
+    clips.append(("drop", holster_clip(draw), rates["drop"], False))
     clips.extend(sprint_clips(nodes, clips[0][1][0], json.loads((SOURCE / "sprint.json").read_text())))
     recipe = json.loads((SOURCE / "first_raise.json").read_text())
     deployment = []
     for segment in recipe["segments"]:
-        segment_nodes, poses = skeleton(SOURCE / segment["source"])
-        assert segment_nodes == nodes
+        if segment["source"] == DRAW_NAME:
+            poses = draw
+        else:
+            segment_nodes, poses = skeleton(SOURCE / segment["source"])
+            assert segment_nodes == nodes
         deployment.extend(poses[segment["start"]:segment.get("end")])
     clips.append(("first_raise", deployment, len(deployment)*1000/recipe["duration_ms"], False))
     assert label(joints[-1][0]) == "tag_flash" and joints[-1][1] == 0
+    flash = joints[-1][2:]
+    zero = zeros(nodes, clips[0][1][0], flash, json.loads((SOURCE / "gun.json").read_text()))
     frames, anims, rows = [], [], []
     for name, poses, fps, loop in clips:
+        poses = tracks([list(pose)+[flash] for pose in poses], zero)
         if name not in BAKED_NAMES:
             # Preserve hand-tuned rates and comments in the existing table.
             # A changed source frame layout needs an explicit table review,
@@ -250,7 +364,7 @@ def build(model=None, config=None):
             text.extend(encoded)
         anims.append((name_offset, len(frames), len(poses), fps, int(loop)))
         rows.append(f"{name} {len(frames)} {len(poses)} {fps:.8g} {int(loop)}")
-        frames.extend([list(pose)+[joints[-1][2:]] for pose in poses])
+        frames.extend(poses)
 
     offsets, scales, masks = [], [], []
     for bone in range(len(joints)):
@@ -322,6 +436,9 @@ def build(model=None, config=None):
             used.add(fields[0])
         lines.append(line)
     lines.extend(by_name[name] for name in BAKED_NAMES if name not in used)
+    # The rotations above are continuous tracks: cgame's MW2 mix reads this line.
+    if not any(line.split("//", 1)[0].split() == ["tracks"] for line in lines):
+        lines.append("tracks")
     return bytes(data), "\n".join(lines)+"\n"
 
 

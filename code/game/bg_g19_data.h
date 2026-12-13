@@ -12,3 +12,6 @@
 #define G19_SPRINT_OUT_MS 300
 #define G19_CLICK_MS 240
 #define G19_SWITCH_MS 400
+#define G19_ARM_JOINT 6
+#define G19_WRIST_JOINT 7
+#define G19_KNIFE_JOINT 8

@@ -16,7 +16,14 @@ holds its last frame (the held pose). Gameplay is ready all along, and a throw
 or anything else that moves the knife takes the picture at once. Regular melee uses this same knife and hand with a
 horizontal right-to-left slash. Contact remains at `BG_MELEE_DELAY` (79 ms),
 follow-through ends at `BG_MELEE_TIME` (800 ms), and the gun returns on its
-existing quick raise. These are visual clips, not new gameplay events.
+existing quick raise. A lunge past `BG_MELEE_RANGE` (MW2's charge, weapAnim
+9) has the charge's times, contact at `BG_MELEE_CHARGE_DELAY` (100 ms) and the
+end at `BG_MELEE_CHARGE_TIME` (1159 ms); the picture reads them through
+`BG_MeleeDelay`/`BG_MeleeTime` and fits the same slash to them. MW2 plays
+another clip for it (`viewmodel_knife_melee_stab`); a clip config may give
+optional `charge_raise` and `charge_fire` lines for that, and without them the
+`raise` and `fire` clips are used. The shipped `melee.cfg` has none yet.
+These are visual clips, not new gameplay events.
 `CG_EquipmentView` samples the generated clip tables through
 `CG_WeapAnim_ActionFrame`. It draws the throwing blade while held, and only
 the hand after `WA_FIRED`/`WA_RECOVERING`; melee keeps its blade through the
@@ -53,10 +60,11 @@ provenance and regeneration are in `assets/source/throwingknife/README.md`.
   command after a tap's press, is the throw. See `dev/SEMTEX.md`.
 - **Recovery** is the ONE equipment recovery: `BG_QUICK_ACTION_HOLD`, whole
   from the throw's command (its pull is 0, so nothing ever carried into it),
-  the rapid drop, then the gun's quick raise (OFFHAND_END). (The melee knife has
-  no hold or drop: it ends at `BG_MELEE_TIME` straight into the quick raise.) From an empty hand it
-  goes back to an empty hand. With no knives left, `BG_LethalWeapon` falls back
-  to the frag, which has none, so a press asks for nothing.
+  the rapid drop, then the gun's quick raise (OFFHAND_END). (The melee knife
+  has no hold or drop: it ends at `BG_MeleeTime`, 800ms or a charge's 1159,
+  straight into the quick raise.) From an empty hand it goes back to an empty
+  hand. With no knives left, `BG_LethalWeapon` falls back to the frag, which
+  has none, so a press asks for nothing.
 - **Out of a busy gun.** The pull also comes straight out of a reload, a shot
   or a pump/bolt. A reload keeps only rounds whose fill landed before the
   press; a note due on the press command is lost (MW2's same-command hand step).
@@ -221,7 +229,12 @@ Not yet done:
   and checks the real first-person renderer through the pull (of no length:
   the pullout's last frame at once), hold, slash, cancel and release, including unchanged Semtex placement and no playerstate mutation.
   Real `PM_Weapon` drives the hit at 79 ms, the gun's return at 800 ms, and
-  equipment interrupting melee before contact without a hit or spent knife.
+  equipment interrupting melee before contact without a hit or spent knife;
+  `TestCharge` fits the same slash to a lunge's 100 and 1059 ms (the plain
+  knife's at the same fraction, no snap at the hit) and plays optional
+  `charge_raise` and `charge_fire` clips when a config has them;
+  `TestGameplay` drives a lunge through the real `PM_Weapon` at 1ms and at 8,
+  16 and 33ms commands.
 - `dev/tests/knife_missile_test.c` (in `run-loadouts.*`) covers launch (1400
   along the aim and 40 up, the thrower's component along it, negative when
   backpedalling, nothing across it), spin,

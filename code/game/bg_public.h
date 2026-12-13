@@ -25,7 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // because games can change separately from the main system version, we need a
 // second version that must match between game and cgame
 
-#define	GAME_VERSION		BASEGAME "-26"
+#define	GAME_VERSION		BASEGAME "-27"
 
 #define	DEFAULT_GRAVITY		800
 #define	GIB_HEALTH			(-40)
@@ -248,6 +248,33 @@ typedef enum {
 // is over meleeTime after it (MeleeEnd), where the gun's quick raise starts.
 #define BG_MELEE_DELAY            79
 #define BG_MELEE_TIME             800
+// MW2's lunge (the melee charge), weapon data too: meleeChargeDelay 0.1 and
+// meleeChargeTime 1.159, identical for every MW2 MP gun with a knife. MeleeInit
+// (0x5774E0) takes them instead of meleeDelay and meleeTime when the knife is
+// charging further than player_meleeRange (0x577503-0x577519): the hit lands
+// 100 after the press and the knife is over 1159 after it. The charge's move
+// runs over the same delay (PM_MeleeChargeStart, 0x572786-0x5727CB).
+#define BG_MELEE_CHARGE_DELAY     100
+#define BG_MELEE_CHARGE_TIME      1159
+// MW2's reach (cheat dvars, 0x449151-0x449207; constants here, so prediction
+// and the server agree): player_meleeRange, the charge's threshold in pmove
+// and the hit's reach, and the hit's player_meleeWidth and player_meleeHeight.
+#define BG_MELEE_RANGE            64
+#define BG_MELEE_WIDTH            10
+#define BG_MELEE_HEIGHT           10
+// MW2's MeleeTrace (0x5FC8F8-0x5FC922) starts a client's rays this far behind
+// the eye; MeleeHit (0x5FCE37-0x5FCE48) deals meleeDamage + rand() % 5.
+#define BG_MELEE_TRACE_BACK       10
+#define BG_MELEE_DAMAGE           135
+#define BG_MELEE_DAMAGE_RANDOM    5
+// MW2's auto melee (0x56A461-0x56A4D2): the charge distance it sends is the
+// distance to the target less 30, held to a byte.
+#define BG_MELEE_CHARGE_TARGET_GAP 30
+#define BG_MELEE_CHARGE_DIST_MAX  255
+// Each delay is the charge's time on the wire (playerState_t.meleeChargeTime,
+// 8 bits): MW2's PM_MeleeChargeStart writes it from them (0x572829-0x572838).
+typedef char bgMeleeChargeTimeFitsWire[( BG_MELEE_DELAY > 0 && BG_MELEE_DELAY < 256 &&
+	BG_MELEE_CHARGE_DELAY > 0 && BG_MELEE_CHARGE_DELAY < 256 ) ? 1 : -1];
 // MW2's dry fire (PM_Weapon_CheckFiringAmmo, 576fe0): a pull of the trigger
 // on a gun with nothing in its magazine and nothing in reserve adds 500ms to
 // the weapon's time (5770af), a literal in the code, not weapon data.
@@ -517,6 +544,10 @@ int  BG_WeaponDrawTime( const playerState_t *ps );
 #define WDRAW_NORMAL 0
 #define WDRAW_FIRST  1	// the instance's first deployment
 #define WDRAW_ALT    2	// MW2's alt switch, from its drop to the end of its raise
+#define WDRAW_MELEE_CHARGE 3	// the knife charging (MW2's weapAnim 9), from its draw to its end
+int  BG_MeleeDelay( const playerState_t *ps );	// the knife's draw: meleeDelay, or meleeChargeDelay
+int  BG_MeleeTime( const playerState_t *ps );	// the knife's whole time: meleeTime, or meleeChargeTime
+qboolean BG_MeleeCharging( const playerState_t *ps );	// MW2's PMF_MELEE_CHARGE: a lunge is set
 int  BG_WeaponAltDropTime( int weapon );	// MW2's altDropTime: 0 in every MP weapon file
 int  BG_WeaponAltRaiseTime( int weapon );	// MW2's altRaiseTime
 int  BG_WeaponFirstRaiseTime( int weapon );
@@ -719,6 +750,7 @@ typedef enum {
 #define BG_IS_SLOT_COMMAND(s) ((s) >= BG_SLOT_COMMAND && (s) < BG_SLOT_COMMAND + 4 * SLOT_COUNT)
 #define BG_ATTACHMENT_REDDOT 1
 #define BG_ATTACHMENT_SWITCH 2
+#define BG_ATTACHMENT_TACTICAL_KNIFE 4
 qboolean BG_HasSelector(const playerState_t *ps, int weapon);
 #define BG_MAX_CLASS_ATTACHMENTS 2
 #define BG_ATTACHMENTS_LEGACY 256 // version-2 class encoding of cg_sight fallback
@@ -1334,6 +1366,19 @@ qboolean	BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 #define DF_FIXED_FOV			16
 #define	DF_NO_FOOTSTEPS			32
 
+// MW2's clipshot (its infoParms table, 0x79D4F4: contents 0x2000), on entities
+// only: no Peace brush carries it (Quake 3 leaves the bit unused and q3map has
+// no such parm). MW2's script models have it: SP_script_model (0x4591F3)
+// writes clipshot | clipmissile, so shots, missiles and the knife hit them and
+// players pass. Peace's Tactical Insertion stands in for MW2's, a script model.
+#define	CONTENTS_CLIPSHOT		0x2000
+typedef char bgClipShotIsFree[( CONTENTS_CLIPSHOT & ( CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME |
+	CONTENTS_WATER | CONTENTS_FOG | CONTENTS_NOTTEAM1 | CONTENTS_NOTTEAM2 | CONTENTS_NOBOTCLIP |
+	CONTENTS_AREAPORTAL | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP | CONTENTS_TELEPORTER |
+	CONTENTS_JUMPPAD | CONTENTS_CLUSTERPORTAL | CONTENTS_DONOTENTER | CONTENTS_BOTCLIP | CONTENTS_MOVER |
+	CONTENTS_ORIGIN | CONTENTS_BODY | CONTENTS_CORPSE | CONTENTS_DETAIL | CONTENTS_STRUCTURAL |
+	CONTENTS_TRANSLUCENT | CONTENTS_TRIGGER | CONTENTS_NODROP ) ) ? -1 : 1];
+
 // content masks
 #define	MASK_ALL				(-1)
 #define	MASK_SOLID				(CONTENTS_SOLID)
@@ -1341,7 +1386,15 @@ qboolean	BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 #define	MASK_DEADSOLID			(CONTENTS_SOLID|CONTENTS_PLAYERCLIP)
 #define	MASK_WATER				(CONTENTS_WATER|CONTENTS_LAVA|CONTENTS_SLIME)
 #define	MASK_OPAQUE				(CONTENTS_SOLID|CONTENTS_SLIME|CONTENTS_LAVA)
-#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE)
+#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE|CONTENTS_CLIPSHOT)
+// MW2's knife (MeleeTrace's mask 0x2806091, 0x5FCA01): the world, live players
+// and clipshot, never water, and not the corpse bit (0x4000000). MW2's body
+// clone carries 0x4004000 (ClonePlayer 0x5DE783) until its death animation
+// ends (its think, 0x4413C0, leaves 0x4000000), and the mask's 0x4000 stops
+// the knife on it until then; Peace's corpse is CONTENTS_CORPSE from the death
+// on, so the knife passes it at once (dev/MW2_DIFFERENCES.md, "The knife
+// against a fresh corpse").
+#define	MASK_MELEE				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CLIPSHOT)
 
 
 //
@@ -1416,15 +1469,17 @@ float	BG_AngleDelta( float angle1, float angle2 );	// angle1 - angle2, in -180..
 
 /*
 MW2 hits the posed skeleton (0x746A08, 0x4C8190); Peace approximates it with
-bullet-only hit volumes (owner's decision D7, dev/STANCE.md). Bullets and
-pellets alone use them - the server's damage traces (G_ShotTrace, for
-Bullet_Fire and ShotgunPellet) and every client's drawn bullets and pellets
-(CG_ShotTrace) through this one function, fed on both sides from the
-target's entityState_t and the move box its trace tests (the server:
-r.currentOrigin, r.mins, r.maxs; cgame: the origin and decoded box it traces
-the entity at, or the viewed player's ps through
-BG_PlayerStateToEntityState). The railgun, the lightning gun, knives, melee,
-the throwing knife and explosions keep the move box.
+hit volumes (owner's decision D7, dev/STANCE.md). Bullets, pellets and the
+melee knife's rays alone use them (MW2's knife traces the same posed hit
+model as its bullets, G_LocationalTrace 0x406440; owner's decision) - the
+server's damage traces (G_ShotTrace, for Bullet_Fire and ShotgunPellet, and
+the knife's G_MeleeTrace, both through G_TraceVolumes) and every client's
+drawn bullets and pellets (CG_ShotTrace) through this one function, fed on
+both sides from the target's entityState_t and the move box its trace tests
+(the server: r.currentOrigin, r.mins, r.maxs; cgame: the origin and decoded
+box it traces the entity at, or the viewed player's ps through
+BG_PlayerStateToEntityState). The railgun, the lightning gun, the throwing
+knife and explosions keep the move box.
   vols[0]           HITVOL_BOX, always: the move box, axis aligned. A caller
                     whose engine trace already tests the box skips it.
   HITVOL_OVER_BOX   alive and the eye (es->origin2[2]) above the box top

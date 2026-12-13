@@ -6,11 +6,13 @@ renders the interior and makes the front sight post disappear in ADS.
 """
 from pathlib import Path
 import ast
+import json
 import math
 import struct
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "assets/baseq3/models/weapons2/spas12"
+SOURCE = ROOT / "assets/source/spas12"
 data = (MODEL / "view.iqm").read_bytes()
 assert data[:16] == b"INTERQUAKEMODEL\0"
 h = struct.unpack_from("<27I", data, 16)
@@ -28,11 +30,17 @@ for i in range(h[7]):
     if kind in (0, 2):
         assert fmt == 7 and size == 3  # IQM_FLOAT positions/normals
         arrays[kind] = list(struct.iter_unpack("<3f", data[offset:offset + h[8]*12]))
+    elif kind in (4, 5):
+        assert fmt == 1 and size == 4  # IQM_UBYTE blend indexes/weights
+        arrays[kind] = list(struct.iter_unpack("<4B", data[offset:offset + h[8]*4]))
 
 tested = 0
+gun_vertices = []
 for i in range(h[5]):
     mesh = struct.unpack_from("<6I", data, h[6] + 24*i)
     assert name(mesh[1]) in ("models/weapons2/spas12/gun", "models/weapons2/spas12/hands")
+    if name(mesh[1]).endswith("/gun"):
+        gun_vertices.extend(range(mesh[2], mesh[2] + mesh[3]))
     clockwise = 0
     for tri in range(mesh[4], mesh[4] + mesh[5]):
         ids = struct.unpack_from("<3I", data, h[11] + 12*tri)
@@ -48,9 +56,13 @@ for i in range(h[5]):
     assert clockwise / mesh[5] > .98, f"Inside-out surface: {name(mesh[0])}"
 
 clips = {}
+tracks = False
 for line in (MODEL / "view.cfg").read_text().splitlines():
     fields = line.split("//", 1)[0].split()
-    if fields:
+    if fields == ["tracks"]:
+        # One word, not a clip: the rotations are continuous tracks (below).
+        tracks = True
+    elif fields:
         clip, first, count, fps, loop = fields
         clips[clip] = (int(first), int(count), float(fps), int(loop))
 for i in range(h[17]):
@@ -157,6 +169,21 @@ def grips(frame):
 
 idle_grips = grips(idle)
 
+
+def dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+def apart(a, b):
+    """The largest difference between two frames as poses: q and -q are one rotation."""
+    worst = 0
+    for aa, bb in zip(a, b):
+        side = 1 if dot(aa[3:7], bb[3:7]) >= 0 else -1
+        worst = max(worst, max(abs(x - (y*side if 3 <= k < 7 else y))
+                               for k, (x, y) in enumerate(zip(aa, bb))))
+    return worst
+
+
 # The synthetic holster preserves the draw's endpoints but should visibly
 # depart from ready during a quick cancellation. Compare actual shipped
 # positions against the old straight reversed-draw samples; checking only
@@ -164,8 +191,99 @@ idle_grips = grips(idle)
 draw = clip_frames("raise", 0)
 drop = clip_frames("drop", 0)
 assert len(drop) == len(draw)
-assert difference(drop[0], draw[-1]) < .0001
-assert difference(drop[-1], draw[0]) < .0001
+# The draw is authored from idle's hold (draw.json) and ends in it; the first
+# deployment is that same pullout (first_raise.json), key for key.
+assert apart(draw[-1], idle) < .0001, "The draw does not end in idle's hold"
+deploy = clip_frames("first_raise", 0)
+assert len(deploy) == len(draw) and all(difference(a, b) == 0 for a, b in zip(deploy, draw))
+assert apart(drop[0], draw[-1]) < .0001
+assert apart(drop[-1], draw[0]) < .0001
+
+# view.cfg says `tracks`: cgame's MW2 mix adds these rotations as they are
+# stored, so the side of the half turn a key is stored on is part of the clip
+# (dev/MW2_VIEWMODEL_ANIM.md). Every key is on the side of the one before it,
+# and every clip starts within half a turn of its joint's zero: where idle's
+# first frame holds the joint, except the gun's own joint, whose zero is
+# gun.json's (idle's hold turned `zero` degrees about `axis`).
+gun = json.loads((SOURCE / "gun.json").read_text())
+gun_joint = joint_ids[gun["joint"]]
+assert tracks and gun_joint == 0 and poses[gun_joint][0] < 0
+half_zero = math.radians(gun["zero"])/2
+zero = [c[3:7] for c in idle]
+zero[gun_joint] = qmul((*[v*math.sin(half_zero) for v in gun["axis"]], math.cos(half_zero)),
+                       idle[gun_joint][3:7])
+far = set()
+for label, (first, count, _, _) in clips.items():
+    for i in range(len(poses)):
+        keys = [f[i][3:7] for f in frames[first:first+count]]
+        assert all(dot(a, b) > 0 for a, b in zip(keys, keys[1:])), f"{label}: a rotation track changes sides"
+        assert dot(keys[0], zero[i]) > 0, f"{label}: starts over half a turn from its joint's zero"
+        if dot(keys[0], idle[i][3:7]) < 0:
+            far.add((label, i))
+# The pullout brings the gun up canted far enough the other way that its track
+# starts, and so ends, on the far side of idle's. No other clip does, and no
+# joint but the gun's own: what a forced idle takes the long way round is the
+# gun alone, out of a draw alone.
+assert far == {("raise", gun_joint), ("first_raise", gun_joint)}, sorted(far)
+assert dot(draw[-1][gun_joint][3:7], idle[gun_joint][3:7]) < 0
+
+
+def matrix(q):
+    x, y, z, w = q
+    return ((1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)),
+            (2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)),
+            (2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)))
+
+
+def placed(channels):
+    """Every joint's place in the model (position, rotation). All scales are 1."""
+    world = []
+    for pose, c in zip(poses, channels):
+        assert all(abs(v-1) < .0001 for v in c[7:10])
+        length = math.sqrt(dot(c[3:7], c[3:7]))
+        q = tuple(v/length for v in c[3:7])
+        if pose[0] < 0:
+            world.append((tuple(c[:3]), q))
+        else:
+            p, parent = world[pose[0]]
+            world.append((tuple(a+b for a, b in zip(p, rotated(parent, c[:3]))), qmul(parent, q)))
+    return world
+
+
+bind = placed([struct.unpack_from("<10f", data, h[14]+48*i+8) for i in range(h[13])])
+
+# The owner's rule: the SPAS never leaves the screen completely. Every frame
+# of the pullout and of the holster keeps some of the gun inside the narrowest
+# view the game draws: cg_fov 65 (CG_ClampFov's least) at 4:3, where
+# tan(fovY/2) = 0.75 tan(fov/2) (CG_ProjectFov) and a wider screen only adds
+# width, in front of the near plane (r_znear 4). The model's coordinates are
+# the view's: +X forward from the eye, +Y left, +Z up (cg_gunX/Y/Z are 0).
+VIEW_SIDE = math.tan(math.radians(65)/2)
+VIEW_UP = .75*VIEW_SIDE
+VIEW_NEAR = 4
+
+
+def gun_in_view(channels):
+    """The share of the gun's own vertices drawn inside the view."""
+    skin = []
+    for (p, q), (bp, bq) in zip(placed(channels), bind):
+        m = matrix(qmul(q, inverse(bq)))
+        skin.append((m, tuple(p[k]-dot(m[k], bp) for k in range(3))))
+    seen = 0
+    for v in gun_vertices:
+        at = [0, 0, 0]
+        for joint, weight in zip(arrays[4][v], arrays[5][v]):
+            if weight:
+                m, t = skin[joint]
+                for k in range(3):
+                    at[k] += (dot(m[k], arrays[0][v])+t[k])*weight/255
+        seen += at[0] > VIEW_NEAR and abs(at[1]) < at[0]*VIEW_SIDE and abs(at[2]) < at[0]*VIEW_UP
+    return seen/len(gun_vertices)
+
+
+least_in_view = min(gun_in_view(frame) for frame in draw+drop)
+assert least_in_view > 0, "The SPAS leaves the screen during its pullout or holster"
+assert gun_in_view(idle) > .5
 
 
 def sample_position(clip, fraction, bone):
@@ -203,4 +321,5 @@ for frame in entry+carry+leave:
             after = math.dist(frame[a][:3], frame[b][:3])
             assert abs(before-after) < .005, "Sprint separates gun and hands"
 
-print(f"PASS: {tested} SPAS triangles; clip metadata, holster departure, sprint entry/loop/exit and grips.")
+print(f"PASS: {tested} SPAS triangles; clip metadata, tracks, pullout in view "
+      f"(least {least_in_view:.1%} of the gun), holster departure, sprint entry/loop/exit and grips.")

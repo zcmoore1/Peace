@@ -22,3 +22,12 @@ ${CC:-cc} -std=c99 -O0 -g -ffunction-sections -fdata-sections ${BULLETS_TEST_FLA
  code/game/bg_pmove.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c \
  code/qcommon/q_math.c code/qcommon/q_shared.c -Wl,--gc-sections -Wl,--wrap=G_Damage -lm -o out/tests/bullets-test
 out/tests/bullets-test
+# MW2's knife hit through the real server (ClientThink, FireWeapon, G_Damage):
+# MeleeTrace's nine rays against the boxes and the hit volumes, MeleeHit's
+# damage. G_Damage is wrapped so the test sees every call the knife makes.
+${CC:-cc} -std=c99 -O0 -g -ffunction-sections -fdata-sections ${BULLETS_TEST_FLAGS:-} \
+ dev/tests/knife_server_test.c code/game/g_active.c code/game/g_combat.c code/game/g_weapon.c \
+ code/game/g_missile.c code/game/g_client.c code/game/g_utils.c code/game/g_items.c code/game/g_insertion.c \
+ code/game/g_cmds.c code/game/bg_pmove.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c \
+ code/qcommon/q_math.c code/qcommon/q_shared.c -Wl,--gc-sections -Wl,--wrap=G_Damage -lm -o out/tests/knife-server-test
+out/tests/knife-server-test

@@ -427,6 +427,7 @@ typedef struct weaponInfo_s {
 
 	qhandle_t		handsModel;			// MD3 parent; quick-action hands also draw their mesh
 	qhandle_t		weaponModel;
+	qhandle_t       knifeModel[3];     // G19 with knife alone, with selector in semi, or in auto
 	qhandle_t		selectorModel[2];  // fitted semi/auto resting poses, same skeleton and clips
 	qhandle_t		viewModel;			// optional IQM with the arms and the gun in one skeleton; when
 										// set it IS the first-person view, drawn instead of hands+gun
@@ -1486,6 +1487,31 @@ qboolean CG_Killcam_Active( void );
 void     CG_Killcam_Transition( const snapshot_t *previous, const snapshot_t *next );
 void     CG_Killcam_Draw( void );
 
+// cg_automelee.c -- MW2's auto melee: the lunge's target and the view pull,
+// cgame's answer to the command builder (CG_AUTO_MELEE, trap_SetAutoMelee).
+// Its cheat cvars' defaults are MW2's dvars' (0x43FB6C-0x43FC83, 0x492D2A,
+// 0x4B4D9F): the search's range, the pull's rate (aim_automelee_lerp, per
+// second), the region in virtual screen units, Commando's range and the
+// radius of a player's target box.
+#define	AIM_AUTOMELEE_RANGE			128
+#define	AIM_AUTOMELEE_LERP			40
+#define	AIM_AUTOMELEE_REGION_WIDTH	320
+#define	AIM_AUTOMELEE_REGION_HEIGHT	240
+#define	PERK_EXTENDED_MELEE_RANGE	176
+#define	AIM_TARGET_SENTIENT_RADIUS	10
+extern	vmCvar_t	aim_automelee_enabled;
+extern	vmCvar_t	aim_automelee_range;
+extern	vmCvar_t	aim_automelee_lerp;
+extern	vmCvar_t	aim_automelee_region_width;
+extern	vmCvar_t	aim_automelee_region_height;
+extern	vmCvar_t	perk_extendedMeleeRange;
+extern	vmCvar_t	aim_target_sentient_radius;
+void     CG_AutoMeleeReset( void );
+void     CG_AutoMeleeInit( void );
+void     CG_AutoMeleeView( const vec3_t eye, const vec3_t angles );
+void     CG_AutoMeleeFrame( void );
+void     CG_AutoMelee( int buttons, int frameMsec );
+
 // cg_kick.c -- MW2's view kick: the kick only, never ammo or weapon state
 extern unsigned int cg_kickSeed;
 void     CG_KickFire( void );
@@ -1808,6 +1834,12 @@ void		trap_SetUserCmdValue( int stateValue, float sensitivityScale, float aimFra
 // by value, so a QVM pushes the same three words the native wrapper passes
 // and the engine reads them as VMF(1..3); a vec3_t would arrive as a pointer.
 void		trap_SetUserCmdKickAngles( float pitch, float yaw, float roll );
+// MW2's auto melee (cg_automelee.c): cgame's answer to the command builder's
+// CG_AUTO_MELEE, the one thing besides the kick it writes into a command. The
+// pull is added into cl.viewangles; the lunge's yaw (a 16-bit angle) and
+// distance go into the command; pulling is MW2's UPDATING, which zeroes the
+// pad's look. Scalars only, as the kick's.
+void		trap_SetAutoMelee( float pitchDelta, float yawDelta, int chargeYaw, int chargeDist, int pulling );
 
 // aids for VM testing
 void		testPrintInt( char *string, int i );

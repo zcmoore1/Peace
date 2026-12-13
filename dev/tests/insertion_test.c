@@ -239,10 +239,12 @@ static void TestPlant(void) {
   NEAR(ti->r.currentOrigin[2],1) && VectorCompare(ti->s.pos.trBase,ti->r.currentOrigin));
  CHECK(VectorCompare(ti->pos1,cl[0].ps.origin));	/* playerSpawnPos: the spot itself */
  CHECK(NEAR(ti->s.angles[YAW],30) && ti->s.angles[PITCH]==0 && ti->s.angles[ROLL]==0 && ti->s.apos.trType==TR_STATIONARY);
- CHECK(ti->r.contents==CONTENTS_CORPSE && ti->takedamage && ti->r.linked && ti->r.ownerNum==ENTITYNUM_NONE);
+ /* MW2's script model's contents (clipshot): never a corpse */
+ CHECK(ti->r.contents==CONTENTS_CLIPSHOT && ti->takedamage && ti->r.linked && ti->r.ownerNum==ENTITYNUM_NONE);
  CHECK(ti->s.clientNum==0 && ti->s.generic1==TEAM_FREE && G_InsertionOwner(ti)==&g_entities[0] && ti->timestamp==level.time);
- /* shootable, but never in a player's way (the owner stepped aside) */
- CHECK(ti->r.contents&MASK_SHOT); CHECK(!(ti->r.contents&MASK_PLAYERSOLID));
+ /* shootable and knifeable, but never in a player's way (the owner stepped aside) */
+ CHECK(ti->r.contents&MASK_SHOT); CHECK(ti->r.contents&MASK_MELEE); CHECK(!(ti->r.contents&MASK_PLAYERSOLID));
+ CHECK(!(ti->r.contents&(MASK_DEADSOLID|CONTENTS_CORPSE)));
  Stand(0,100,200,24);
  VectorSet(at,60,50,24); VectorSet(end,140,50,24);
  trap_Trace(&tr,at,g_entities[1].r.mins,g_entities[1].r.maxs,end,1,MASK_PLAYERSOLID); CHECK(tr.fraction==1);

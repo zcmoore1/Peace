@@ -1,0 +1,6 @@
+{
+  "description": "The gun's own joint and its zero: where that joint rests in its rig, given as idle's hold turned `zero` degrees about `axis` (model space: +X forward, +Y left, +Z up). Each clip's first key is stored within half a turn of its joint's zero (dev/tools/build_spas_sprint.py, tracks), so a clip whose first frame has the gun canted more than 180 - zero degrees the other way about that axis starts on the far side of idle. Animation data only.",
+  "joint": "Base",
+  "axis": [1.0, 0.0, 0.0],
+  "zero": 140.0
+}

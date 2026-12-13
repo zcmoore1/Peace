@@ -14,6 +14,10 @@ out/tests/semtex-test
 # the real Pmove at 8, 16 and 33ms commands, and replayed from the real codec.
 ${CC:-cc} $flags dev/tests/move_order_test.c $game code/qcommon/msg.c code/qcommon/huffman.c $common -Wl,--gc-sections -lm -o out/tests/move-order-test
 out/tests/move-order-test
+# MW2's knife lunge through the real Pmove on the stance suite's brush world, against
+# MW2's arithmetic, at 8, 16 and 33ms commands, chopped and fixed, and replayed from the codec.
+${CC:-cc} $flags dev/tests/knife_lunge_test.c $game code/qcommon/msg.c code/qcommon/huffman.c $common -Wl,--gc-sections -lm -o out/tests/knife-lunge-test
+out/tests/knife-lunge-test
 # Projectile boundary harness is basegame; both complete modules also build in CI.
 ${CC:-cc} $flags -UMISSIONPACK dev/tests/semtex_missile_test.c code/game/bg_misc.c code/game/bg_loadout.c $common -Wl,--gc-sections -lm -o out/tests/semtex-missile-test
 out/tests/semtex-missile-test

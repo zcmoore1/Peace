@@ -1,0 +1,10 @@
+{
+  "description": "Original pullout: the gun and both hands, as idle holds them, come up from below the view. +X forward, +Y left, +Z up, angles in degrees. The rig starts lowered by offset and turned about pivot: rolled about the barrel, then pitched, then yawed. Each part goes from its `from` to rest over its span, two shares of the clip; ease out leaves at full speed and settles, inout eases both ends. The holster is this clip backwards. Animation only: no gameplay time is in it.",
+  "frames": 26,
+  "pivot": [9.0, -2.7, -4.5],
+  "offset": {"from": [0.0, -3.0, -15.0], "span": [0.0, 0.6], "ease": "out"},
+  "pitch": {"from": -75.0, "span": [0.1, 0.5], "ease": "inout"},
+  "yaw": {"from": 15.0, "span": [0.0, 0.5], "ease": "out"},
+  "roll": {"from": -65.0, "span": [0.55, 0.97], "ease": "inout"},
+  "stowed": {"joints": {"Shell": 1, "Holder": 1}, "from": [-24.0, 0.0, 0.0], "span": [0.0, 1.0], "ease": "inout"}
+}

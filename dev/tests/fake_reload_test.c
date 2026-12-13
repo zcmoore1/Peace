@@ -124,6 +124,7 @@ typedef struct {
 	int cancelHold;						/* the Semtex cancel's lethal button, kept down this long after its Y (0: 100ms) */
 	int lethal;							/* the class's lethal equipment (0: the action's) */
 	int lethalAt, lethalLen;			/* the lethal button pressed */
+	int lungeDist, lungeYaw16;			/* the auto melee's answer on a knife press: MW2's lunge (0: none) */
 } script_t;
 typedef struct {
 	int anchor;							/* client time the gun was seen back */
@@ -143,6 +144,10 @@ typedef struct {
 	int pictureSprintedAlone;			/* the picture ran alone sprinting, prediction not */
 	int pictureKeptFromPrediction;		/* the picture ran alone while prediction was not at rest */
 	int pictureForgedButtons;			/* the picture's run recorded buttons other than prediction's */
+	int pictureLunged;					/* the picture ran alone with a lunge prediction never had */
+	int predHadLunge;					/* prediction lunged since the gun last rested */
+	float predShift, svShift;			/* the furthest prediction and the server took the player from the start */
+	int originConverged;				/* prediction's origin and velocity are the server's at the end */
 } outcome_t;
 
 static script_t S;
@@ -196,9 +201,10 @@ static int otherPartial;				/* the slot-1 gun's magazine is not full (the skree)
  * gun's action closed, its magazine), and the client's frame that built it
  * (prediction, the picture, and the time of the last command its base had
  * run). */
-typedef struct { int ran, weapon, state, closed, ammo, took; } svCmd_t;
+typedef struct { int ran, weapon, state, closed, ammo, took; vec3_t origin, velocity; } svCmd_t;
 typedef struct {
 	int predWeapon, predState, predTime, picWeapon, picState, detached, baseTime;
+	vec3_t predOrigin, predVelocity;	/* prediction after this command, in the frame that made it */
 	int moveDrop, moveDraw, moveReturn;	/* the move layer drawn: the drop clip, a draw clip, easing home */
 	float moveTime, moveWeight, dropLength;	/* where in its clip, how much of the picture; the drop clip's length */
 } clFrame_t;
@@ -262,6 +268,11 @@ static void RunOnServer(int index) {
 		svAt[index].ran = 1; svAt[index].weapon = svPs.weapon; svAt[index].state = svPs.weaponstate;
 		svAt[index].closed = ActionClosed(&svPs); svAt[index].ammo = g.ammo;
 		svAt[index].took = ( svPs.weapFlags & PWF_RELOAD_TOOK_DELAY ) != 0;
+		VectorCopy(svPs.origin, svAt[index].origin); VectorCopy(svPs.velocity, svAt[index].velocity);
+	}
+	{	/* how far the server ever took the player from where it started */
+		float shift = sqrtf(svPs.origin[0] * svPs.origin[0] + svPs.origin[1] * svPs.origin[1]);
+		if (shift > O.svShift) O.svShift = shift;
 	}
 	if (curNow >= recordFrom) {	/* every command, so a one-command shot is seen */
 		if (svPs.weapon == GUN && svPs.ammo[GUN] < rounds) {	/* a round left the magazine */
@@ -345,7 +356,8 @@ static void Record(const playerState_t *pic, int clip) {
 	if (clPred.weaponstate == WEAPON_RELOADING && !O.predReload) { O.predReload = 1; O.predReloadCmd = clPred.commandTime - clPred.weaponAnimTime; }
 	if (clPred.weapon == GUN && clPred.weaponstate == WEAPON_FIRING && !O.predShot) { O.predShot = 1; O.predShotCmd = clPred.commandTime - clPred.weaponAnimTime; }
 	/* The picture never shows a reload or a knife that prediction never had. */
-	if (GunAtRest(&clPred) && GunAtRest(pic)) O.predHadReload = O.predHadKnife = 0;
+	if (GunAtRest(&clPred) && GunAtRest(pic)) O.predHadReload = O.predHadKnife = O.predHadLunge = 0;
+	if (clPred.meleeChargeDist) O.predHadLunge = 1;
 	if (clPred.weapon == GUN && clPred.weaponstate == WEAPON_RELOADING) O.predHadReload = 1;
 	if (clPred.weaponstate == WEAPON_RELOADING && (clPred.pm_flags & PMF_ADS)) O.predAdsWhileReloading = 1;
 	if (clPred.weapon == WP_KNIFE || (clPred.weaponAction & (WA_TYPE_MASK | WA_FIRED)) == WA_MELEE) O.predHadKnife = 1;
@@ -381,6 +393,10 @@ static void Record(const playerState_t *pic, int clip) {
 		/* Its own run withholds presses, never the buttons: it has run your
 		 * commands, so its record of them is prediction's. */
 		if ((pic->weaponAction & records) != (clPred.weaponAction & records)) O.pictureForgedButtons = 1;
+		/* It never lunges by itself: it withholds the knife's press, so never
+		 * takes a lunge from it; it only finishes a knife it showed, lunge and
+		 * all, from prediction (its position is never drawn). */
+		if (pic->meleeChargeDist && !O.predHadLunge) O.pictureLunged = 1;
 	}
 	pictureDetached = detached;
 }
@@ -421,6 +437,13 @@ static int ClientFrame(int now) {
 	memset(c, 0, sizeof(*c));
 	c->serverTime = clServerTime ? clServerTime : clSnapTime;
 	c->buttons = Buttons(now); c->weapon = BG_SLOT_COMMAND + SLOT_PRIMARY;
+	/* The auto melee answers the knife press under test with the lunge (MW2's
+	 * AimAssist_ApplyAutoMelee: the press's command only, 0 after; the quick
+	 * action before the gun is back is never given one). */
+	if ((c->buttons & BUTTON_MELEE) && !(numCmds > 1 && (cmds[numCmds - 2].buttons & BUTTON_MELEE)) &&
+		base != NONE && now - base >= S.knifeAt && now - base < S.knifeAt + S.knifeLen) {
+		c->meleeChargeDist = (byte)S.lungeDist; c->meleeChargeYaw = S.lungeYaw16;
+	}
 	if (base != NONE && S.forwardAt != NONE && now - base >= S.forwardAt) c->forwardmove = 127;
 	/* Y's selection is first seen on the command after the frame it was pressed on */
 	if (base != NONE && S.swapAt != NONE && now - base > S.swapAt)
@@ -446,6 +469,11 @@ static int ClientFrame(int now) {
 	}
 	pic = CG_WeapPicture_State(&clPred);
 	copy = *pic; clip = FakeReloadPicture(&copy, now, CL_FRAME);
+	VectorCopy(clPred.origin, clAt[numCmds - 1].predOrigin); VectorCopy(clPred.velocity, clAt[numCmds - 1].predVelocity);
+	if (base != NONE) {	/* how far prediction ever took the player from where it started */
+		float shift = sqrtf(clPred.origin[0] * clPred.origin[0] + clPred.origin[1] * clPred.origin[1]);
+		if (shift > O.predShift) O.predShift = shift;
+	}
 	if (base != NONE ? now >= recordFrom : O.anchor != NONE) Record(pic, clip);
 	clAt[numCmds - 1].predWeapon = clPred.weapon; clAt[numCmds - 1].predState = clPred.weaponstate;
 	clAt[numCmds - 1].picWeapon = pic->weapon; clAt[numCmds - 1].picState = pic->weaponstate;
@@ -596,6 +624,8 @@ static void Run1(int rtt, const script_t *sc, int at) {
 	CHECK(O.anchor != NONE);
 	CHECK(!O.unpredictedPic);
 	CHECK(!O.pictureSprintedAlone && !O.pictureKeptFromPrediction && !O.pictureForgedButtons);
+	CHECK(!O.pictureLunged);
+	O.originConverged = VectorCompare(clPred.origin, svPs.origin) && VectorCompare(clPred.velocity, svPs.velocity);
 	O.converged = clPred.weapon == svPs.weapon && clPred.weaponstate == svPs.weaponstate &&
 		clPred.ammo[GUN] == svPs.ammo[GUN] && CG_WeapPicture_State(&clPred) == &clPred;
 }
@@ -879,6 +909,8 @@ static void FakeBulletTable(void) {
  * Aiming is held throughout, as the scope must already be in on the server. */
 static void WildScopes(void) {
 	int a, r, t, e;
+	float lungeMost[4] = { 0, 0, 0, 0 };
+	int lungeRuns[4] = { 0, 0, 0, 0 }, lungeMoved[4] = { 0, 0, 0, 0 };
 	for (a = 0; a < ACT_NONE; a++) for (r = 0; r < 4; r++) {
 		int lastKnife = NONE, firstKnife = NONE, fakeTaps = 0;
 		for (t = -400; t <= -48; t += 8) {
@@ -898,6 +930,21 @@ static void WildScopes(void) {
 					CHECK(!O.svReload);
 					if (lastKnife == NONE || e > lastKnife) lastKnife = e;
 					if (firstKnife == NONE || e < firstKnife) firstKnife = e;
+					/* The owner's fake lunge: the same knife with a lunge stored
+					 * (the auto melee's answer, 255 toward a far target). The
+					 * client, not aiming, predicts the knife and lunges for as
+					 * long as its prediction keeps the knife; the server,
+					 * scoped, refuses it and never moves; prediction is
+					 * corrected back to where the server is. */
+					if (a == ACT_KNIFE || e % 40 == 0) {
+						script_t l = s;
+						l.lungeDist = BG_MELEE_CHARGE_DIST_MAX; l.lungeYaw16 = 0x1234;
+						Run(rtts[r], &l, anchorAt[a][r]);
+						CHECK(!O.svKnife && O.svShift == 0 && O.originConverged);
+						CHECK(O.predShift <= BG_MELEE_CHARGE_DIST_MAX + BG_MELEE_CHARGE_DIST_MAX / 2);
+						if (O.predShift > lungeMost[r]) lungeMost[r] = O.predShift;
+						lungeRuns[r]++; lungeMoved[r] += O.predShift > 0;
+					}
 				} else {
 					/* refused on both sides: the reload you saw plays out in full */
 					CHECK(!O.knifePicMs && O.reloadPicMs == shown);
@@ -914,11 +961,48 @@ static void WildScopes(void) {
 		else printf("  M300 wild scope after %-13s RTT %3d: a knife up to %3dms after the gun is back\n",
 			actName[a], rtts[r], lastKnife);
 	}
+	for (r = 0; r < 4; r++) {
+		CHECK(lungeRuns[r] > 0 || (rtts[r] == 0 && SV_FRAME < 50));
+		CHECK(rtts[r] < 100 || lungeMoved[r] > 0);	/* on a bad connection the client moves */
+		printf("  M300 fake lunge (a stored %d) RTT %3d: the client moved in %3d of %3d runs, up to %5.1f units, "
+			"and was corrected back\n", BG_MELEE_CHARGE_DIST_MAX, rtts[r], lungeMoved[r], lungeRuns[r], lungeMost[r]);
+	}
 	/* Without the fake reload, a knife while scoped is nothing, on both sides. */
 	for (a = 0; a < ACT_NONE; a++) for (r = 0; r < 4; r++) for (e = 16; e <= 400; e += 8) {
 		script_t s = Script(a, X);
 		s.adsAt = -400; s.knifeAt = e; s.knifeLen = TAP; Run(rtts[r], &s, anchorAt[a][r]);
 		CHECK(O.converged && !O.svKnife && !O.knifePicMs && !O.detachedMs);
+	}
+}
+
+/* MW2's lunge through prediction: the knife pressed with the gun at rest and
+ * the auto melee's answer in its command (a plain knife's lunge, a charge, the
+ * most a lunge can be), at 0, 50 and 100ms of ping, each knife time over a
+ * snapshot interval. The server lunges, and prediction predicts every command
+ * exactly as the server runs it: the position and velocity after each command
+ * as the frame that made it predicted them, from whatever snapshot it had.
+ * The picture never lunges by itself (Record). */
+static void Lunges(void) {
+	static const int dists[] = { BG_MELEE_RANGE - 4, 98, BG_MELEE_CHARGE_DIST_MAX };
+	int r, d, e, i;
+	for (r = 0; r < 3; r++) for (d = 0; d < 3; d++) {
+		int runs = 0, compared = 0;
+		for (e = 200; e < 200 + SnapInterval(rtts[r]); e += CL_FRAME) {
+			script_t s = Script(ACT_NONE, X);
+			s.knifeAt = e; s.knifeLen = TAP; s.lungeDist = dists[d]; s.lungeYaw16 = 0x2000;
+			Run(rtts[r], &s, anchorAt[ACT_NONE][r]);
+			CHECK(O.svKnife && O.converged && O.originConverged);
+			CHECK(O.svShift >= dists[d] - 0.5f && O.svShift <= dists[d] + dists[d] / 2.0f);
+			for (i = 0; i < numCmds; i++) {
+				if (!svAt[i].ran) continue;
+				CHECK(VectorCompare(clAt[i].predOrigin, svAt[i].origin) && VectorCompare(clAt[i].predVelocity, svAt[i].velocity));
+				compared++;
+			}
+			runs++;
+		}
+		CHECK(runs > 0 && compared > 0);
+		printf("  lunge of %3d at RTT %3d: predicted command for command in %d runs (%d commands compared)\n",
+			dists[d], rtts[r], runs, compared);
 	}
 }
 
@@ -2832,6 +2916,7 @@ int main(void) {
 	TestCorrectionOnTheReadyCommand();
 	Windows();
 	FakeReloads(); FakeBullets(); FakeBulletWindows(); WildScopes();
+	Lunges();
 	HeldThroughWithheld();
 	Burstloads();
 	Skrees();

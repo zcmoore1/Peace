@@ -52,6 +52,21 @@ $cc dev/tests/kick_qvm_test.c dev/tests/qvm_engine.c dev/tests/kick_qvm_stubs.c 
  -Wl,--gc-sections -lm -o out/tests/kick-qvm-test
 out/tests/kick-qvm-test $q/kick.qvm
 
+# MW2's auto melee across the same boundary: the real cg_automelee.c in a
+# q3lcc-built QVM answers the client's CG_AUTO_MELEE through the real
+# cg_syscalls.asm, vm_interpreted.c and CL_CgameSystemCalls, into the real
+# CL_SetAutoMelee, scalars only.
+aasm=""
+for f in dev/tests/automelee_qvm_cgame.c code/cgame/cg_automelee.c code/qcommon/q_math.c code/qcommon/q_shared.c code/game/bg_lib.c; do
+ $t/q3lcc $lccdefs -o $q/am-$(basename "$f" .c).asm "$f"
+ aasm="$aasm $q/am-$(basename "$f" .c).asm"
+done
+$t/q3asm -o $q/automelee.qvm $aasm code/cgame/cg_syscalls.asm
+$cc dev/tests/automelee_qvm_test.c dev/tests/qvm_engine.c dev/tests/kick_qvm_stubs.c code/qcommon/q_math.c code/qcommon/q_shared.c $client \
+ $q/vm.o $q/vm_interpreted.o $q/vm_ptr.o out/tests/kick-cl-input.o out/tests/kick-cl-cgame.o \
+ -Wl,--gc-sections -lm -o out/tests/automelee-qvm-test
+out/tests/automelee-qvm-test $q/automelee.qvm
+
 # The viewmodel's skeletal pose across the same QVM boundary: the real
 # cg_anim.c, built as a shipped cgame.qvm builds it (Q3_VM), hands its
 # cg.weaponPose to the engine through the real cg_syscalls.asm,

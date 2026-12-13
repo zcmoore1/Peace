@@ -32,7 +32,7 @@ $cc -c code/client/cl_input.c $client -o $o/cl-input.o
 $cc -c code/client/cl_cgame.c $client -o $o/cl-cgame.o
 $cc dev/tests/silent_shot_test.c dev/tests/silent_shot_engine.c dev/tests/silent_shot_client.c dev/tests/bullets_world.c \
  code/cgame/cg_predict.c code/cgame/cg_playerstate.c code/cgame/cg_event.c code/cgame/cg_weapons.c \
- code/cgame/cg_kick.c code/cgame/cg_killcam.c code/client/cl_timedelta.c \
+ code/cgame/cg_kick.c code/cgame/cg_automelee.c code/cgame/cg_killcam.c code/client/cl_timedelta.c \
  code/qcommon/msg.c code/qcommon/huffman.c \
  code/game/bg_pmove.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c \
  code/qcommon/q_math.c code/qcommon/q_shared.c \

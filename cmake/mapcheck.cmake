@@ -20,7 +20,9 @@
 
 include_guard(GLOBAL)
 
-if(NOT BUILD_MAPCHECK OR EMSCRIPTEN)
+# Only beside a game: a build of the game modules alone (no client and no
+# server, as a CI job that checks the QVMs) leaves it out too.
+if(NOT BUILD_MAPCHECK OR EMSCRIPTEN OR NOT (BUILD_CLIENT OR BUILD_SERVER))
     return()
 endif()
 

@@ -1669,20 +1669,28 @@ def cmd_radiant(args):
                            "%s is not one" % mp)
         cmd.append(str(mp))
     note("starting %s" % " ".join('"%s"' % c if " " in c else c for c in cmd))
-    kw = {"cwd": str(layout["app"])}
+    # what Radiant prints goes to a file, not over the tool's own lines
+    log_path = STAGE / "radiant.log"
+    kw = {"cwd": str(layout["app"]), "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
     if WINDOWS:
         kw["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x8)
     else:
         kw["start_new_session"] = True
-    p = subprocess.Popen(cmd, **kw)
+    with open(str(log_path), "wb") as log:
+        p = subprocess.Popen(cmd, stdout=log, **kw)
     try:
         code = p.wait(3)
     except subprocess.TimeoutExpired:
         note("Radiant is running (pid %d); its Build menu has Peace's entries" % p.pid)
         return 0
-    raise EnvError("Radiant stopped at once (exit %d): read its output above%s" % (
-        code, "" if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        else " (no DISPLAY: run it from your desktop session)"))
+    try:
+        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]:
+            say("  | " + line)
+    except OSError:
+        pass
+    raise EnvError("Radiant stopped at once (exit %d): its last lines are above, all of them in %s%s" % (
+        code, shown(log_path), "" if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        else " (no screen here: open it from your desktop)"))
 
 
 # ---------------------------------------------------------------------------

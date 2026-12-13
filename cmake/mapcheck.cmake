@@ -85,6 +85,8 @@ foreach(MAPCHECK_VAR STYLE FLAGS LINK SOURCES INPUTS)
 endforeach()
 mapcheck_quote(MAPCHECK_VALUE "${CMAKE_C_COMPILER}")
 string(APPEND MAPCHECK_PARAMS_TEXT "set(MAPCHECK_COMPILER ${MAPCHECK_VALUE})\n")
+mapcheck_quote(MAPCHECK_VALUE "${CMAKE_SOURCE_DIR}")
+string(APPEND MAPCHECK_PARAMS_TEXT "set(MAPCHECK_ROOT ${MAPCHECK_VALUE})\n")
 file(CONFIGURE OUTPUT ${MAPCHECK_DIR}/params.cmake CONTENT "${MAPCHECK_PARAMS_TEXT}" @ONLY)
 
 # The build learns the inputs from the depfile the script writes, so one that

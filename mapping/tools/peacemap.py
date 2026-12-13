@@ -1669,20 +1669,28 @@ def cmd_radiant(args):
                            "%s is not one" % mp)
         cmd.append(str(mp))
     note("starting %s" % " ".join('"%s"' % c if " " in c else c for c in cmd))
-    kw = {"cwd": str(layout["app"])}
+    # what Radiant prints goes to a file, not over the tool's own lines
+    log_path = STAGE / "radiant.log"
+    kw = {"cwd": str(layout["app"]), "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
     if WINDOWS:
         kw["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x8)
     else:
         kw["start_new_session"] = True
-    p = subprocess.Popen(cmd, **kw)
+    with open(str(log_path), "wb") as log:
+        p = subprocess.Popen(cmd, stdout=log, **kw)
     try:
         code = p.wait(3)
     except subprocess.TimeoutExpired:
         note("Radiant is running (pid %d); its Build menu has Peace's entries" % p.pid)
         return 0
-    raise EnvError("Radiant stopped at once (exit %d): read its output above%s" % (
-        code, "" if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        else " (no DISPLAY: run it from your desktop session)"))
+    try:
+        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]:
+            say("  | " + line)
+    except OSError:
+        pass
+    raise EnvError("Radiant stopped at once (exit %d): its last lines are above, all of them in %s%s" % (
+        code, shown(log_path), "" if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        else " (no screen here: open it from your desktop)"))
 
 
 # ---------------------------------------------------------------------------
@@ -4820,13 +4828,14 @@ def scan_log(lines, name, gt, dedicated):
     return problems
 
 
-def test_setup(args):
+def test_setup(args, report=True):
     """What test needs besides the map, checked before anything runs (so
     playtest finds a setup problem before it compiles): the game folder with
     the binary and its modules, the homepath and, for the client, a display
-    and a player model. Returns (game, binary, homepath, homepath explicit)."""
+    and a player model. Returns (game, binary, homepath, homepath explicit).
+    report: say which game folder was found when none is configured."""
     want = "ioq3ded" if args.dedicated else "ioquake3"
-    game, gsource = resolve_game(binary=want)
+    game, gsource = resolve_game(binary=want, report=report)
     binary = game / (want + EXE)
     if not binary.is_file():
         others = [str(c) for c in game_candidates(want) if not same_folder(c, game)]
@@ -5020,6 +5029,8 @@ def cmd_install(args):
     for s, d in copies:
         d.parent.mkdir(parents=True, exist_ok=True)
         if s.resolve() != d.resolve():
+            if d.is_file() and not same_file_bytes(s, d):
+                note("%s is being replaced: the old one is kept as %s" % (d, backup_copy(d)))
             shutil.copy2(str(s), str(d))
         note("installed %s" % d)
     home, _, _ = resolve_homepath()
@@ -5277,6 +5288,43 @@ def windows_build_line():
             "cmake --build out\\build\\x64-Debug --clean-first" % REPO)
 
 
+def game_build_fix():
+    """One line: how to build the game the usual way."""
+    if WINDOWS:
+        return "build the game once with your usual build: " + windows_build_line()
+    return ("build the game once: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GAME_QVMS=OFF && "
+            "cmake --build build -j4")
+
+
+def no_screen():
+    return not (WINDOWS or MACOS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def play_setup(dedicated):
+    """test_setup for play, in plain words: (game, binary, home folder,
+    whether the home folder was set by hand)."""
+    want = "ioq3ded" if dedicated else "ioquake3"
+    game, _ = resolve_game(required=False, report=False, binary=want)
+    if not game or not (game / (want + EXE)).is_file():
+        raise EnvError("there is no build of the game to play in: " + game_build_fix())
+    home, _, explicit = resolve_homepath()
+    if not home:
+        raise EnvError("the game's own folder for your files (APPDATA\\Quake3 on Windows) cannot be found: "
+                       "set APPDATA, or run the game once")
+    missing = missing_modules(game, home, SERVER_MODULES if dedicated else CLIENT_MODULES)
+    if missing:
+        raise EnvError("the game in %s is missing parts (%s): %s" % (shown(game), ", ".join(missing),
+                                                                    game_build_fix()))
+    if not dedicated:
+        if no_screen():
+            raise EnvError("there is no screen for the game's window here: play from your desktop")
+        if not player_model(game, home):
+            raise EnvError("the game in %s has no player model, so it cannot show you in a map: copy your own "
+                           "Quake 3 pak0.pk3 into %s (only there, never into the repo)"
+                           % (shown(game), game / BASEGAME))
+    return game, game / (want + EXE), home, explicit
+
+
 def setup_items(get=True):
     """What the tool needs, each {id, name, ready, detail, fix}: Python with
     Tk, the editor, a game build that can show a map, and the map checker.
@@ -5321,9 +5369,7 @@ def setup_items(get=True):
              "mapping/.nrc" if get or not problem else problem)
 
     game, _ = resolve_game(required=False, report=False, binary="ioquake3")
-    build_fix = ("build the game once with your usual build: " + windows_build_line()) if WINDOWS else \
-        ("build the game once: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GAME_QVMS=OFF && "
-         "cmake --build build -j4")
+    build_fix = game_build_fix()
     if not game or not (game / ("ioquake3" + EXE)).is_file():
         item("game", "Game", False, "no build of the game found", build_fix)
     else:
@@ -5339,19 +5385,26 @@ def setup_items(get=True):
         else:
             item("game", "Game", True, "the game in %s" % shown(game))
 
-    problem = None
-    try:
-        exe = ensure_mapcheck() if get else mapcheck_exe()
-        ok = exe.is_file() and (get or not mapcheck_stale(exe))
-    except EnvError as e:
-        ok, problem, exe = False, str(e), mapcheck_exe()
-    if ok:
+    # beside the game first (the game's own build makes it), then the tool's
+    # own in out/build/mapcheck, built now when neither is up to date
+    found, fresh = find_mapcheck()
+    exe, problem = (found, None) if found and fresh else (None, None)
+    if not exe and get:
+        try:
+            exe = build_mapcheck()
+        except EnvError as e:
+            problem = str(e)
+    if exe:
         item("checker", "Checker", True, "the map checker, %s" % shown(exe))
+    elif not get:
+        item("checker", "Checker", False,
+             "the map checker is older than the game's code" if found else "the map checker is not built yet",
+             "run setup without --no-get: it builds the checker (well under a minute)")
     else:
         item("checker", "Checker", False,
-             "the map checker is not built" + (": %s" % problem if problem else ""),
-             "run setup again; it builds the checker (on Windows that needs Visual Studio with C++, which "
-             "building the game needs too)")
+             "the map checker could not be built" + ("; the older one in %s is used until it can"
+                                                     % shown(found) if found else ""),
+             problem)
     return items
 
 
@@ -5600,7 +5653,7 @@ def cmd_play(args):
     else:
         mode = args.mode or modes[0]
     dedicated = args.dedicated
-    setup = test_setup(argparse.Namespace(dedicated=dedicated))
+    setup = play_setup(dedicated)
     parts = []
     if mapfile:
         if bsp_ready(mapfile):
@@ -5625,23 +5678,52 @@ def run_game(bsp, mode, setup, dedicated, seconds, started, parts, verbose=False
     the game looks first, a temporary default.cfg for Peace-only data), with
     a training dummy: S&D on its solo practice settings, the player on the
     attackers and the dummy defending. Reports when the player is in the
-    map; the client runs until it is closed, a dedicated server for seconds."""
-    name = bsp.stem
+    map; the client runs until it is closed, a dedicated server for seconds.
+    The copies are taken away again afterwards, so they never hide the
+    version add-to-game put in the game."""
+    name = game_map_name(bsp.stem)
+    renamed = name != bsp.stem
     gt = GAMETYPES[mode]
     game, binary, home, explicit = setup
-    copies = [(bsp, home / BASEGAME / "maps" / bsp.name)]
-    arena = find_beside(bsp, "scripts", name, (".arena",))
+    copies = [(bsp, home / BASEGAME / "maps" / (name + ".bsp"))]
+    arena = None if renamed else find_beside(bsp, "scripts", name, (".arena",))
     if arena:
         copies.append((arena, home / BASEGAME / "scripts" / arena.name))
-    shot = find_beside(bsp, "levelshots", name, LEVELSHOT_EXTS)
+    shot = None if renamed else find_beside(bsp, "levelshots", name, LEVELSHOT_EXTS)
     if shot:
         copies.append((shot, home / BASEGAME / "levelshots" / shot.name))
-    if bsp.parent.resolve() == (game / BASEGAME / "maps").resolve():
+    if not renamed and bsp.parent.resolve() == (game / BASEGAME / "maps").resolve():
         copies = []
+    made = []
     for s, d in copies:
         d.parent.mkdir(parents=True, exist_ok=True)
         if s.resolve() != d.resolve():
             shutil.copy2(str(s), str(d))
+            made.append((s, d))
+    try:
+        return start_game(bsp, name, mode, gt, setup, dedicated, seconds, started, parts, verbose)
+    finally:
+        for s, d in made:
+            if same_file_bytes(s, d):
+                try:
+                    d.unlink()
+                except OSError:
+                    pass
+
+
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_\-]+$")
+
+
+def game_map_name(stem):
+    """The name the game knows a map by: its file's, unless that has spaces
+    or other characters the game's console cannot pass (Radiant's File, Save
+    as "my map"); then the tidy name map_name() makes of it."""
+    return stem if SAFE_NAME.match(stem) else (map_name(stem) or "my_map")
+
+
+def start_game(bsp, name, mode, gt, setup, dedicated, seconds, started, parts, verbose):
+    """run_game's second half: the game itself, on the copies it made."""
+    game, binary, home, explicit = setup
     basepath, tmp = game, None
     if not has_default_cfg(game, home):
         tmp = temp_basepath(game)
@@ -5822,8 +5904,12 @@ def cmd_add_to_game(args):
     mapgen, shots = generators()
     mapfile = source_of(resolve_map(args.map), "add")
     name = mapfile.stem
-    say("== final build of %s (full lighting)" % name)
-    if compile_map(mapfile, "final"):
+    if game_map_name(name) != name:
+        # the game's menu and console name a map by its file's name
+        raise EnvError("the game cannot use the name \"%s\" (it has spaces or other signs): save the map under a "
+                       "name of letters, digits and _ only, for example %s (in Radiant: File, Save as %s.map), "
+                       "then add that one" % (name, game_map_name(name), game_map_name(name)))
+    if build_quietly(mapfile, "final") is None:
         say("Not added: the map did not build (above).", 3)
         return 1
     bsp = mapfile.with_suffix(".bsp")

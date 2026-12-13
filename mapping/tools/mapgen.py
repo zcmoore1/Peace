@@ -1571,6 +1571,9 @@ def main(argv):
             # never lose an edit: the version being replaced is kept
             print("mapgen: %s was edited outside mapgen.py: your version is kept as %s"
                   % (path, backup(path)))
+        elif old is not None and not unchanged:
+            # an older mapgen's, or edited by hand with the header kept: kept too
+            print("mapgen: the version of %s being replaced is kept as %s" % (path, backup(path)))
         if not unchanged:
             # binary mode: the same bytes (LF line ends) on every platform
             path.write_bytes(data)

@@ -1640,6 +1640,7 @@ def refresh_menu_copies(layout, var):
             continue
         if xml_unescape(m.group(2)) == var:
             continue
+        backup_copy(copy)                       # the mapper's own menu: kept before it is changed
         copy.write_text(text[:m.start(2)] + wanted + text[m.end(2):], encoding="utf-8")
         note("refreshed the [peacemap] variable in your customised Build menu %s" % copy)
 
@@ -5592,7 +5593,9 @@ def cmd_balance(args):
 def cmd_window(args):
     if not WINDOW.is_file():
         say("The map tool's window is not there yet. Until it is, use the commands: peace setup, peace new "
-            "NAME, peace edit NAME, peace play NAME, peace add-to-game NAME (peace help lists them all).", 2)
+            "NAME, peace edit NAME, peace play NAME, peace add-to-game NAME (peace help lists them all). "
+            "Here is what the tool needs:", 2)
+        cmd_setup(argparse.Namespace(json=False, no_get=False))
         return 1
     return subprocess.call([sys.executable, str(WINDOW)])
 

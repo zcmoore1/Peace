@@ -1,3 +1,3 @@
 @echo off
-rem Starts NetRadiant-custom as Peace's editor (Windows): mapping\tools\peacemap.py radiant [MAP]
-python "%~dp0tools\peacemap.py" radiant %*
+rem Opens a map in Radiant, Peace's editor: the same as  peace.cmd edit [MAP]
+call "%~dp0peace.cmd" edit %*

@@ -26,9 +26,9 @@
 <tr><td>Origin</td><td>24 above the feet: an entity origin is the feet plus 24</td><td><span class="ref">bg_public.h:56</span></td></tr>
 <tr><td>Step up</td><td>18 (prone 10): make stair risers 16</td><td><span class="ref">bg_local.h:27</span></td></tr>
 <tr><td>Walkable slope</td><td>normal z at least 0.7 (about 45 degrees)</td><td><span class="ref">bg_local.h:25</span></td></tr>
-<tr><td>Jump</td><td>39 high; there is no mantle</td><td><span class="ref">bg_public.h:835</span></td></tr>
-<tr><td>Run speed</td><td>190 units per second</td><td><span class="ref">bg_public.h:839</span></td></tr>
-<tr><td>Sprint</td><td>x1.5 the run for 4 s at most, used while sprinting and refilled 1:1 while not; starting needs more than 1 s left</td><td><span class="ref">bg_public.h:827, bg_pmove.c:6314</span></td></tr>
+<tr><td>Jump</td><td>39 high; there is no mantle</td><td><span class="ref">bg_public.h:867</span></td></tr>
+<tr><td>Run speed</td><td>190 units per second</td><td><span class="ref">bg_public.h:871</span></td></tr>
+<tr><td>Sprint</td><td>x1.5 the run for 4 s at most, used while sprinting and refilled 1:1 while not; starting needs more than 1 s left</td><td><span class="ref">bg_public.h:859, bg_pmove.c:6528</span></td></tr>
 </table>
 <h2>Search and Destroy</h2>
 <ul>
@@ -37,12 +37,12 @@
 <li><b>Starts.</b> Attackers always start at <code>team_CTF_redplayer</code>, defenders at <code>team_CTF_blueplayer</code>, also after the sides swap. Give each side at least 4, and at least as many as players; at most 32 are used. Put the sites on the defenders' (blue) half. <span class="ref">g_snd.c:259, g_team.c:967</span></li>
 <li><b>Other spawns.</b> Add a few <code>info_player_deathmatch</code> so the map loads in FFA and TDM (without any, those modes stop with <i>Couldn't find a spawn point</i>), and one <code>info_player_intermission</code>, where spectators start. <span class="ref">g_client.c:244</span></li>
 <li><b>Spawn boxes.</b> Every spawn box is the standing player, 30 x 30 x 70; set it on the floor. The player appears 9 above the origin and is put down onto the floor within 32. <span class="ref">g_client.c:1261</span></li>
-<li><b>Rounds.</b> A new round clears missiles, dropped items and corpses but not movers or anything a map changes: keep doors, plats and other movers out of S&amp;D maps. <span class="ref">dev/SEARCH_AND_DESTROY.md:181</span></li>
+<li><b>Rounds.</b> A new round clears missiles, dropped items and corpses but not movers or anything a map changes: keep doors, plats and other movers out of S&amp;D maps. <span class="ref">dev/SEARCH_AND_DESTROY.md:187</span></li>
 <li><b>Arena file.</b> Ship <code>scripts/&lt;map&gt;.arena</code> whose <code>type</code> list contains <code>snd</code> (and <code>team ffa</code> if the map has those spawns), and a <code>levelshots/&lt;map&gt;</code> image. The menu only lists maps whose arena names the mode.</li>
 <li><b>Per mode.</b> An entity's <code>gametype</code> key keeps it only in the listed modes (names: <code>ffa</code>, <code>tournament</code>, <code>single</code>, <code>team</code>, <code>ctf</code>, <code>oneflag</code>, <code>obelisk</code>, <code>harvester</code>, <code>snd</code>); <code>notteam 1</code> removes it in TDM and S&amp;D, <code>notfree 1</code> in FFA. <span class="ref">g_spawn.c:402</span></li>
 </ul>
 <h2>Ladders</h2>
-<p>A ladder is a face with <code>surfaceparm ladder</code> that is within about 5.7 degrees of vertical (normal z under 0.1). The player attaches within 4 units of it and climbs at 160. Mark only the face that is climbed: <code>peace_dev/ladder</code> for a visible ladder, or <code>common/ladderclip</code> on the climbed face of an invisible clip brush (its other faces <code>common/clip</code>) in front of a ladder model. Never put a ladder surface on the top face. <span class="ref">bg_pmove.c:1054, bg_public.h:317</span></p>
+<p>A ladder is a face with <code>surfaceparm ladder</code> that is within about 5.7 degrees of vertical (normal z under 0.1). The player attaches within 4 units of it and climbs at 160. Mark only the face that is climbed: <code>peace_dev/ladder</code> for a visible ladder, or <code>common/ladderclip</code> on the climbed face of an invisible clip brush (its other faces <code>common/clip</code>) in front of a ladder model. Never put a ladder surface on the top face. <span class="ref">bg_pmove.c:1054, bg_public.h:344</span></p>
 <h2>Tool textures (common/)</h2>
 <table>
 <tr><th>Texture</th><th>Use</th><th>surfaceparms</th></tr>

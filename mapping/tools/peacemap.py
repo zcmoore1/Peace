@@ -3122,6 +3122,36 @@ def msvc_environment():
                    "Installer, or %s" % (bat, VISUAL_STUDIO_FIX))
 
 
+COMPILER_STOPS = (
+    # cl: file(n): error C1234: what; gcc and clang: file:n:col: error: what
+    re.compile(r"^(?P<file>.*)\((?P<line>\d+)\) ?: (?:fatal )?error [A-Z]+\d+ ?: (?P<what>.*)$"),
+    re.compile(r"^(?P<file>.*):(?P<line>\d+):\d+: (?:fatal )?error: (?P<what>.*)$"),
+    # link.exe and GNU ld
+    re.compile(r"error LNK\d+: (?P<what>.*)$"),
+    re.compile(r"(?P<what>undefined reference to .*)$"),
+)
+
+
+def compiler_stop(text):
+    """Where the compiler first stopped in its output text, as plain words
+    (as cmake/mapcheck_build.cmake says it), or None."""
+    for pattern in COMPILER_STOPS:
+        for line in text.splitlines():
+            m = pattern.search(line.strip())
+            if not m:
+                continue
+            what = m.group("what").strip()
+            if "file" not in pattern.groupindex:
+                return "linking it failed: %s" % what
+            name = m.group("file").strip()
+            try:
+                name = Path(name).resolve().relative_to(REPO).as_posix()
+            except (OSError, ValueError):
+                pass
+            return "the compiler first stopped at %s, line %s (%s)" % (name, m.group("line"), what)
+    return None
+
+
 def build_mapcheck():
     """Builds peacemap's own map checker into out/build/mapcheck/ and returns
     it. Raises EnvError with one plain line when it cannot."""
@@ -3156,8 +3186,10 @@ def build_mapcheck():
     except OSError as err:
         raise EnvError("the map checker could not be built: %s" % err)
     if r.returncode != 0 or not new.is_file():
+        stop = compiler_stop(r.stdout.decode("utf-8", "replace"))
         raise EnvError("the map checker does not compile with this version of the game's code: get the newest "
-                       "Peace (git pull) and try again; what the compiler said is in %s" % log)
+                       "Peace (git pull) and try again (%sall that the compiler said is in %s)"
+                       % (stop + "; " if stop else "", log))
     try:
         os.replace(str(new), str(exe))
     except OSError:

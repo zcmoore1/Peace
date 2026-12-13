@@ -20,7 +20,9 @@
 
 include_guard(GLOBAL)
 
-if(NOT BUILD_MAPCHECK OR EMSCRIPTEN)
+# Only beside a game: a build of the game modules alone (no client and no
+# server, as a CI job that checks the QVMs) leaves it out too.
+if(NOT BUILD_MAPCHECK OR EMSCRIPTEN OR NOT (BUILD_CLIENT OR BUILD_SERVER))
     return()
 endif()
 
@@ -85,6 +87,8 @@ foreach(MAPCHECK_VAR STYLE FLAGS LINK SOURCES INPUTS)
 endforeach()
 mapcheck_quote(MAPCHECK_VALUE "${CMAKE_C_COMPILER}")
 string(APPEND MAPCHECK_PARAMS_TEXT "set(MAPCHECK_COMPILER ${MAPCHECK_VALUE})\n")
+mapcheck_quote(MAPCHECK_VALUE "${CMAKE_SOURCE_DIR}")
+string(APPEND MAPCHECK_PARAMS_TEXT "set(MAPCHECK_ROOT ${MAPCHECK_VALUE})\n")
 file(CONFIGURE OUTPUT ${MAPCHECK_DIR}/params.cmake CONTENT "${MAPCHECK_PARAMS_TEXT}" @ONLY)
 
 # The build learns the inputs from the depfile the script writes, so one that

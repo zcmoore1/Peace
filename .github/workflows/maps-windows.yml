@@ -46,6 +46,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # SDL's Windows import libraries are not in the repository
+      # (code/thirdparty/libs is ignored; the owner's tree has them), so they
+      # come from SDL's own release, the version of the headers in
+      # code/thirdparty, as weapon-sights.yml's Windows job fetches them.
+      - name: Cache SDL2's Visual C++ libraries
+        id: sdl
+        uses: actions/cache@v4
+        with:
+          path: code/thirdparty/libs/win64
+          key: SDL2-devel-2.32.8-VC-x64
+
+      - name: Fetch SDL2's Visual C++ libraries
+        if: steps.sdl.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'sdl2.zip'
+          Invoke-WebRequest -Uri 'https://github.com/libsdl-org/SDL/releases/download/release-2.32.8/SDL2-devel-2.32.8-VC.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'sdl2')
+          New-Item -ItemType Directory -Force -Path code/thirdparty/libs/win64 | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'sdl2/SDL2-2.32.8/lib/x64/*') code/thirdparty/libs/win64/
+          Get-ChildItem code/thirdparty/libs/win64 | Format-Table Name, Length
+
       # vcvars64.bat is what the x64 Native Tools prompt runs; vswhere, which
       # every Visual Studio installs, says where it is. Only the steps that
       # build the game run it.
@@ -93,7 +115,7 @@ jobs:
           # What cl said compiling it: nothing about the checker's own files
           $log = Get-Content "$env:BUILD_DIR\mapcheck\Debug\mapcheck.log"
           $log
-          $own = $log | Select-String -Pattern 'mapping\\check\\[^(]+\(\d+\)\s*:\s*(warning|error)'
+          $own = $log | Select-String -Pattern 'mapping[\\/]check[\\/][^(]+\(\d+\)\s*:\s*(warning|error)'
           if ($own) { throw "cl warned about the checker's own code" }
           & "$env:GAME_DIR\mapcheck.exe" --gametype all assets\baseq3\maps\peace_sd.bsp | Tee-Object -Variable out
           if ($LASTEXITCODE -ne 0) { throw "mapcheck exited $LASTEXITCODE" }
@@ -110,10 +132,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the second build failed' }
           if ($out -match "Building Peace's map checker") { throw 'the checker was rebuilt with nothing changed' }
           cmake --build $env:BUILD_DIR --target clean | Out-Null
-          $t = Measure-Command { $out = cmake --build $env:BUILD_DIR --target peace_mapcheck 2>&1 }; $out
-          if ($LASTEXITCODE -ne 0) { throw 'the checker step failed after a clean' }
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $out = cmake --build $env:BUILD_DIR --target peace_mapcheck 2>&1; $out
+          $status = $LASTEXITCODE; $clock.Stop()
+          if ($status -ne 0) { throw 'the checker step failed after a clean' }
           if ((Get-Item "$env:GAME_DIR\mapcheck.exe").LastWriteTimeUtc -ne $before) { throw 'the clean made the checker compile again' }
-          "after a clean the checker's step took {0:N1} s" -f $t.TotalSeconds
+          "after a clean the checker's step took {0:N1} s" -f $clock.Elapsed.TotalSeconds
 
       # A copy of mapcheck.c that does not compile, as when the game's code
       # changes under it: the game's build still finishes, with a warning, and
@@ -142,9 +166,11 @@ jobs:
           if (Get-Command cl -ErrorAction SilentlyContinue) { throw 'cl is on PATH: this step must run without the developer environment' }
           Remove-Item "$env:GAME_DIR\mapcheck.exe"
           if (Test-Path out\build\mapcheck) { Remove-Item -Recurse out\build\mapcheck }
-          $t = Measure-Command { python -c "import sys; sys.path.insert(0, 'mapping/tools'); import peacemap; exe, problem = peacemap.mapcheck_status(); print(exe); sys.exit(1 if problem else 0)" | Tee-Object -Variable got }
-          if ($LASTEXITCODE -ne 0) { throw 'peacemap could not build the checker' }
-          "peacemap built its checker in {0:N1} s" -f $t.TotalSeconds
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          python -c "import sys; sys.path.insert(0, 'mapping/tools'); import peacemap; exe, problem = peacemap.mapcheck_status(); print(exe); print(problem or 'ready'); sys.exit(1 if problem else 0)"
+          $status = $LASTEXITCODE; $clock.Stop()
+          "peacemap built its checker in {0:N1} s" -f $clock.Elapsed.TotalSeconds
+          if ($status -ne 0) { throw 'peacemap could not build the checker' }
           if (-not (Test-Path out\build\mapcheck\mapcheck.exe)) { throw 'no out\build\mapcheck\mapcheck.exe' }
           & out\build\mapcheck\mapcheck.exe --gametype sd assets\baseq3\maps\peace_sd.bsp | Tee-Object -Variable out
           if ($LASTEXITCODE -ne 0 -or $out[-1] -notmatch '^PASS') { throw 'the checker peacemap built did not pass peace_sd' }

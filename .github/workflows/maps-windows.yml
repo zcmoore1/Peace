@@ -33,9 +33,10 @@ on:
         default: false
 permissions:
   contents: read
-# Two people push to the branch at once: only the newest push is built.
+# Two people push to the branch at once: only the newest push is built. A
+# manual run (the timings) is its own group, neither cancelling nor cancelled.
 concurrency:
-  group: maps-windows-${{ github.ref }}
+  group: maps-windows-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -159,6 +160,11 @@ jobs:
           git checkout -- mapping/check/mapcheck.c
           if ($status -ne 0) { throw "the game's build failed ($status)" }
           if (-not ($out -match 'The map checker \(mapping/check\) was not built')) { throw 'no warning' }
+          # It says where the compiler stopped, in words no IDE reads as a
+          # failed compile: no line of the build's output is shaped like one
+          $said = ($out -join ' ') -replace '\s+', ' '
+          if ($said -notmatch 'first stopped at mapping/check/mapcheck\.c, line \d+') { throw 'the warning does not say where the compiler stopped' }
+          if ($out | Select-String -Pattern '\(\d+\) ?: (fatal )?error [A-Z]+\d+') { throw 'a line of the build output reads as a compile error' }
           if ((Get-Item "$env:GAME_DIR\mapcheck.exe").LastWriteTimeUtc -ne $before) { throw 'the last checker was not kept' }
           if (-not (Test-Path "$env:GAME_DIR\ioquake3.exe")) { throw 'ioquake3.exe is gone' }
           $out = cmake --build $env:BUILD_DIR --target peace_mapcheck 2>&1; $out

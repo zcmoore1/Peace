@@ -1,0 +1,22 @@
+#!/bin/sh
+# Peace's map tool: mapping/peace COMMAND (mapping/peace help lists them);
+# with no command, the tool's window.
+# readlink -f: also when started through a symlink (e.g. one in ~/.local/bin)
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")
+tool="$here/tools/peacemap.py"
+ok='import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'
+# the window needs Tk, which not every Python on a machine has
+[ $# -eq 0 ] && ok="$ok; import tkinter"
+for py in python3 /usr/bin/python3 python; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "$ok" >/dev/null 2>&1; then
+        [ $# -eq 0 ] && exec "$py" "$tool" window
+        exec "$py" "$tool" "$@"
+    fi
+done
+if [ $# -eq 0 ]; then
+    for py in python3 /usr/bin/python3 python; do
+        command -v "$py" >/dev/null 2>&1 && exec "$py" "$tool" window
+    done
+fi
+echo "Peace's map tool needs Python 3.9 or newer: install it (on Ubuntu: sudo apt install python3 python3-tk), then run this again." >&2
+exit 2

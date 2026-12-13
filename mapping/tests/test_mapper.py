@@ -308,7 +308,9 @@ class NewMaps(unittest.TestCase):
                     self.assertTrue(mapfile.with_suffix(".bsp").is_file())
                     status, out = run("check", name)
                     self.assertEqual(status, 0, out)
-                    self.assertIn("check: PASS", out)
+                    self.assertIn("Checked %s: no problems" % name, out)
+                    found = json.loads((COPY / "mapping" / "maps" / (name + ".problems.json")).read_text())
+                    self.assertEqual((found["name"], found["result"], found["problems"]), (name, "fine", []))
                     ents = [e.classname for e in pm.read_map(mapfile)]
                     self.assertIn("info_player_intermission", ents)
                     self.assertEqual("peace_bombsite" in ents, "sd" in modes)
@@ -476,7 +478,8 @@ class Paths(unittest.TestCase):
         self.assertTrue((folder / "a yard.bsp").is_file())
         status, out = run("check", mapfile)
         self.assertEqual(status, 0, out)
-        self.assertIn("check: PASS", out)
+        self.assertIn("Checked a yard: no problems", out)
+        self.assertTrue((folder / "a yard.problems.json").is_file())
         status, out = run("add-to-game", mapfile)       # the game cannot load a name with a space
         self.assertEqual(status, 2, out)
         self.assertIn("a_yard", out)

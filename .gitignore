@@ -70,6 +70,8 @@ mapping/src/*.srf
 mapping/src/*.lin
 mapping/src/*_timings.png
 mapping/src/*_audit.png
+mapping/src/*_leak.png
+mapping/src/*.problems.json
 mapping/src/*/
 # NetRadiant-custom's autosaves and region files beside a map (autosave.cpp:
 # <name>.autosave.map, and maps/autosave.map for an unnamed map, which the
@@ -92,12 +94,14 @@ mapping/.nrc/
 mapping/peacemap.local.json
 # The mapper's own maps (mapping/maps/*.map) are tracked; what building and
 # checking writes beside them is not: the compiled map and its side files,
-# the leak's line, the balance review's pictures and data, lightmap folders,
-# Radiant's autosaves and region files
+# the leak's line and picture, the problems the tool found (NAME.problems.json,
+# which the tool's window reads), the balance review's pictures and data,
+# lightmap folders, Radiant's autosaves and region files
 mapping/maps/*.bsp
 mapping/maps/*.prt
 mapping/maps/*.srf
 mapping/maps/*.lin
+mapping/maps/*_leak.png
 mapping/maps/*_timings.png
 mapping/maps/*_audit.png
 mapping/maps/*.json
@@ -113,3 +117,5 @@ mapping/maps/*.reg
 mapping/.play/
 mapping/.added/
 mapping/backups/
+# the details of a fault in the tool itself (its one plain line names this file)
+mapping/peacemap-error.log

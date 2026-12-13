@@ -92,6 +92,12 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 TOOLS = Path(__file__).resolve().parent
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+sys.dont_write_bytecode = True          # no __pycache__ beside the tools
+import peacemap_messages as messages    # noqa: E402  every message the mapper sees
+from peacemap_messages import Problem, Where   # noqa: E402
+
 MAPPING = TOOLS.parent
 REPO = MAPPING.parent
 ASSETS = REPO / "assets" / "baseq3"
@@ -172,7 +178,8 @@ class RadiantLink:
         try:
             self.sock = socket.create_connection((host or "127.0.0.1", int(port)), timeout=5)
         except (OSError, ValueError) as e:
-            raise EnvError("cannot reach Radiant's build monitor at %s: %s" % (address, e))
+            raise EnvError("could not send what it found to Radiant's build window (%s, at %s) - run it again "
+                           "from Radiant's Build menu, or without --connect" % (e, address))
         self.sock.settimeout(None)
         self.lock = threading.Lock()
         self.raw(self.HEADER)
@@ -198,6 +205,16 @@ class RadiantLink:
         self.raw(('<pointmsg level="%d">%s<point>%s</point></pointmsg>' % (
             level, xml_escape(text), " ".join("%g" % v for v in p))).encode("utf-8"))
 
+    def polyline(self, level, text, points):
+        """A line Radiant draws in its views at once, as q3map2 sends a leak's
+        (leakfile.cpp Leak_feedback: a <polyline> inside a <message>; Radiant's
+        CPointfile takes it, points.cpp saxEndElement draws it and lists it as
+        "Map leaked"). The message's level is not 3, so Radiant goes on
+        reading: what follows explains the leak."""
+        body = "".join("<point>%s</point>" % " ".join("%f" % v for v in p) for p in points)
+        self.raw(('<message level="%d">%s\n<polyline>%s</polyline></message>' % (
+            level, xml_escape(text), body)).encode("utf-8"))
+
     def close(self):
         try:
             self.sock.close()
@@ -222,6 +239,16 @@ class Output:
     link = None
     held = None
 
+    def __init__(self):
+        self.said = {"problem": 0, "note": 0}
+
+    def counted(self, since=None):
+        """(problems, notes) said so far, or since an earlier counted()."""
+        now = (self.said["problem"], self.said["note"])
+        if since is None:
+            return now
+        return now[0] - since[0], now[1] - since[1]
+
     def line(self, text, level=1, select=None, point=None):
         print(text, flush=True)
         if not self.link:
@@ -234,6 +261,38 @@ class Output:
         elif level >= 3:
             self.held = text
         else:
+            self.link.message(level, text)
+
+    def problem(self, p, line=None):
+        """A problem (peacemap_messages.Problem) as one short paragraph in the
+        console; in Radiant one entry in the compile feedback list (a click
+        selects the entity or brush it is about, or marks its point), its
+        explanation and fix as the lines after it, and a leak's line drawn in
+        the views at once (line, or the problem's own). Recorded for the
+        map's problems file."""
+        defaults = REPORT.defaults()
+        REPORT.add(p)
+        self.said[p.severity] = self.said.get(p.severity, 0) + 1
+        if line is None:
+            line = getattr(p, "line", None)
+        print(p.paragraph(defaults) + "\n", flush=True)
+        if not self.link:
+            return
+        self._flush(2)
+        head, details = p.radiant_lines(defaults)
+        level = 2 if p.severity == "problem" else 1
+        select = p.where.select()
+        if line:
+            self.link.polyline(level, head, line)
+            if select is not None:
+                self.link.select(head, select[0], select[1])
+        elif select is not None:
+            self.link.select(head, select[0], select[1])
+        elif p.where.point is not None:
+            self.link.point(level, head, p.where.point)
+        else:
+            self.link.message(level, head)
+        for text in details:
             self.link.message(level, text)
 
     def error(self, text):
@@ -256,8 +315,10 @@ class Output:
         try:
             if self.held is not None:
                 self._flush(3 if status else 2)
+            elif status == 1:
+                self.link.message(3, "Stopped: there are problems to fix (listed above).")
             elif status:
-                self.link.message(3, "peacemap %s: failed (exit %d)" % (command, status))
+                self.link.message(3, "Stopped: the tool could not do it (see above).")
         except OSError:
             pass
         self.link.close()
@@ -272,11 +333,77 @@ def say(text, level=1, select=None, point=None):
 
 
 def note(text):
-    say("peacemap: " + text)
+    say(text[:1].upper() + text[1:])
 
 
 def warn(text):
-    say("peacemap: warning: " + text, 2)
+    say("Warning: " + text, 2)
+
+
+def report(id, where=None, extra=None, line=None, **fields):
+    """Says a problem from the catalogue (peacemap_messages.py) and records it
+    for the map's problems file."""
+    p = Problem(id, where, extra, **fields)
+    OUT.problem(p, line)
+    return p
+
+
+class Report:
+    """The problems of one command about one map, written at the end to
+    NAME.problems.json beside it (peacemap_messages.problems_path) for the
+    tool's window: what was found, where, and how to fix it."""
+
+    def __init__(self):
+        self.map = None
+        self.command = None
+        self.items = []
+        self.modes = []
+
+    def begin(self, mapfile, command):
+        """Starts the report for mapfile (a .map or .bsp); a command about
+        another map first finishes the one before it (ci)."""
+        self.map = Path(mapfile).resolve() if mapfile else None
+        self.command = command
+        self.items = []
+        self.modes = []
+
+    def defaults(self):
+        """Fields every message may use: the map's name."""
+        return {"name": self.map.stem if self.map else "NAME"}
+
+    def add(self, p):
+        if self.map is not None:
+            self.items.append(p)
+
+    def count(self, severity):
+        return sum(1 for p in self.items if p.severity == severity)
+
+    def finish(self, status, summary=None):
+        """Writes the problems file; returns its path (None without a map)."""
+        if self.map is None:
+            return None
+        problems = [p.to_json(self.defaults()) for p in self.items]
+        if status == 0:
+            result = "notes" if any(p["severity"] == "note" for p in problems) else "fine"
+        elif status == 1:
+            result = "problems"
+        else:
+            result = "could not"
+        data = {"version": messages.PROBLEMS_VERSION, "map": str(self.map), "name": self.map.stem,
+                "command": self.command, "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "result": result, "summary": summary or "", "modes": self.modes, "problems": problems}
+        path = messages.problems_path(self.map, ASSETS, SOURCE_MAPS)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            messages.write_problems(path, data)
+        except OSError:
+            path = None
+        self.map = None
+        self.items = []
+        return path
+
+
+REPORT = Report()
 
 
 # ---------------------------------------------------------------------------
@@ -296,69 +423,78 @@ def fmt_point(p):
     return "(%s)" % " ".join(fmt_num(c) for c in p)
 
 
+def severity_level(level):
+    """The old level names as the catalogue's severities."""
+    return {"ERROR": "problem", "WARN": "note"}.get(level, level)
+
+
+def entity_where(ent, brushes=None, modes=None, point=True):
+    """Where an entity of the map (or one of its brushes) is, for a problem."""
+    if ent is None:
+        return Where(modes=modes)
+    site = None
+    if ent.classname == "peace_bombsite":
+        raw = ent.get("site")
+        site = as_int(raw) if raw is not None else 0
+    at = None
+    if point and ent.num > 0 and not brushes:
+        at = ent.where()
+    return Where(entity=ent.num, classname=ent.classname, brushes=brushes, point=at, modes=modes,
+                 label=messages.entity_name(ent.classname, site), radiant=bool(ent.radiant))
+
+
 class Findings:
-    """Findings of one step, merged over game types: the same line for several
-    game types is printed once, tagged with all of them."""
+    """Problems of one check, merged over game modes: the same problem in
+    several modes is said once, naming all of them."""
 
     def __init__(self, gametypes=None):
         self.items = []
         self.index = {}
-        self.order = ["sd", "ffa", "tdm"]       # the tags' order
+        self.order = ["sd", "tdm", "ffa"]
 
-    def add(self, level, ent, text, gt=None, brushes=None, physics=False):
-        """physics: mapcheck reports the same finding (check prints it once)."""
-        key = (level, ent.num if ent is not None else -1, tuple(brushes or ()), text)
+    def add(self, id, ent, gt=None, brushes=None, physics=False, **fields):
+        """id: the catalogue's (peacemap_messages.py). physics: the map
+        checker reports the same problem (check says it once)."""
+        key = (id, ent.num if ent is not None else -1, tuple(brushes or ()),
+               tuple(sorted((k, str(v)) for k, v in fields.items())))
         if key in self.index:
             if gt:
                 self.index[key]["gts"].add(gt)
             return
-        item = {"level": level, "ent": ent, "text": text, "gts": {gt} if gt else set(),
+        item = {"id": id, "ent": ent, "fields": fields, "gts": {gt} if gt else set(),
                 "brushes": list(brushes or []), "physics": physics}
         self.index[key] = item
         self.items.append(item)
 
+    @staticmethod
+    def severity(item):
+        return Problem(item["id"]).severity
+
     def count(self, level, physics=None):
-        return sum(1 for i in self.items if i["level"] == level and (physics is None or i["physics"] == physics))
+        want = severity_level(level)
+        return sum(1 for i in self.items if self.severity(i) == want and (physics is None or i["physics"] == physics))
 
     def without_physics(self):
-        """The findings mapcheck does not also report."""
+        """The problems the map checker does not also report."""
         f = Findings(self.order)
         f.items = [i for i in self.items if not i["physics"]]
         return f
 
-    def render(self, item):
+    def problem(self, item, select=True):
         ent = item["ent"]
-        tag = ""
-        if item["gts"]:
-            tag = "[%s] " % ",".join(g for g in self.order if g in item["gts"])
-        if ent is None:
-            where = "map"
-        elif item["brushes"]:
-            b = item["brushes"]
-            shown = ", ".join(str(n) for n in b[:6])
-            more = " (+%d more)" % (len(b) - 6) if len(b) > 6 else ""
-            where = "entity %d %s %s %s%s" % (ent.num, ent.classname,
-                                              "brush" if len(b) == 1 else "brushes", shown, more)
-        else:
-            where = "entity %d %s %s" % (ent.num, ent.classname, fmt_point(ent.where()))
-        return "%s %s: %s%s" % (item["level"], where, tag, item["text"])
+        where = entity_where(ent, item["brushes"], [g for g in self.order if g in item["gts"]])
+        if not select:
+            where.radiant = False
+        return Problem(item["id"], where, **item["fields"])
 
     def emit(self, select=True):
-        order = {"ERROR": 0, "WARN": 1, "OK": 2}
-        items = sorted(self.items, key=lambda i: (order[i["level"]],
+        """Says every problem, the ones to fix first; in Radiant a click on
+        one selects the entity or brush (not for the map as a whole, nor
+        with numbers that are not Radiant's)."""
+        items = sorted(self.items, key=lambda i: (0 if self.severity(i) == "problem" else 1,
                                                   i["ent"].num if i["ent"] is not None else -1))
         for item in items:
-            text = self.render(item)
-            ent = item["ent"]
-            # a <select> selects the primitive when clicked in Radiant's
-            # feedback list: an entity, or a brush of one; nothing for
-            # findings about the map as a whole (worldspawn without brushes)
-            # or numbered as the BSP numbers them
-            pick = None
-            if (select and ent is not None and ent.radiant and item["level"] != "OK"
-                    and (ent.num > 0 or item["brushes"])):
-                pick = (ent.num, item["brushes"][0] if item["brushes"] else 0)
-            say(text, LEVELS[item["level"]], pick)
+            OUT.problem(self.problem(item, select))
 
 
 # ---------------------------------------------------------------------------
@@ -371,9 +507,11 @@ def load_config():
     try:
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        raise EnvError("%s cannot be read (%s): fix or delete it" % (CONFIG_FILE, e))
+        raise EnvError("the tool's settings file %s cannot be read (%s) - delete it, then run peace setup, which "
+                       "writes it again" % (CONFIG_FILE, e))
     if not isinstance(data, dict):
-        raise EnvError("%s is not a JSON object: fix or delete it" % CONFIG_FILE)
+        raise EnvError("the tool's settings file %s is damaged - delete it, then run peace setup, which writes it "
+                       "again" % CONFIG_FILE)
     return data
 
 
@@ -428,9 +566,9 @@ def nrc_layout(folder):
     the binaries' RUNPATH $ORIGIN/../lib)."""
     folder = Path(folder)
     if folder.is_file() and folder.name.lower().endswith(".appimage"):
-        raise EnvError("%s is an AppImage, whose folders are read-only: extract it with "
-                       "'peacemap.py editor' (or '%s --appimage-extract') and give the extracted "
-                       "folder" % (folder, folder))
+        raise EnvError("%s is the editor still packed (an AppImage), which the tool cannot use as it is - run "
+                       "peace setup, which gets and unpacks the editor itself (or unpack it with %s "
+                       "--appimage-extract and name the unpacked folder)" % (folder, folder.name))
     machine = platform.machine() or "x86_64"
     names = ["radiant.exe"] if WINDOWS else ["radiant." + machine, "radiant.x86_64", "radiant"]
     for app in (folder, folder / "usr" / "bin", folder / "squashfs-root" / "usr" / "bin", folder / "install"):
@@ -457,14 +595,14 @@ def resolve_nrc(required=True):
             value, source = installed, "the default install in mapping/.nrc"
     if not value:
         if required:
-            raise EnvError("NetRadiant-custom is not configured: run 'peacemap.py editor' to get it, or "
-                           "'peacemap.py config --nrc DIR' for one you have")
+            raise EnvError("the map editor (NetRadiant-custom) is not set up yet - run peace setup, which gets "
+                           "it")
         return None, None
     layout = nrc_layout(value)
     if not layout:
         if required:
-            raise EnvError("no radiant%s in %s (from %s): give the NetRadiant-custom folder that holds "
-                           "radiant, q3map2 and gamepacks/ (or an extracted AppImage)" % (EXE, value, source))
+            raise EnvError("the folder %s, which %s names as the editor's, has no NetRadiant-custom in it - run "
+                           "peace setup, which gets the editor" % (value, source))
         return None, source
     layout["source"] = source
     return layout, source
@@ -481,7 +619,8 @@ def resolve_q3map2():
     if os.environ.get("Q3MAP2"):
         p = Path(os.environ["Q3MAP2"]).expanduser()
         if not p.is_file():
-            raise EnvError("Q3MAP2=%s is not a file" % p)
+            raise EnvError("the map compiler named by the setting Q3MAP2 (%s) is not there - correct Q3MAP2, or "
+                           "remove it to use the editor's own" % p)
         return p, "environment Q3MAP2"
     layout, _ = resolve_nrc(required=False)
     if layout and layout.get("q3map2"):
@@ -489,17 +628,16 @@ def resolve_q3map2():
     found = shutil.which("q3map2")
     if found:
         return Path(found), "PATH"
-    raise EnvError("no q3map2: run 'peacemap.py editor', or set nrc with 'peacemap.py config --nrc DIR', "
-                   "or point Q3MAP2 at one")
+    raise EnvError("the map compiler that comes with the editor was not found - run peace setup, which gets the "
+                   "editor and its compiler")
 
 
 def game_binaries(folder):
     return [folder / (n + EXE) for n in ("ioquake3", "ioq3ded") if (folder / (n + EXE)).is_file()]
 
 
-GAME_BUILD_HINT = ("build the game: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GAME_QVMS=OFF && "
-                   "cmake --build build -j4 (the game folder is then build/Release), or name a folder with "
-                   "'peacemap.py config --game DIR'")
+GAME_BUILD_HINT = ("build the game first (the README's build command), then run peace setup to see that the tool "
+                   "finds it")
 
 # The modules a map needs (cmake/identity.cmake GAME_MODULE, CGAME_MODULE,
 # UI_MODULE): the server's alone, or the client's three
@@ -566,22 +704,18 @@ def resolve_game(required=True, report=True, binary=None):
     cands = game_candidates(binary)
     if cands:
         if report:
-            note("game folder not configured; found %d Peace build%s%s, using the newest:"
-                 % (len(cands), "" if len(cands) == 1 else "s", " with %s%s" % (binary, EXE) if binary else ""))
-            for c in cands:
-                note("  %s (%s)" % (c, ", ".join(b.name for b in game_binaries(c))))
-            note("set one with: peacemap.py config --game DIR")
+            note("Using the game in %s, the newest Peace build here%s (peace setup shows which game the tool "
+                 "uses)." % (shown(cands[0]), " of %d" % len(cands) if len(cands) > 1 else ""))
         return cands[0], "detected"
     if required:
         others = game_candidates() if binary else []
         if others:
-            raise EnvError("no Peace build in this repo has %s%s and its game modules (found only %s): build "
-                           "the whole project (with -DBUILD_CLIENT=ON for the client), or name a folder with "
-                           "'peacemap.py config --game DIR'%s"
-                           % (binary, EXE, ", ".join(str(o) for o in others),
-                              "; 'test --dedicated' needs only ioq3ded" if binary == "ioquake3" else ""))
-        raise EnvError("no Peace game folder with %s%s found under out/build, build, build-* or cmake-build-*: %s"
-                       % (binary or "ioquake3 or ioq3ded", EXE if binary else "", GAME_BUILD_HINT))
+            raise EnvError("no build of Peace here has the program %s%s with the game's parts beside it (only %s) "
+                           "- build the whole game (the README's build command), then run peace setup"
+                           % (binary, EXE, ", ".join(shown(o) for o in others)))
+        raise EnvError("no build of the game was found (a folder with %s%s under out/build, build, build-* or "
+                       "cmake-build-*) - %s" % (binary or "ioquake3 or ioq3ded", EXE if binary else "",
+                                                 GAME_BUILD_HINT))
     return None, None
 
 
@@ -800,7 +934,7 @@ def stage(quiet=False):
     them): Radiant writes into its engine path, and whatever else is in the
     stage is the mapper's, kept and reported."""
     if not ASSETS.is_dir():
-        raise EnvError("%s is missing" % ASSETS)
+        raise EnvError("Peace's game files (%s) are missing - get a fresh copy of Peace (git pull)" % ASSETS)
     dst_root = STAGE / BASEGAME
     dst_root.mkdir(parents=True, exist_ok=True)
     try:
@@ -911,8 +1045,8 @@ def download(url, dest, size, sha256):
                 last = time.time()
     if digest.hexdigest() != sha256:
         part.unlink()
-        raise EnvError("%s does not have the expected SHA-256 (%s, got %s): not the release peacemap was "
-                       "tested with" % (url, sha256, digest.hexdigest()))
+        raise EnvError("what was downloaded from %s is not the release the tool was tested with (its SHA-256 is %s, "
+                       "not %s) - run peace setup again" % (url, digest.hexdigest(), sha256))
     part.replace(dest)
 
 
@@ -947,8 +1081,9 @@ def cmd_editor(args):
             try:
                 archive = fetch_release(dirpath, "windows")
             except (urllib.error.URLError, OSError) as e:
-                raise EnvError("the download failed (%s): download %s%s by hand, unzip it and run "
-                               "'peacemap.py config --nrc DIR'" % (e, NRC_RELEASE, NRC_DOWNLOADS["windows"][0]))
+                raise EnvError("the editor could not be downloaded (%s) - check the network and run peace setup "
+                               "again, or download %s%s yourself, unzip it into %s and run peace setup"
+                               % (e, NRC_RELEASE, NRC_DOWNLOADS["windows"][0], target))
             if target.exists():
                 shutil.rmtree(str(target))
             note("unpacking %s" % archive.name)
@@ -976,8 +1111,8 @@ def cmd_editor(args):
         return finish_editor(build_nrc(dirpath, args.force))
     except (urllib.error.URLError, OSError) as e:
         # no network: building needs github.com as well
-        raise EnvError("the download of %s failed (%s): check the network and run 'editor' again, or download "
-                       "%s%s by hand into %s and run 'editor' again (its SHA-256 is checked)"
+        raise EnvError("the editor (%s) could not be downloaded (%s) - check the network and run peace setup "
+                       "again, or download %s%s yourself into %s and run peace setup"
                        % (name, getattr(e, "reason", e), NRC_RELEASE, name, dirpath / "downloads"))
     unpacked = dirpath / "downloads" / "unpacked"
     if unpacked.exists():
@@ -991,9 +1126,9 @@ def cmd_editor(args):
     return finish_editor(target)
 
 
-GLIBC_HINT = ("upstream's Linux release needs glibc 2.38 and GCC 13's libstdc++ (Ubuntu 24.04, Debian 13, "
-              "Fedora 39, current Arch or newer), and 'editor --build' needs gcc 14: upgrade, or run the editor in "
-              "an Ubuntu 24.04 container (distrobox or toolbox)")
+GLIBC_HINT = ("the editor's Linux release needs a newer Linux (glibc 2.38 and GCC 13's libstdc++: Ubuntu 24.04, "
+              "Debian 13, Fedora 39, current Arch or newer): upgrade, or run the editor in an Ubuntu 24.04 container "
+              "(distrobox or toolbox)")
 
 
 def check_glibc():
@@ -1011,20 +1146,21 @@ def check_glibc():
 def finish_editor(folder):
     layout = nrc_layout(folder)
     if not layout or not layout["q3map2"]:
-        raise EnvError("%s holds no radiant and q3map2 after installing" % folder)
+        raise EnvError("the editor was unpacked into %s, but its program and map compiler are not there - delete "
+                       "that folder and run peace setup again" % folder)
     r = subprocess.run([str(layout["q3map2"]), "-help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = r.stdout.decode("utf-8", "replace")
     first = (text.strip().splitlines() or ["(nothing)"])[0]
     if r.returncode != 0 or "q3map2" not in text.lower():
-        hint = (": " + GLIBC_HINT) if ("GLIBC_" in text or "GLIBCXX_" in text) else ""
-        raise EnvError("%s -help did not run (exit %d): %s%s" % (layout["q3map2"], r.returncode, first, hint))
-    note("q3map2 runs: %s (version %s)" % (layout["q3map2"], first))
+        hint = GLIBC_HINT if ("GLIBC_" in text or "GLIBCXX_" in text) else ""
+        raise EnvError("the editor's map compiler (%s) does not run on this computer (exit code %d: %s)%s"
+                       % (layout["q3map2"], r.returncode, first, " - " + hint if hint else ""))
+    note("The editor's map compiler runs (%s)." % first)
     cfg = load_config()
     cfg["nrc"] = str(folder)
     save_config(cfg)
-    note("recorded nrc = %s in %s" % (folder, CONFIG_FILE))
-    note("radiant: %s" % layout["radiant"])
-    note("next: peacemap.py radiant [MAP]")
+    note("The tool uses the editor in %s (written in %s)." % (folder, CONFIG_FILE.name))
+    note("Next: peace new NAME makes a map, and peace edit NAME opens one in the editor.")
     return 0
 
 
@@ -1071,7 +1207,8 @@ def appimage_offset(path):
     with open(str(path), "rb") as f:
         h = f.read(64)
     if h[:4] != b"\x7fELF" or h[4] != 2:
-        raise EnvError("%s is not a 64-bit ELF AppImage" % path)
+        raise EnvError("the downloaded editor %s is not a program for this computer - delete it and run peace "
+                       "setup again" % path)
     e_shoff = struct.unpack_from("<Q", h, 0x28)[0]
     e_shentsize, e_shnum = struct.unpack_from("<HH", h, 0x3A)
     return e_shoff + e_shentsize * e_shnum
@@ -2008,24 +2145,243 @@ def bsp_vis_light(path):
             len(lumps[BSP_LUMPS["lightmaps"]]) > 0 or len(lumps[BSP_LUMPS["lightgrid"]]) > 0)
 
 
-def leak_error(bsp):
-    """The ERROR line for a BSP whose compile leaked, or None."""
+def leak_image_path(mapfile):
+    """<map>_leak.png beside the map, or in mapping/src for a map among the
+    game's own files (assets/baseq3), as the balance review's pictures."""
+    p = Path(mapfile).resolve()
+    try:
+        p.relative_to(ASSETS.resolve())
+        return SOURCE_MAPS / (p.stem + "_leak.png")
+    except ValueError:
+        return p.with_name(p.stem + "_leak.png")
+
+
+def read_lin(path):
+    """A leak's line as q3map2 writes it to <map>.lin: one "x y z" a line,
+    from just outside the map to the entity the outside reaches
+    (leakfile.cpp LeakFile: the centres of the portals it passes, from the
+    outside in, then the entity's origin)."""
+    pts = []
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return pts
+    for line in text.splitlines():
+        v = line.split()
+        if len(v) >= 3:
+            try:
+                pts.append(tuple(float(c) for c in v[:3]))
+            except ValueError:
+                pass
+    return pts
+
+
+def box_entry(p0, p1, lo, hi):
+    """Where the segment p0-p1 first comes into the box lo-hi: (t along the
+    segment, axis, -1 for the box's low side or 1 for its high side), with
+    axis None when p0 is inside already; None when it never does."""
+    t0, t1, axis, side = 0.0, 1.0, None, None
+    for a in range(3):
+        d = p1[a] - p0[a]
+        if abs(d) < 1e-9:
+            if p0[a] < lo[a] or p0[a] > hi[a]:
+                return None
+            continue
+        ta, tb, sa, sb = (lo[a] - p0[a]) / d, (hi[a] - p0[a]) / d, -1, 1
+        if ta > tb:
+            ta, tb, sa, sb = tb, ta, sb, sa
+        if ta > t0:
+            t0, axis, side = ta, a, sa
+        t1 = min(t1, tb)
+        if t0 > t1:
+            return None
+    return t0, axis, side
+
+
+# which side of the map a line comes in through, as the mapper sees it in
+# Radiant's top view (x to the right, y up)
+LEAK_SIDES = {(0, -1): "the left-hand side of the top view", (0, 1): "the right-hand side of the top view",
+              (1, -1): "the bottom of the top view", (1, 1): "the top of the top view",
+              (2, -1): "the floor, from underneath", (2, 1): "the ceiling or sky, from above"}
+
+
+class Leak:
+    """What a leak's line says about the map: the line (from outside the map
+    to the entity the outside reaches), that entity, and where the line
+    first comes in through the box around all the map's brushes and on
+    which side: for a map whose outside walls are that box, where the gap
+    is. outside: the entity itself is outside that box."""
+
+    def __init__(self, lin, mapfile):
+        self.points = read_lin(lin)
+        self.mapfile = Path(mapfile)
+        self.entity = None
+        self.gap = self.side = None
+        self.outside = False
+        self.brushes = []
+        if not self.points:
+            return
+        try:
+            ents = read_map(mapfile)
+        except (EnvError, MapReadError, ValueError):
+            ents = []
+        end, best = self.points[-1], None
+        for e in ents[1:]:
+            o = e.origin()
+            if o is None:
+                continue
+            d = sum((a - b) ** 2 for a, b in zip(o, end))
+            if best is None or d < best:
+                best, self.entity = d, e
+        if best is not None and best > 16 * 16:
+            self.entity = None                       # the map changed since: name no entity
+        try:
+            text = Path(mapfile).read_text(encoding="utf-8", errors="replace")
+            self.brushes = generators()[1].read_map_plan(text)[0]
+        except (OSError, ValueError, IndexError, ImportError):
+            self.brushes = []
+        if not self.brushes:
+            return
+        lo = tuple(min(b.mins[a] for b in self.brushes) for a in range(3))
+        hi = tuple(max(b.maxs[a] for b in self.brushes) for a in range(3))
+        self.outside = not all(lo[a] <= end[a] <= hi[a] for a in range(3))
+        prev = self.points[0]
+        for p in [prev] + self.points[1:]:
+            hit = box_entry(prev, p, lo, hi)
+            if hit:
+                t, axis, side = hit
+                self.gap = tuple(prev[a] + (p[a] - prev[a]) * t for a in range(3))
+                self.side = LEAK_SIDES.get((axis, side)) if axis is not None else None
+                break
+            prev = p
+
+    def entity_text(self):
+        if self.entity is None:
+            return "an entity"
+        e = self.entity
+        return "the %s (entity %d)" % (messages.entity_name(e.classname), e.num) if e.classname in \
+            messages.ENTITY_NAMES else "the entity %s (entity %d)" % (e.classname or "without a classname", e.num)
+
+    def where(self):
+        if self.entity is None:
+            return Where(point=self.points[-1] if self.points else None)
+        return entity_where(self.entity)
+
+    def to_json(self, picture):
+        return {"line": [list(p) for p in self.points], "picture": str(picture) if picture else None,
+                "start": list(self.points[0]) if self.points else None,
+                "gap": list(self.gap) if self.gap else None, "side": self.side,
+                "entity": self.entity.num if self.entity is not None else None, "outside": self.outside}
+
+    def picture(self):
+        """The map from above, as Radiant's top view shows it (x to the
+        right, y up): its brushes, the leak's line in red from where it
+        starts outside to the entity, and the gap marked. PNG bytes."""
+        pts = self.points
+        boxes = [(b.mins, b.maxs) for b in self.brushes]
+        xs = [c for lo, hi in boxes for c in (lo[0], hi[0])] + [p[0] for p in pts]
+        ys = [c for lo, hi in boxes for c in (lo[1], hi[1])] + [p[1] for p in pts]
+        minx, maxx, miny, maxy = min(xs) - 32, max(xs) + 32, min(ys) - 32, max(ys) + 32
+        scale = min(900.0 / max(1.0, maxx - minx), 620.0 / max(1.0, maxy - miny), 2.0)
+        top, margin = 46, 12
+        w = int((maxx - minx) * scale) + 2 * margin
+        h = int((maxy - miny) * scale) + top + margin
+        w = max(w, 560)
+        pic = Picture(w, h, (20, 22, 28))
+
+        def px(x, y):
+            return int(round(margin + (x - minx) * scale)), int(round(top + (maxy - y) * scale))
+        walls = [(lo, hi) for lo, hi in boxes if hi[2] - lo[2] >= min(hi[0] - lo[0], hi[1] - lo[1])]
+        floors = [(lo, hi) for lo, hi in boxes if (lo, hi) not in walls]
+        for group, colour in ((floors, (58, 62, 70)), (walls, (176, 174, 162))):
+            for lo, hi in sorted(group, key=lambda b: -(b[1][0] - b[0][0]) * (b[1][1] - b[0][1])):
+                x0, y1 = px(lo[0], lo[1])
+                x1, y0 = px(hi[0], hi[1])
+                pic.rect(x0, y0, max(x1, x0 + 1), max(y1, y0 + 1), colour)
+        red, yellow, white = (236, 44, 40), (255, 210, 0), (240, 240, 240)
+
+        def label(x, y, gap, text, colour):
+            """A label beside a mark, on its left where the right has no room."""
+            width = 6 * len(text)
+            left = x + gap + width > w - 2
+            pic.text(x - gap - width if left else x + gap, y - 3, text, colour, outline=(0, 0, 0))
+        for a, b in zip(pts, pts[1:]):
+            pic.line(*(px(a[0], a[1]) + px(b[0], b[1])), red, 1)
+        sx, sy = px(pts[0][0], pts[0][1])
+        pic.circle(sx, sy, 7, white)
+        pic.circle(sx, sy, 8, white)
+        label(sx, sy, 11, "START (OUTSIDE)", white)
+        if self.gap:
+            gx, gy = px(self.gap[0], self.gap[1])
+            for r in (9, 10, 11):
+                pic.circle(gx, gy, r, yellow)
+            label(gx, gy, 14, "GAP", yellow)
+        ex, ey = px(pts[-1][0], pts[-1][1])
+        pic.dot(ex, ey, 4, red)
+        label(ex, ey, 9, "ENTITY %d" % self.entity.num if self.entity is not None else "ENTITY", red)
+        pic.text(margin, 10, "THE LEAK IN %s" % self.mapfile.stem.upper(), white, 2)
+        pic.text(margin, 30, "SEEN FROM ABOVE, AS RADIANT'S TOP VIEW. RED: FROM OUTSIDE THE MAP TO THE ENTITY.",
+                 (170, 174, 180))
+        return pic.png()
+
+
+def leak_problem(bsp, owner=None, sent=False):
+    """The problem of a built map whose build leaked, or None: the gap
+    found from its .lin (a line in Radiant, a picture, where it comes in),
+    or, with no line, how to get one. owner: the map the mapper edits, when
+    the build was made from a copy of it (check's): its line and picture are
+    put beside it. sent: q3map2's own line went to Radiant already."""
     bsp = Path(bsp)
     if not bsp_leaked(bsp):
         return None
+    owner = Path(owner) if owner else bsp.with_suffix(".map")
     lin = bsp.with_suffix(".lin")
+    if lin.is_file() and owner.is_file():
+        if lin.resolve() != owner.with_suffix(".lin").resolve():
+            try:
+                shutil.copy2(str(lin), str(owner.with_suffix(".lin")))   # for Radiant's File, Pointfile
+            except OSError:
+                pass
+        return leak_problem_from_line(lin, owner, sent)
     ents = read_bsp(bsp)["entities"]
-    if lin.is_file():
-        how = "open %s with Radiant's File, Pointfile to see the leak's line" % lin.name
-    elif ents and any(ents[0].get(k, "0") not in ("0", "") for k in ("_ignoreleaks", "ignoreleaks")):
-        # q3map2 then neither reports the leak nor writes the .lin
-        how = ("worldspawn's _ignoreleaks only stops q3map2 saying so: remove it, compile (Peace: compile BSP "
-               "only) and use Radiant's File, Pointfile to see the leak's line")
-    else:
-        how = "compile it (Peace: compile BSP only) and use Radiant's File, Pointfile to see the leak's line"
-    return ("ERROR map: %s leaks: when it was compiled, the void outside the map reached an entity, so q3map2 "
-            "could not tell inside from outside (no working vis, broken light) - %s, seal the hole with a "
-            "structural brush and compile again" % (bsp.name, how))
+    if ents and any(ents[0].get(k, "0") not in ("0", "") for k in ("_ignoreleaks", "ignoreleaks")):
+        # q3map2 then neither says so nor writes the .lin (leakfile.cpp)
+        return Problem("leak-ignored", Where(text="the map %s" % owner.name))
+    return Problem("leak-earlier", Where(text="the built map %s" % shown(bsp)))
+
+
+def leak_problem_from_line(lin, mapfile, sent=False):
+    """The leak problem from a .lin and the .map it was built from, with its
+    picture written beside the map."""
+    leak = Leak(lin, mapfile)
+    if not leak.points:
+        return Problem("leak-earlier", Where(text="the map %s" % Path(mapfile).name))
+    image = leak_image_path(mapfile)
+    try:
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(leak.picture())
+        picture = image
+    except (OSError, ValueError, ZeroDivisionError):
+        picture = None
+    fields = {"entity": leak.entity_text(), "start": " (at %s)" % messages.plain_point(leak.points[0]),
+              "pictured": ", and the picture %s shows it from above" % shown(picture) if picture else "",
+              "gap": " (about at %s, coming in through %s)" % (messages.plain_point(leak.gap), leak.side)
+              if leak.gap and leak.side else " (about at %s)" % messages.plain_point(leak.gap) if leak.gap else ""}
+    p = Problem("leak-entity-outside" if leak.outside else "leak", leak.where(),
+                {"leak": leak.to_json(picture)}, **fields)
+    p.line = None if sent else leak.points
+    return p
+
+
+def clear_leak(mapfile):
+    """After a build that did not leak: the old leak's picture goes, so it is
+    never taken for the map as it is now (the .lin q3map2 removed itself)."""
+    for p in (leak_image_path(mapfile), Path(mapfile).with_suffix(".lin")):
+        try:
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
 
 
 def read_bsp(path):
@@ -2244,6 +2600,23 @@ def game_facts():
 COMPILE_ONLY = ("_decal", "_skybox", "group_info", "misc_model", "func_group")
 
 
+def unused_reason(reason):
+    """make_entities.py's reason a classname is dead in Peace (written for
+    developers, with the code it comes from), in the mapper's words."""
+    r = reason.lower()
+    if r.startswith("quake 3 ammo"):
+        return "it is Quake 3 ammo, which Peace's guns do not take"
+    if "bot navigation" in r:
+        return "it is a hint for bots, and Peace's maps have no bot navigation"
+    if "action weapon" in r:
+        return "it is equipment players carry, never an item to pick up"
+    if "underbarrel" in r:
+        return "it is the M16's underbarrel mode, not an item of its own"
+    if "magazine size 0" in r:
+        return "no player can pick it up"
+    return "the game does not use it"
+
+
 # ---------------------------------------------------------------------------
 # lint
 # ---------------------------------------------------------------------------
@@ -2430,9 +2803,11 @@ def lint(path, findings=None, assets=None, compiled=None):
     images_done = set()
     shaders_seen = set()
 
-    def shader_problem(ent, name, brushes=None, count=None, what="shader"):
+    def shader_problem(ent, name, brushes=None, count=None, what='the texture "%s"'):
+        """what: how the texture is named, with %s for its name."""
         shaders_seen.add(norm(name))
         found, other = assets.shader(name)
+        thing = what % name
         if found == "script" and norm(name) not in images_done:
             images_done.add(norm(name))
             script, imgs = assets.images.get(norm(name), ("", []))
@@ -2440,27 +2815,20 @@ def lint(path, findings=None, assets=None, compiled=None):
             for img in dict.fromkeys(imgs):
                 ok, oc = assets.image(img)
                 if oc:
-                    cased.append("%s (assets has %s)" % (img, oc))
+                    cased.append("%s (the file is %s)" % (img, oc))
                 elif not ok:
                     missing.append(img)
             if missing:
-                f.add("ERROR", ent, '%s "%s" (scripts/%s) uses image%s not in assets/baseq3 (retail or missing): '
-                      '%s - add them to assets/baseq3 or change the shader'
-                      % (what, name, script, "s" if len(missing) > 1 else "", ", ".join(missing)))
+                f.add("texture-images-missing", ent, thing=thing, script=script, images=", ".join(missing))
             if cased:
-                f.add("ERROR", ent, '%s "%s" (scripts/%s) names image%s whose case differs from the file, so '
-                      'Linux does not find them: %s - make them match'
-                      % (what, name, script, "s" if len(cased) > 1 else "", ", ".join(cased)))
+                f.add("texture-images-case", ent, thing=thing, script=script, images=", ".join(cased))
         if found:
             return
-        used = " (%d uses)" % count if count and count > 1 else ""
+        used = " (used %d times)" % count if count and count > 1 else ""
         if other:
-            f.add("ERROR", ent, '%s "%s"%s is %s in assets/baseq3: the name must match the file\'s case, '
-                  'or Linux does not find it - rename one of them' % (what, name, used, other), brushes=brushes)
+            f.add("texture-case", ent, brushes=brushes, thing=thing, uses=used, other=other)
         else:
-            f.add("ERROR", ent, '%s "%s"%s does not resolve in assets/baseq3: no scripts/*.shader defines it '
-                  'and there is no %s.tga/.jpg/.png - retexture with a Peace shader (common/*, peace_dev/*) '
-                  'or add it to assets/baseq3' % (what, name, used, name), brushes=brushes)
+            f.add("texture-missing", ent, brushes=brushes, thing=thing, uses=used)
 
     def file_problem(ent, key, rel, kind, alternatives=()):
         candidates = [rel] + list(alternatives)
@@ -2471,11 +2839,9 @@ def lint(path, findings=None, assets=None, compiled=None):
         for c in candidates:
             exact, other = assets.file(c)
             if other:
-                f.add("ERROR", ent, '"%s" names %s, but assets/baseq3 has %s: the case differs, so Linux does '
-                      'not find it - make them match' % (key, rel, other))
+                f.add("file-case", ent, key=key, file=rel, other=other)
                 return
-        f.add("ERROR", ent, '"%s" names the %s %s, which is not in assets/baseq3 - use a Peace %s or add '
-              'the file to assets/baseq3' % (key, kind, rel, kind))
+        f.add("file-missing", ent, key=key, kind=kind, file=rel)
 
     def sound_alternatives(rel):
         stem, ext = os.path.splitext(rel)
@@ -2489,7 +2855,7 @@ def lint(path, findings=None, assets=None, compiled=None):
             for name, count in sorted(m["shaders"].items()):
                 shader_problem(owner, name, count=count)
         for name in bsp["fogs"]:
-            shader_problem(ents[0] if ents else None, name, what="fog shader")
+            shader_problem(ents[0] if ents else None, name, what='the fog texture "%s"')
     for ent in ents:
         if not bsp:
             # brush and patch faces, grouped by shader
@@ -2508,14 +2874,14 @@ def lint(path, findings=None, assets=None, compiled=None):
             if kl.startswith("_remap") and ";" in v:
                 frm, to = v.split(";", 1)
                 remaps[norm(frm)] = to.strip()
-                shader_problem(ent, to.strip(), what='"%s" shader' % k)
+                shader_problem(ent, to.strip(), what='the texture "%%s" its key "%s" names' % k.replace("%", "%%"))
             elif kl == "_celshader":
                 # q3map2 always prefixes it (map.cpp: String64( "textures/", value ))
-                shader_problem(ent, "textures/" + v, what='"_celshader"')
+                shader_problem(ent, "textures/" + v, what='the texture "%s" its key "_celshader" names')
             elif kl == "targetshadernewname" and v:
                 # the game's remap when the entity fires (g_spawn.c:111, g_utils.c:242-244): drawn
                 # from whatever the game folder holds, a retail pak included
-                shader_problem(ent, v, what='"targetShaderNewName"')
+                shader_problem(ent, v, what='the texture "%s" its key "targetShaderNewName" names')
         model = ent.field("model")
         if model and not model.startswith("*"):
             file_problem(ent, "model", model, "model")
@@ -2523,13 +2889,12 @@ def lint(path, findings=None, assets=None, compiled=None):
             if exact and cls.lower() == "misc_model":
                 inner = model_shaders(assets.root / exact)
                 if inner is None:
-                    f.add("WARN", ent, "the shaders inside %s are not checked (only MD3 and IQM are read): "
-                          "check them by eye" % model)
+                    f.add("model-textures-unchecked", ent, model=model)
                 else:
                     for s in dict.fromkeys(inner):
                         if "*" in remaps:
                             continue
-                        shader_problem(ent, remaps.get(norm(s), s), what='shader inside "model"')
+                        shader_problem(ent, remaps.get(norm(s), s), what='the texture "%s" inside its model')
         model2 = ent.field("model2")
         if model2:
             file_problem(ent, "model2", model2, "model")
@@ -2547,37 +2912,66 @@ def lint(path, findings=None, assets=None, compiled=None):
         if world:
             exact, other = assets.file(world)
             if not exact:
-                f.add("WARN", ent, "the game draws this item with %s, which is not in assets/baseq3 "
-                      "(bg_misc.c bg_itemlist): retail art, so a Peace-only install shows nothing there - "
-                      "place a Peace item or accept it" % world)
+                # the item's world model, bg_misc.c bg_itemlist
+                f.add("retail-item", ent, model=world)
     if compiled is not None and not bsp:
         data = read_bsp(compiled)
         world_ent = ents[0] if ents else None
         for m in data["models"]:
             for name, count in sorted(m["shaders"].items()):
                 if norm(name) not in shaders_seen:
-                    shader_problem(world_ent, name, count=count, what="shader (in the compiled %s)" % compiled.name)
+                    shader_problem(world_ent, name, count=count, what='the texture "%s" (in the built map)')
         for name in data["fogs"]:
             if norm(name) not in shaders_seen:
-                shader_problem(world_ent, name, what="fog shader (in the compiled %s)" % compiled.name)
+                shader_problem(world_ent, name, what='the fog texture "%s" (in the built map)')
     return f
 
 
 def cmd_lint(args):
+    REPORT.begin(args.map, "lint")
     bsp_numbering_note(args.map)
     f = lint(args.map)
-    return finish_step("lint", f)
+    return finish_step("its textures, models and sounds", f)
+
+
+RUNNING = None      # the command main is running, as typed (args.command)
+
+
+def old_verdict(command, errors, warnings):
+    """The last line the older command names end with, word for word as
+    before: .github/workflows/maps.yml looks for "timings: PASS", "audit:
+    PASS (0 warnings)" and "test: PASS (0 warnings)". Said only when that
+    older name is the command typed; the mapper's own commands (balance,
+    play) end with their plain summary only."""
+    if RUNNING != command:
+        return
+    if errors:
+        say("%s: FAIL (%d errors, %d warnings)" % (command, errors, warnings), 3)
+    else:
+        say("%s: PASS (%d warnings)" % (command, warnings))
+
+
+def counted(problems, notes):
+    """'2 problems and 1 note', 'no problems (1 note)', 'no problems'"""
+    def n(k, word):
+        return "%d %s%s" % (k, word, "" if k == 1 else "s")
+    if problems and notes:
+        return "%s and %s" % (n(problems, "problem"), n(notes, "note"))
+    if problems:
+        return n(problems, "problem")
+    return "no problems (%s)" % n(notes, "note") if notes else "no problems"
 
 
 def finish_step(name, f, extra_errors=0, extra_warnings=0, summary=True):
+    """name: what was looked at, for the summary line ("the textures")."""
     f.emit()
     errors = f.count("ERROR") + extra_errors
     warnings = f.count("WARN") + extra_warnings
     if summary:
         if errors:
-            say("%s: FAIL (%d errors, %d warnings)" % (name, errors, warnings), 3)
+            say("Checked %s: %s." % (name, counted(errors, warnings)), 3)
         else:
-            say("%s: PASS (%d warnings)" % (name, warnings))
+            say("Checked %s: %s." % (name, counted(0, warnings)))
     return 1 if errors else 0
 
 
@@ -2617,10 +3011,10 @@ def removed_by(ent, gt):
     rules), for a finding."""
     for key in ("notsingle", "notteam", "notfree", "notq3a"):
         if ent.get(key) not in (None, "", "0") and not spawned_in(Entity.only(ent, key), gt):
-            return '"%s" "%s"' % (key, ent.get(key))
+            return 'its key "%s" "%s"' % (key, ent.get(key))
     if ent.get("gametype") is not None:
-        return '"gametype" "%s"' % ent.get("gametype")
-    return "its keys"
+        return 'its key "gametype" "%s"' % ent.get("gametype")
+    return "one of its keys"
 
 
 def find_beside(mapfile, folder, name, exts):
@@ -2677,46 +3071,41 @@ def rules(path, gametypes, findings=None):
 
     # --- the entity string as the game parses it (g_spawn.c) ---
     if not ents:
-        f.add("ERROR", None, "the map has no entities: the game stops with G_Error \"SpawnEntities: no "
-              "entities\" (g_spawn.c:632-634) - it needs a worldspawn")
+        # G_Error "SpawnEntities: no entities", g_spawn.c:632-634
+        f.add("no-entities", None)
         return f
     if world.classname.lower() != "worldspawn":
-        f.add("ERROR", world, "the first entity is not worldspawn: the game stops with G_Error "
-              "(SP_worldspawn, g_spawn.c:565-571) - make worldspawn the first entity", physics=True)
+        # SP_worldspawn, g_spawn.c:565-571
+        f.add("first-not-world", world, physics=True)
     for e in ents:
         if len(e.pairs) > 64:
-            f.add("ERROR", e, "%d keys: the game stops with G_Error \"MAX_SPAWN_VARS\" over 64 "
-                  "(g_spawn.c:545-546, g_local.h:351) - remove keys" % len(e.pairs), physics=True)
+            # MAX_SPAWN_VARS, g_spawn.c:545-546, g_local.h:351
+            f.add("too-many-keys", e, physics=True, count=len(e.pairs), limit=64)
         size = sum(len(k) + len(v) + 2 for k, v in e.pairs)
         if size > 4096:
-            f.add("ERROR", e, "its keys and values take %d bytes: the game stops with G_Error "
-                  "\"MAX_SPAWN_VARS_CHARS\" over 4096 (g_spawn.c:487-489) - shorten them" % size, physics=True)
+            # MAX_SPAWN_VARS_CHARS, g_spawn.c:487-489
+            f.add("keys-too-long", e, physics=True, size=size, limit=4096)
         cls = e.classname
         if not cls:
-            f.add("WARN", e, "no classname: the game frees it (G_CallSpawn, g_spawn.c:273-276) - give it one "
-                  "or delete it")
+            f.add("no-classname", e)                    # G_CallSpawn, g_spawn.c:273-276
             continue
         if e.num > 0 and cls.lower() == "worldspawn":
-            f.add("WARN", e, "a second worldspawn: it has no spawn function, so the game frees it "
-                  "(g_spawn.c:294) - merge it into entity 0")
+            f.add("second-world", e)                    # no spawn function: freed, g_spawn.c:294
             continue
         if e.num == 0:
             continue
         low = cls.lower()
         if low in COMPILE_ONLY or low.startswith("light"):
             continue                       # q3map2's; the game never sees them
+        # no spawn function, so freed ("%s doesn't have a spawn function", g_spawn.c:294)
         if cls in facts["hidden"]:
-            f.add("WARN", e, "a dead classname in Peace: %s - delete it" % facts["hidden"][cls])
+            f.add("unused-entity", e, classname=cls, reason=unused_reason(facts["hidden"][cls]))
         elif cls in facts["missionpack"]:
-            f.add("WARN", e, "Team Arena only: the baseq3 game has no spawn function for it, so it is freed "
-                  "(\"%s doesn't have a spawn function\", g_spawn.c:294) - delete it" % cls)
+            f.add("team-arena-entity", e, classname=cls)
         elif facts["spawn"] and cls not in facts["spawn"] and cls not in facts["items"]:
-            f.add("WARN", e, "unknown classname: the game has no spawn function for it and frees it "
-                  "(\"%s doesn't have a spawn function\", g_spawn.c:294) - check the spelling (classnames "
-                  "are case-sensitive) or delete it" % cls)
+            f.add("unknown-entity", e, classname=cls)
         if low == "target_speaker" and e.get("noise") is None:
-            f.add("ERROR", e, "a target_speaker without \"noise\" stops the map loading with G_Error "
-                  "(g_target.c:205-206) - give it a sound")
+            f.add("speaker-without-sound", e)           # G_Error, g_target.c:205-206
         gtkey = e.get("gametype")
         if gtkey is not None:
             # the game keeps the entity only where the value holds the game
@@ -2725,14 +3114,9 @@ def rules(path, gametypes, findings=None):
             words = [w for w in re.split(r"[\s,;|/]+", gtkey) if w]
             wrong = [w for w in words if not any(n in w for n in GT_KEY_NAMES)]
             if not any(n in gtkey for n in GT_KEY_NAMES):
-                f.add("WARN", e, "\"gametype\" \"%s\" names no game type, so the game removes this entity in "
-                      "every mode (it looks for ffa, tournament, team, snd ... in the value, g_spawn.c:"
-                      "453-464) - write snd for S&D, team for TDM, ffa for FFA (space-separated), or remove "
-                      "the key" % gtkey)
+                f.add("gametype-key-names-nothing", e, value=gtkey)
             elif wrong:
-                f.add("WARN", e, "\"gametype\" \"%s\": %s match%s no game type name and count%s for nothing "
-                      "(g_spawn.c:453-464) - S&D is snd, TDM is team, FFA is ffa"
-                      % (gtkey, ", ".join(wrong), "es" if len(wrong) == 1 else "", "s" if len(wrong) == 1 else ""))
+                f.add("gametype-key-word", e, value=gtkey, words=", ".join(wrong))
     if facts["note"]:
         warn(facts["note"])
 
@@ -2746,8 +3130,7 @@ def rules(path, gametypes, findings=None):
         t = e.field("target")
         if t and t not in names and not e.classname.lower().startswith("light") \
                 and e.classname.lower() not in COMPILE_ONLY:
-            f.add("WARN", e, "\"target\" %s names no entity's \"targetname\": nothing happens when it fires "
-                  "(G_PickTarget prints \"target %s not found\", g_utils.c:216) - fix the name" % (t, t))
+            f.add("target-missing", e, target=t)
 
     for g in gametypes:
         rules_for(ents, g, f)
@@ -2761,8 +3144,8 @@ def report_removed(ents, g, f, classes, what):
     gt = GAMETYPES[g]
     for e in ents[1:]:
         if e.classname in classes and not spawned_in(e, gt):
-            f.add("WARN", e, "removed in this game type by %s (g_spawn.c:411-464), so the map has no %s here - "
-                  "fix or remove the key" % (removed_by(e, gt), what), g)
+            # G_SpawnGEntityFromSpawnVars, g_spawn.c:411-464
+            f.add("removed-in-mode", e, g, key=removed_by(e, gt), mode=MENU[g], needed=what)
 
 
 def pool(e):
@@ -2792,49 +3175,44 @@ def rules_for(ents, g, f):
         # the deathmatch spots (SelectCTFSpawnPoint, g_team.c:1018-1024)
         for side, lst, role in (("team_CTF_redplayer", red, "attackers"), ("team_CTF_blueplayer", blue, "defenders")):
             if not lst:
-                f.add("ERROR", world, "no %s: the %s spawn on the deathmatch spots instead (SelectCTFSpawnPoint, "
-                      "g_team.c:1018-1024)%s - place %s starts for the %s"
-                      % (side, role, "" if dm else ", and there are none: the server stops with G_Error "
-                         "\"Couldn't find a spawn point\" (g_client.c:244)", side, role), g, physics=True)
-                report_removed(ents, g, f, (side,), side)
+                # SelectCTFSpawnPoint, g_team.c:1018-1024; with no deathmatch
+                # spot either, G_Error "Couldn't find a spawn point" (g_client.c:244)
+                f.add("no-team-spawns", world, g, physics=True, team=role, classname=side,
+                      extra="" if dm else ", and there are none, so the server stops when the first player spawns")
+                report_removed(ents, g, f, (side,), "%s' spawns" % role)
             elif len(lst) < 4:
-                f.add("WARN", world, "only %d %s (%s' starts): S&D puts a whole team on its starts at once - "
-                      "dev/SEARCH_AND_DESTROY.md asks for 4 or more a side" % (len(lst), side, role), g, physics=True)
+                # dev/SEARCH_AND_DESTROY.md asks for 4 or more a side
+                f.add("few-team-spawns", world, g, physics=True, count=len(lst), team=role, classname=side, wanted=4)
             elif len(lst) > 32:
-                f.add("WARN", world, "%d %s: only the first 32 free ones are ever picked "
-                      "(MAX_TEAM_SPAWN_POINTS, g_team.c:967-1002) - remove some" % (len(lst), side), g)
+                # MAX_TEAM_SPAWN_POINTS, g_team.c:967-1002
+                f.add("too-many-team-spawns", world, g, count=len(lst), team=role)
     else:
         # FFA and TDM use the deathmatch spots (g_client.c:1133-1147; GT_TEAM < GT_CTF)
         if not dm:
-            f.add("ERROR", world, "no info_player_deathmatch: the first player to spawn stops the server with "
-                  "G_Error \"Couldn't find a spawn point\" (g_client.c:241-245) - place some", g, physics=True)
-            report_removed(ents, g, f, ("info_player_deathmatch", "info_player_start"), "info_player_deathmatch")
+            # G_Error "Couldn't find a spawn point", g_client.c:241-245
+            f.add("no-deathmatch-spawns", world, g, physics=True)
+            report_removed(ents, g, f, ("info_player_deathmatch", "info_player_start"), "deathmatch spawns")
         elif len(dm) == 1:
-            f.add("WARN", world, "only one info_player_deathmatch: a second player spawns onto the first and "
-                  "kills them (SelectRandomFurthestSpawnPoint g_client.c:239-250, G_KillBox) - place more",
-                  g, physics=True)
+            # SelectRandomFurthestSpawnPoint g_client.c:239-250, G_KillBox
+            f.add("one-deathmatch-spawn", world, g, physics=True)
         elif len(dm) > 128:
-            f.add("WARN", world, "%d info_player_deathmatch: only 128 are considered (MAX_SPAWN_POINTS, "
-                  "g_client.c:111,188-231) - remove some" % len(dm), g)
+            # MAX_SPAWN_POINTS, g_client.c:111,188-231
+            f.add("too-many-deathmatch-spawns", world, g, count=len(dm))
         initial = [e for e in dm if e.spawnflags() & 1 and not as_int(e.get("nohumans"))]
         for e in initial[1:]:
-            f.add("WARN", e, "flagged 'initial', but only the first such spot (entity %d) is ever used "
-                  "(SelectInitialSpawnPoint, g_client.c:309-330) - clear the flag" % initial[0].num, g, physics=True)
+            # SelectInitialSpawnPoint, g_client.c:309-330
+            f.add("initial-spawn-flag", e, g, physics=True, first=initial[0].num)
         if dm and all(as_int(e.get("nohumans")) for e in dm):
-            f.add("WARN", world, "every info_player_deathmatch has \"nohumans\": players always get the first "
-                  "one (g_client.c:198-203,239-250) - remove the key", g, physics=True)
+            # g_client.c:198-203,239-250
+            f.add("all-spawns-nohumans", world, g, physics=True)
 
     # FindIntermissionPoint: the first info_player_intermission, else a
-    # deathmatch spot (g_main.c:966-987); spectators start there
+    # deathmatch spot (g_main.c:966-987); spectators start there; with no
+    # spot at all, G_Error "Couldn't find a spawn point" (g_client.c:244)
     if not inter:
-        f.add("WARN" if dm else "ERROR", world, "no info_player_intermission: spectators and the end-of-game "
-              "view use a deathmatch spot instead (g_main.c:971-973)%s - place one"
-              % ("" if dm else ", and there are none, so the first spectator (in team games everyone joins "
-                 "as one) stops the server with G_Error \"Couldn't find a spawn point\" (g_client.c:244)"),
-              g, physics=True)
+        f.add("no-spectator-view" if dm else "no-spectator-view-or-spawns", world, g, physics=True)
     for e in inter[1:]:
-        f.add("WARN", e, "never used: the game takes the first info_player_intermission (entity %d, "
-              "g_main.c:971) - remove it" % inter[0].num, g, physics=True)
+        f.add("extra-spectator-view", e, g, physics=True, first=inter[0].num)     # g_main.c:971
 
     if gt != GT_SND:
         return
@@ -2845,48 +3223,42 @@ def rules_for(ents, g, f):
             continue
         raw = e.get("site")
         if raw is not None and not re.match(r"\s*[-+]?\d", raw):
-            f.add("WARN", e, "\"site\" \"%s\" reads as %d (G_SpawnInt is atoi, g_snd.c:127) - use 0 for A "
-                  "or 1 for B" % (raw, as_int(raw)), g)
+            # G_SpawnInt is atoi, g_snd.c:127
+            f.add("site-number-not-number", e, g, value=raw, number=as_int(raw))
         index = as_int(raw if raw is not None else "0")
         if index < 0 or index >= 2:
-            f.add("ERROR", e, "\"site\" is %d: only 0 (A) and 1 (B) exist (SND_MAX_SITES 2, bg_public.h), so the "
-                  "game frees it (\"SND: invalid or duplicate bomb site\", g_snd.c:129-131) - set \"site\" to 0 "
-                  "or 1" % index, g, physics=True)
+            # SND_MAX_SITES 2 (bg_public.h): "SND: invalid or duplicate bomb site", g_snd.c:129-131
+            f.add("site-number-wrong", e, g, physics=True, number=index)
             continue
         if index in sites:
-            f.add("ERROR", e, "site %s (\"site\" %d) is already entity %d, so the game frees this one (\"SND: "
-                  "invalid or duplicate bomb site\", g_snd.c:129-131) - give each site its own \"site\" (0 = A, "
-                  "1 = B; a missing key is 0)" % ("AB"[index], index, sites[index].num), g, physics=True)
+            f.add("site-duplicate", e, g, physics=True, letter="AB"[index], number=index, first=sites[index].num)
             continue
         sites[index] = e
         rv = e.get("radius")
         if rv is not None and not re.match(r"\s*[-+]?(\d|\.\d)", rv):
-            f.add("WARN", e, "\"radius\" \"%s\" reads as 0 (G_SpawnFloat is atof, g_snd.c:128) and is clamped "
-                  "to 32 - give a number from 32 to 160" % rv, g)
+            f.add("site-radius-not-number", e, g, value=rv)          # G_SpawnFloat is atof, g_snd.c:128
         radius = as_float(rv if rv is not None else "72")
         if radius < 32 or radius > 160:
-            f.add("WARN", e, "\"radius\" %s is clamped to %s (Com_Clamp(32, 160), g_snd.c:133) - use 32 to 160"
-                  % (rv, fmt_num(min(160.0, max(32.0, radius)))), g, physics=True)
+            # Com_Clamp(32, 160), g_snd.c:133
+            f.add("site-radius-out-of-range", e, g, physics=True, value=rv,
+                  clamped=fmt_num(min(160.0, max(32.0, radius))))
         known = ("classname", "origin", "site", "radius", "gametype", "notteam", "notfree", "notsingle",
                  "notq3a", "angle", "angles", "targetname")
         extra = [k for k, _ in e.pairs if k.lower() not in known]
+        # SP_peace_bombsite reads only "site" and "radius", g_snd.c:124-138
         if e.get("spawnflags") not in (None, "0"):
-            f.add("WARN", e, "\"spawnflags\" does nothing on a peace_bombsite (g_snd.c:124-138 reads only "
-                  "\"site\" and \"radius\") - remove it", g)
+            f.add("site-flags-unused", e, g)
         for k in extra:
             if k.lower() != "spawnflags":
-                f.add("WARN", e, "\"%s\" does nothing on a peace_bombsite (SP_peace_bombsite reads only \"site\" "
-                      "and \"radius\", g_snd.c:124-138) - remove it" % k, g)
+                f.add("site-key-unused", e, g, key=k)
         if e.origin() is None:
-            f.add("ERROR", e, "no origin: the site sits at the world's origin - place it in the editor", g)
+            f.add("site-no-position", e, g)
     if not sites:
-        f.add("ERROR", world, "no peace_bombsite: S&D never starts a round on this map (\"SND: map has no "
-              "peace_bombsite\", g_snd.c:155) - place site A (\"site\" \"0\") and site B (\"site\" \"1\")",
-              g, physics=True)
-        report_removed(ents, g, f, ("peace_bombsite",), "peace_bombsite")
+        # "SND: map has no peace_bombsite", g_snd.c:155
+        f.add("no-sites", world, g, physics=True)
+        report_removed(ents, g, f, ("peace_bombsite",), "bomb sites")
     elif len(sites) == 1:
-        f.add("WARN", world, "only one peace_bombsite: S&D plays with a single site (SND_MAX_SITES is 2: A and "
-              "B) - place the other", g, physics=True)
+        f.add("one-site", world, g, physics=True)
 
 
 def rules_arena(path, ents, gametypes, f):
@@ -2898,25 +3270,22 @@ def rules_arena(path, ents, gametypes, f):
     world = ents[0]
     arena = find_beside(path, "scripts", name, (".arena",))
     if not arena:
-        f.add("WARN", world, "no %s.arena: the map is missing from the server menu's list (+devmap still "
-              "loads it) - add mapping/scripts/%s.arena with map, longname and type" % (name, name))
+        f.add("no-menu-entry", world, name=name)
         return
     blocks = [b for b in parse_arena(arena) if b.get("map", "").lower() == name.lower()]
     if not blocks:
-        f.add("WARN", world, "%s has no block whose map is \"%s\": the menu cannot load the map from it - "
-              "set map \"%s\"" % (arena, name, name))
+        f.add("menu-entry-other-map", world, arena=shown(arena), name=name)
         return
     types = blocks[0].get("type", "").lower().split()
     offered = arena_types(types)
     words = {"sd": "snd", "ffa": "ffa", "tdm": "team"}
     for g in gametypes:
         if g not in offered:
-            f.add("WARN", world, "%s's type \"%s\" lacks \"%s\": the Start Server menu does not offer the map "
-                  "in %s (ui_startserver.c:264-278) - add it" % (arena.name, " ".join(types), words[g], MENU[g]),
-                  g)
+            # the Start Server menu, ui_startserver.c:264-278
+            f.add("menu-entry-lacks-mode", world, g, arena=arena.name, types=" ".join(types), word=words[g],
+                  mode=MENU[g])
     if not offered:
-        f.add("WARN", world, "%s's type \"%s\" names no game type Peace's menu offers (snd, ffa, team; "
-              "ui_startserver.c GametypeBits) - set it, e.g. \"snd team ffa\"" % (arena.name, " ".join(types)))
+        f.add("menu-entry-no-modes", world, arena=arena.name, types=" ".join(types))   # GametypeBits
     # the game types the menu offers the map in but this run does not check:
     # whatever stops the server there is reported here too
     for g in offered:
@@ -2925,9 +3294,11 @@ def rules_arena(path, ents, gametypes, f):
         extra = Findings([g])
         rules_for(ents, g, extra)
         for item in extra.items:
-            if item["level"] == "ERROR":
-                f.add("WARN", item["ent"], "%s offers the map in this game type too, where: %s (check without "
-                      "--gametype checks every type the arena lists)" % (arena.name, item["text"]), g)
+            if extra.severity(item) == "problem":
+                inner = extra.problem(item)
+                title, what, _ = inner.texts(REPORT.defaults())
+                f.add("problem-in-other-mode", item["ent"], g, arena=arena.name, mode=MENU[g], word=words[g],
+                      inner="%s. %s" % (title, what))
 
 
 MENU = {"sd": "Search and Destroy", "ffa": "Free For All", "tdm": "Team Deathmatch"}
@@ -2973,11 +3344,12 @@ def gametypes_note(gts, how):
 
 
 def cmd_rules(args):
+    REPORT.begin(args.map, "rules")
     gts, how = gametype_list(args.gametype, args.map)
-    say("== rules %s %s" % (args.map, gametypes_note(gts, how)))
+    say("Checking the entities of %s for %s ..." % (Path(args.map).name, messages.modes_text(gts)))
     bsp_numbering_note(args.map)
     f = rules(args.map, gts)
-    return finish_step("rules", f)
+    return finish_step("its entities", f)
 
 
 # ---------------------------------------------------------------------------
@@ -3235,66 +3607,374 @@ def mapcheck_status(build=True):
 
 
 MAPCHECK_LINE = re.compile(r"^(ERROR|WARN|OK) (\d+) (\S+) (\([^)]*\)): (.*)$")
+MAPCHECK_TAG = re.compile(r"^\[([a-z,]+)\] (.*)$")
 
 
-BSP_NUMBERS_NOTE = ("note: entity numbers below are the BSP's own order: Radiant's are larger by the lights, "
-                    "func_groups and misc_models before them - keep the .map beside the .bsp to get Radiant's")
+def checker_point(text):
+    """A point the map checker printed ("x y z", or "(x y z)") in plain words."""
+    try:
+        p = [float(v) for v in text.replace("(", " ").replace(")", " ").split()[:3]]
+        if len(p) == 3:
+            return messages.plain_point(p)
+    except ValueError:
+        pass
+    return text
+
+
+def checker_xyz(*groups):
+    try:
+        return tuple(float(g) for g in groups)
+    except (TypeError, ValueError):
+        return None
+
+
+TEAM_OF = {"team_CTF_redplayer": "attackers", "team_CTF_blueplayer": "defenders"}
+
+# Words of the map checker's own (its messages name the game's code for the
+# people who keep it) as the mapper's: for a message the table below does
+# not know, the balance review's findings and --verbose's lines.
+CHECKER_CITATION = re.compile(r"\s*\([^()]*\b[\w.]+\.(?:c|h|cpp|md)\b[^()]*\)|\s*\(G_KillBox\)")
+CHECKER_WORDS = [
+    (re.compile(r"\bthe real Pmove\b|\bPmove\b"), "the game's movement code"),
+    (re.compile(r"\bq3map2\b"), "the compiler"),
+    (re.compile(r"\bthe BSP's\b"), "the built map's"),
+    (re.compile(r"\bthe BSP\b"), "the built map"),
+    (re.compile(r"\bBSP\b"), "built map"),
+    (re.compile(r"\bworldspawn\b"), "the world entity"),
+    (re.compile(r"\bstops with G_Error\b"), "stops with an error"),
+    (re.compile(r"\bG_Error\b"), "an error"),
+    (re.compile(r"\bthe movement graph's floor\b"), "the floor players can reach"),
+    (re.compile(r"\bthe movement graph\b|\bthe graph\b"), "the map of where players can go"),
+    (re.compile(r"\bmovement graph\b"), "map of where players can go"),
+    (re.compile(r"\bpeacemap timings has the routes\b"), "the balance review has the routes"),
+    (re.compile(r"\bthe timings\b"), "the balance review's times"),
+    (re.compile(r"\btimings\b"), "times"),
+    (re.compile(r"\bnothing to audit\b"), "nothing to review"),
+    (re.compile(r"\bis audited\b"), "is reviewed"),
+    (re.compile(r"\bthe audit\b"), "the balance review"),
+    (re.compile(r"\bcheck says\b"), "peace check says"),
+    (re.compile(r"\brun check\b"), "run peace check"),
+    (re.compile(r"\bS&D\b"), "Search and Destroy"),
+]
+
+
+def plain_checker_text(text):
+    """A map checker message in the mapper's words: no code names, none of
+    the tool's own words."""
+    text = CHECKER_CITATION.sub("", text)
+    for rx, words in CHECKER_WORDS:
+        text = rx.sub(words, text)
+    return text.strip()
+
+
+def sentence(text):
+    """text as a sentence: a capital first letter (not for a file's or a
+    key's name) and a full stop."""
+    text = text.strip()
+    if not text:
+        return text
+    first = text.split(None, 1)[0]
+    if not any(c in first for c in "._/\\:\"'") and not first.startswith("-"):
+        text = text[:1].upper() + text[1:]
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def split_fix(text):
+    """(what, how to fix it) of a message whose fix follows its last " - "."""
+    what, sep, fix = plain_checker_text(text).rpartition(" - ")
+    if not sep:
+        return sentence(fix), ""
+    return sentence(what), sentence(fix)
+
+
+def checker_generic(prefix=""):
+    """Fields for a message said in the checker's own words (made plain),
+    a prefix such as "PERCH: " taken off."""
+    def fields(m):
+        text = m.string[len(prefix):] if prefix and m.string.startswith(prefix) else m.string
+        what, fix = split_fix(text)
+        return {"detail": what, "fix": fix or "Look at it in Radiant."}
+    return fields
+
+
+def plant_problem(detail, fix):
+    return lambda m: {"site": m.group(1), "detail": detail % m.groups(), "fix": fix}
+
+
+# Every message of the map checker (mapping/check/*.c, its Report calls) as
+# the catalogue's: (the message's start as a pattern, the catalogue id, its
+# fields from the match). A message that is not here is said in the
+# checker's words made plain (checker-problem, checker-note).
+CHECKER_MESSAGES = [(re.compile(rx), id, fields) for rx, id, fields in [
+    # the entity lump and the entities (mapcheck.c)
+    (r"the entity lump has '(.*)' where '\{' belongs", "entity-lump-broken",
+     lambda m: {"detail": "it has '%s' where an entity should start" % m.group(1)}),
+    (r"the entity lump ends or closes inside a key/value pair", "entity-lump-broken",
+     lambda m: {"detail": "it ends in the middle of a key"}),
+    (r"the BSP has no entities", "no-entities", None),
+    (r"the first entity is not worldspawn", "first-not-world", None),
+    (r"(\d+) keys: .*over (\d+)", "too-many-keys", lambda m: {"count": m.group(1), "limit": m.group(2)}),
+    (r"its keys and values take (\d+) bytes: .*over (\d+)", "keys-too-long",
+     lambda m: {"size": m.group(1), "limit": m.group(2)}),
+    (r"--map .* cannot be read: entity numbers are the BSP's", "numbers-not-radiants",
+     lambda m: {"reason": "The map file beside the built map could not be read"}),
+    (r"--map .* does not match the BSP's entities", "numbers-not-radiants",
+     lambda m: {"reason": "The map was changed after it was built"}),
+    # spawns
+    (r"the player box \(30 x 30 x 70", "spawn-in-solid", None),
+    (r"no floor within (\d+) units below the origin: the server puts a spawn", "spawn-in-air",
+     lambda m: {"depth": m.group(1)}),
+    (r"a player spawned here never stands still on walkable ground within \d+ s \(ends at ([^)]*)\)",
+     "spawn-on-steep-floor", lambda m: {"end": checker_point(m.group(1))}),
+    (r"a player spawned here slides (\S+) units before standing still \(at ([^)]*)\)", "spawn-slides",
+     lambda m: {"distance": m.group(1), "end": checker_point(m.group(2))}),
+    (r"overlaps spawn point (\d+)( \(of another set of starts)?.* at least (\d+) units apart", "spawns-overlap",
+     lambda m: {"other": m.group(1) + (" (the other team's: both teams spawn at the start of a round)"
+                                       if m.group(2) else ""), "apart": m.group(3)}),
+    (r"no (team_CTF_redplayer or team_CTF_blueplayer|team_CTF_redplayer|team_CTF_blueplayer): ", "no-team-spawns",
+     lambda m: [{"team": TEAM_OF[c], "classname": c,
+                 "extra": ", and there are none, so the server stops when the first player spawns"
+                 if ", and there are none" in m.string else ""}
+                for c in ("team_CTF_redplayer", "team_CTF_blueplayer") if c in m.group(1)]),
+    (r"only (\d+) (team_CTF_redplayer|team_CTF_blueplayer) \(.* asks for (\d+) or more", "few-team-spawns",
+     lambda m: {"count": m.group(1), "classname": m.group(2), "team": TEAM_OF[m.group(2)],
+                "wanted": m.group(3)}),
+    (r"no info_player_deathmatch: ", "no-deathmatch-spawns", None),
+    (r"only one info_player_deathmatch: ", "one-deathmatch-spawn", None),
+    (r"no info_player_intermission: .*, and there are none", "no-spectator-view-or-spawns", None),
+    (r"no info_player_intermission: ", "no-spectator-view", None),
+    (r"never used: the game takes the first info_player_intermission \(entity (\d+)", "extra-spectator-view",
+     lambda m: {"first": m.group(1)}),
+    (r"flagged 'initial', but only the first such spot \(entity (\d+)\)", "initial-spawn-flag",
+     lambda m: {"first": m.group(1)}),
+    (r"every info_player_deathmatch has \"nohumans\"", "all-spawns-nohumans", None),
+    (r"the intermission and spectator view starts inside solid", "spectator-view-in-solid", None),
+    # items
+    (r"suspended \(spawnflags 1\) with its .* box in solid", "suspended-item-in-solid", None),
+    (r"its box \((\d+) units each way\) starts in solid.* at least (\d+) above it", "item-in-solid",
+     lambda m: {"size": m.group(1), "height": m.group(2)}),
+    (r"no floor within (\d+) units below: the item drops", "item-in-air", lambda m: {"depth": m.group(1)}),
+    # bomb sites
+    (r"no peace_bombsite: ", "no-sites", None),
+    (r"only one peace_bombsite: ", "one-site", None),
+    (r"\"site\" is (-?\d+): only 0 \(A\) and 1 \(B\) exist", "site-number-wrong", lambda m: {"number": m.group(1)}),
+    (r"site (\w) \(\"site\" (-?\d+)\) is already entity (\d+)", "site-duplicate",
+     lambda m: {"letter": m.group(1), "number": m.group(2), "first": m.group(3)}),
+    (r"\"radius\" (\S+) is clamped to (\S+)", "site-radius-out-of-range",
+     lambda m: {"value": m.group(1), "clamped": m.group(2)}),
+    (r"site (\w)'s origin is inside solid", "site-in-solid", lambda m: {"site": m.group(1)}),
+    (r"site (\w) has no floor within (\d+) units below its origin", "site-in-air",
+     lambda m: {"site": m.group(1), "depth": m.group(2)}),
+    (r"site (\w) cannot be planted: nowhere within its radius (\S+) can a player stand", "site-cannot-plant",
+     plant_problem("No player can stand within site %s's radius (%s units): a standing player's middle, 24 units "
+                   "above the feet, must be within that distance of the site's marker.",
+                   "Put the marker 24 to 48 units above the floor it marks, or raise its \"radius\" (press N).")),
+    (r"site (\w) cannot be planted: (\d+) standing spots are within its radius (\S+), but from none",
+     "site-cannot-plant",
+     lambda m: {"site": m.group(1), "detail": "%s spots where a player can stand are within site %s's radius (%s "
+                "units), but from none of them can a standing player's eyes (60 units above the feet) see the "
+                "site's marker." % (m.group(2), m.group(1), m.group(3)),
+                "fix": "Move the marker out from behind or under what blocks it."}),
+    (r"site (\w) cannot be planted: of the (\d+) standing spots within its radius (\S+) that see the site origin, "
+     r"the (\d+) nearest", "site-cannot-plant",
+     lambda m: {"site": m.group(1), "detail": "Of the %s spots within site %s's radius (%s units) that see the "
+                "marker, the %s nearest are not where a player can stand still on walkable floor."
+                % (m.group(2), m.group(1), m.group(3), m.group(4)),
+                "fix": "Give the floor around the site room to stand."}),
+    (r"site (\w) cannot be planted: no standing spot within its radius (\S+) sees its origin", "site-cannot-plant",
+     lambda m: {"site": m.group(1), "detail": "No spot where a player can stand within site %s's radius (%s "
+                "units) sees its marker, so the balance review has no time to it." % (m.group(1), m.group(2)),
+                "fix": "Run peace check %s: it says what is wrong with the site." % REPORT.defaults()["name"]}),
+    (r"a bomb planted at site (\w) \(it rests at ([^)]*)\) cannot be defused: no standing spot within (\d+)",
+     "site-cannot-defuse", lambda m: {"site": m.group(1), "rest": checker_point(m.group(2)), "reach": m.group(3)}),
+    (r"a bomb returned to site (\w) \(.*?\) cannot be picked up: no standing spot within (\d+) of (\S+ \S+ \S+) "
+     r"sees it", "site-bomb-return-unreachable",
+     lambda m: {"site": m.group(1), "reach": m.group(2), "rest": checker_point(m.group(3))}),
+    (r"site (\w) is nearer the middle of the attackers' starts \(team_CTF_redplayer, (\S+) away\) than the "
+     r"defenders' \(team_CTF_blueplayer, (\S+)\)", "site-on-attackers-side",
+     lambda m: {"site": m.group(1), "attackers": m.group(2) + " units", "defenders": m.group(3) + " units"}),
+    # ladder markers
+    (r"ladder marker without an angle", "ladder-marker-no-angle", None),
+    (r"ladder marker: its origin is (.*?) - put it", "ladder-marker-in-solid",
+     lambda m: {"place": {"inside solid": "inside a wall or the floor",
+                          "more than 64 units above any floor": "more than 64 units above the floor"}
+                .get(m.group(1), m.group(1))}),
+    (r"ladder marker: a standing player \(30 x 30 x 70\) does not fit on the floor under it \(([^)]*)\)",
+     "ladder-marker-no-room", lambda m: {"spot": checker_point(m.group(1))}),
+    (r"ladder marker: a player put here never stands on walkable ground \(ends at ([^)]*)\)",
+     "ladder-marker-not-on-floor", lambda m: {"end": checker_point(m.group(1))}),
+    (r"walking from here toward yaw (\S+) for (\d+) s \((\S+) units, ending at ([^)]*)\) never attaches",
+     "ladder-not-reached", lambda m: {"yaw": m.group(1), "seconds": m.group(2), "distance": m.group(3),
+                                      "end": checker_point(m.group(4))}),
+    (r"attaches to a ladder (\d+) ms after setting off toward yaw (\S+), but holding forward climbs only (\S+) "
+     r"units \(z (\S+) to (\S+)\)", "ladder-too-short",
+     lambda m: {"ms": m.group(1), "yaw": m.group(2), "height": m.group(3), "from_z": m.group(4),
+                "to_z": m.group(5)}),
+    (r"attaches (\d+) ms after setting off toward yaw (\S+) and climbs (\S+) units \(z (\S+) to (\S+)\), but stays "
+     r"hanging", "ladder-no-floor-at-top",
+     lambda m: {"height": m.group(3), "from_z": m.group(4), "to_z": m.group(5)}),
+    # where players can go (navgraph.c)
+    (r"timing marker \"([^\"]*)\": entity (\d+) has the same targetname", "timing-marker-twice",
+     lambda m: {"label": m.group(1), "other": m.group(2)}),
+    (r"timing marker \"([^\"]*)\": no floor a standing player fits on within (\d+) units below.*\((\d+) units "
+     r"clear on every side\)", "timing-marker-no-floor",
+     lambda m: {"label": m.group(1), "depth": m.group(2), "clear": m.group(3)}),
+    (r"the floor around \((\S+) (\S+) (\S+)\) \((\d+) spots of the .*a step of (\d+) units, a jump of (\S+)\)",
+     "floor-no-way-back",
+     lambda m: {"point": checker_point(" ".join(m.groups()[:3])), "spots": m.group(4), "step": m.group(5),
+                "jump": m.group(6), "_at": checker_xyz(*m.groups()[:3])}),
+    (r"site (\w) cannot be reached from any of the (\w+)' (\d+) starts", "site-unreachable",
+     lambda m: {"site": m.group(1), "team": m.group(2), "count": m.group(3)}),
+    (r"a player spawned here cannot reach site (\w) \(entity (\d+)\), which (\d+) other (\w+)' starts reach",
+     "spawn-cannot-reach-site",
+     lambda m: {"site": m.group(1), "site_entity": m.group(2), "count": m.group(3), "team": m.group(4)}),
+    (r"this spawn is cut off from the rest of the map: a player spawned here, moving standing up, reaches (\d+) "
+     r"of the (\d+) other info_player_deathmatch and can be reached from (\d+)(.*?) - connect", "spawn-cut-off",
+     lambda m: {"reach": m.group(1), "others": m.group(2), "from_count": m.group(3), "detail": m.group(4)}),
+    # the balance review (audit.c): the review's own words, made plain
+    (r"a player spawned here and one spawned at the defenders' start entity (\d+) \((\S+) away, standing at "
+     r"([^)]*)\) can see each other", "spawns-see-each-other",
+     lambda m: {"detail": "A player spawned here and one spawned at the defenders' spawn (entity %s, %s units "
+                "away, standing at %s) can see each other: Search and Destroy spawns both teams at once, and "
+                "every round after the first starts with no countdown, so they can shoot each other as they "
+                "spawn." % (m.group(1), m.group(2), checker_point(m.group(3))),
+                "fix": "Block the line with a wall or cover (common/clip lets it through)."}),
+    (r"ESCAPE: players walk onto a sky brush", "escape-sky", checker_generic("ESCAPE: ")),
+    (r"ESCAPE: a jump takes a player", "escape-jump", checker_generic("ESCAPE: ")),
+    (r"PERCH: ", "perch", checker_generic("PERCH: ")),
+    (r"SHORTCUT: ", "shortcut", checker_generic("SHORTCUT: ")),
+    (r"HEAD-GLITCH WATCH: ", "head-glitch-watch", checker_generic("HEAD-GLITCH WATCH: ")),
+    (r"nothing to audit", "nothing-to-review", checker_generic()),
+    (r"the start areas see each other", "start-areas-see-each-other", checker_generic()),
+    (r"the sites see each other", "sites-see-each-other", checker_generic()),
+    (r"site \w's plant zone is watched from afar", "site-watched-from-afar", checker_generic()),
+]]
+
+
+def checker_findings(out):
+    """The map checker's finding lines as (level, entity, classname, origin,
+    modes, message): ERROR, WARN and OK."""
+    found = []
+    for line in out:
+        m = MAPCHECK_LINE.match(line)
+        if not m:
+            continue
+        level, num, cls, origin, msg = m.groups()
+        modes = []
+        t = MAPCHECK_TAG.match(msg)
+        if t:
+            modes, msg = t.group(1).split(","), t.group(2)
+        found.append((level, int(num), cls, checker_xyz(*origin.strip("()").split()[:3]), modes, msg))
+    return found
+
+
+MARKER_LABELS = [(re.compile(r"(?i)(ladder marker|walking from here toward yaw|attaches )"), "ladder marker"),
+                 (re.compile(r"(?i)timing marker"), "timing marker")]
+
+
+def checker_label(cls, msg, site=None):
+    """What the mapper calls the entity a finding is about: its markers (any
+    classname; the checker knows them by their targetname) by what they mark."""
+    for rx, label in MARKER_LABELS:
+        if rx.match(msg):
+            return label
+    return messages.entity_name(cls, site)
+
+
+def checker_problems(level, num, cls, origin, modes, msg, radiant, point_of=None):
+    """One of the map checker's ERROR or WARN lines as problems: the
+    catalogue's, else the checker's words made plain. point_of(message):
+    the place a finding about the map as a whole is at, if it names one."""
+    for rx, id, fields in CHECKER_MESSAGES:
+        m = rx.match(msg)
+        if m:
+            break
+    else:
+        what, fix = split_fix(msg)
+        id = "checker-problem" if level == "ERROR" else "checker-note"
+        fields = lambda m, what=what, fix=fix: {"detail": what, "fix": fix or "Look at it in Radiant."}  # noqa: E731
+        m = None
+    made = fields(m) if fields else {}
+    out = []
+    for f in made if isinstance(made, list) else [made]:
+        f = dict(f)
+        at = f.pop("_at", None) or (point_of(msg) if point_of else None)
+        if num > 0:
+            site = None
+            if cls == "peace_bombsite" and f.get("site") in ("A", "B"):
+                site = "AB".index(f["site"])
+            where = Where(entity=num, classname=cls, point=origin, modes=modes,
+                          label=checker_label(cls, msg, site), radiant=radiant)
+        else:
+            where = Where(point=at, modes=modes)
+        out.append(Problem(id, where, **f))
+    return out
+
+
+def say_checker(out, radiant, verbose=False, keep_ok=None, point_of=None):
+    """Says the map checker's findings as problems; its OK lines only with
+    verbose, or those keep_ok(message) wants. Returns (problems, notes)."""
+    problems = notes = 0
+    for level, num, cls, origin, modes, msg in checker_findings(out):
+        if level == "OK":
+            if verbose or (keep_ok and keep_ok(msg)):
+                where = Where(entity=num, classname=cls, point=origin, modes=modes,
+                              label=checker_label(cls, msg)) if num > 0 else Where(modes=modes)
+                say("  Fine: %s: %s" % (where.describe(), sentence(plain_checker_text(msg))))
+            continue
+        for p in checker_problems(level, num, cls, origin, modes, msg, radiant, point_of):
+            OUT.problem(p)
+            if p.severity == "problem":
+                problems += 1
+            else:
+                notes += 1
+    return problems, notes
+
+
+def checker_matches_map(out):
+    """Whether the checker numbered entities as Radiant does (its --map read
+    and matched)."""
+    return not any("does not match the BSP" in s or "cannot be read: entity numbers" in s for s in out)
 
 
 def bsp_numbering_note(path):
-    """Says so once when a BSP's findings cannot use Radiant's numbers (no
-    matching .map beside it)."""
+    """Says so once when a built map's problems cannot use Radiant's numbers
+    (no matching .map beside it)."""
     if Path(path).suffix.lower() == ".bsp" and not load_entities(path)[2]:
-        say(BSP_NUMBERS_NOTE)
+        report("numbers-not-radiants", reason="There is no map file beside the built map that matches it")
+
+
+def run_checker(exe, args):
+    """Runs the map checker; returns (exit code, output lines, error text)."""
+    r = subprocess.run([str(exe)] + [str(a) for a in args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return (r.returncode, r.stdout.decode("utf-8", "replace").splitlines(),
+            r.stderr.decode("utf-8", "replace").strip())
 
 
 def physics(bsp, gametypes, mapfile=None, verbose=False, note=True, extra_errors=0):
-    """Runs mapcheck for the game types; returns (errors, warnings, ok_lines).
-    mapfile: the .map the BSP was compiled from, for Radiant's numbers.
-    extra_errors: ERRORs about the BSP already printed (stale, leaked), which
-    the summary line counts with mapcheck's."""
+    """Runs the map checker (mapping/check) for the game types: spawns,
+    items, bomb sites, ladders and where players can go. Returns (problems,
+    notes, fine lines). mapfile: the .map the built map was made from, for
+    Radiant's numbers. extra_errors is kept for older callers."""
     exe = ensure_mapcheck()
-    cmd = [str(exe)]
+    cmd = []
     for g in gametypes:
-        cmd += ["--gametype", g]                  # mapcheck takes several
+        cmd += ["--gametype", g]                  # the checker takes several
     if mapfile:
         cmd += ["--map", str(mapfile)]
     cmd.append(str(bsp))
-    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out = r.stdout.decode("utf-8", "replace").splitlines()
-    if r.returncode == 2:
-        raise EnvError("mapcheck cannot load %s: %s" % (bsp, r.stderr.decode("utf-8", "replace").strip()))
-    radiant = bool(mapfile) and not any("does not match the BSP" in s or "cannot be read" in s for s in out)
-    if not radiant and note:
-        say(BSP_NUMBERS_NOTE)
-    errors = warnings = oks = 0
-    summary = None
-    for line in out:
-        m = MAPCHECK_LINE.match(line)
-        if m:
-            level, num, cls, where, msg = m.groups()
-            text = "%s entity %s %s %s: %s" % (level, num, cls, where, msg)
-            if level == "OK":
-                oks += 1
-                if verbose:
-                    say(text)
-                continue
-            if level == "ERROR":
-                errors += 1
-            else:
-                warnings += 1
-            say(text, LEVELS[level], (int(num), 0) if radiant and int(num) > 0 else None)
-        elif line.startswith(("PASS", "FAIL")):
-            summary = line                       # mapcheck's last line
-        elif verbose and line.strip():
-            say(line)
-    if r.returncode not in (0, 1):
-        raise EnvError("mapcheck exited %d: %s" % (r.returncode, r.stderr.decode("utf-8", "replace").strip()))
-    if extra_errors:
-        say("physics: FAIL (%d errors, %d warnings)" % (errors + extra_errors, warnings), 3)
-    elif summary:
-        say("physics: " + summary, 3 if summary.startswith("FAIL") else 1)
-    return errors, warnings, oks
+    rc, out, err = run_checker(exe, cmd)
+    if rc == 2:
+        raise EnvError("the map checker could not read the built map %s: %s - build the map again"
+                       % (shown(bsp), err or "no reason given"))
+    radiant = bool(mapfile) and checker_matches_map(out)
+    if not mapfile and note:
+        report("numbers-not-radiants", reason="There is no map file beside the built map")
+    problems, notes = say_checker(out, radiant, verbose)
+    if rc not in (0, 1):
+        raise EnvError("the map checker stopped (exit code %d)%s" % (rc, ": " + err if err else ""))
+    fine = sum(1 for f in checker_findings(out) if f[0] == "OK")
+    return problems, notes, fine
 
 
 def newer_source(bsp):
@@ -3305,19 +3985,18 @@ def newer_source(bsp):
     return None
 
 
-def stale_error(bsp, src):
-    return ("ERROR map: %s was saved after %s was compiled: the BSP is stale, so this does not check the "
-            "map as it is now - compile again" % (src.name, bsp.name))
+def stale_problem(bsp, src):
+    return Problem("stale-build", Where(text="the built map %s" % shown(bsp)), map=src.name, built=Path(bsp).name)
 
 
 def bsp_problems(bsp, stale=True):
-    """The ERROR lines about a compiled BSP itself: older than its .map
-    (stale: whether to ask), or left by a compile that leaked."""
+    """The problems of a built map itself: older than its .map (stale:
+    whether to ask), or left by a build that leaked."""
     found = []
     src = newer_source(bsp) if stale else None
     if src:
-        found.append(stale_error(Path(bsp), src))
-    leak = leak_error(bsp)
+        found.append(stale_problem(Path(bsp), src))
+    leak = leak_problem(bsp)
     if leak:
         found.append(leak)
     return found
@@ -3328,16 +4007,18 @@ def cmd_physics(args):
     if bsp.suffix.lower() != ".bsp":
         bsp = bsp.with_suffix(".bsp")
     if not bsp.is_file():
-        raise EnvError("%s does not exist: compile the map first" % bsp)
+        raise EnvError("%s is not built yet: build it first (peace build %s)" % (shown(bsp), bsp.stem))
+    REPORT.begin(bsp, "physics")
     mapfile = bsp.with_suffix(".map")
     gts, how = gametype_list(args.gametype, bsp)
-    say("== physics %s %s" % (bsp, gametypes_note(gts, how)))
-    problems = bsp_problems(bsp)
-    for text in problems:
-        say(text, 3)
-    e, w, _ = physics(bsp, gts, mapfile if mapfile.is_file() else None, args.verbose,
-                      extra_errors=len(problems))
-    return 1 if e or problems else 0
+    say("Checking the spawns, items, bomb sites and ladders of %s for %s ..." % (bsp.stem, messages.modes_text(gts)))
+    found = bsp_problems(bsp)
+    for p in found:
+        OUT.problem(p)
+    e, w, _ = physics(bsp, gts, mapfile if mapfile.is_file() else None, args.verbose)
+    e += sum(1 for p in found if p.severity == "problem")
+    say("Checked %s: %s." % (bsp.stem, counted(e, w)), 3 if e else 1)
+    return 1 if e else 0
 
 
 # ---------------------------------------------------------------------------
@@ -3345,116 +4026,160 @@ def cmd_physics(args):
 # ---------------------------------------------------------------------------
 
 def scratch_compile(mapfile, mode="bsp-only"):
-    """A geometry-only compile of the .map as it is now, in a temporary
-    folder, so check never runs physics on a stale BSP and never touches the
-    mapper's own (lit) .bsp. mode "bsp-vis" adds a full vis (the audit's
-    PVS). Returns (temp folder, bsp); raises EnvError."""
+    """A geometry-only build of the .map as it is now, in a temporary
+    folder, so check never reads a built map older than the map and never
+    touches the mapper's own (lit) one. mode "bsp-vis" adds what can be seen
+    from where (the balance review's). A leak's line and picture go beside
+    the map itself. Returns (temp folder, built map), or (None, None) when
+    it did not build (the problem was said); raises EnvError."""
     tmp = Path(tempfile.mkdtemp(prefix="peacemap-check-"))
     copy = tmp / mapfile.name
     shutil.copy2(str(mapfile), str(copy))
     try:
-        rc = compile_map(copy, mode, quiet=True, relay=False)
+        rc = compile_map(copy, mode, quiet=True, relay=False, owner=mapfile)
     except EnvError:
         shutil.rmtree(str(tmp), ignore_errors=True)
         raise
     bsp = copy.with_suffix(".bsp")
     if rc or not bsp.is_file():
-        lin = copy.with_suffix(".lin")
-        if lin.is_file():
-            # the leak's line, where Radiant's File, Pointfile looks for it
-            shutil.copy2(str(lin), str(mapfile.with_suffix(".lin")))
-            note("the leak's line is in %s: open it with Radiant's File, Pointfile" % mapfile.with_suffix(".lin"))
         shutil.rmtree(str(tmp), ignore_errors=True)
         return None, None
     return tmp, bsp
 
 
-def check(path, gametype, verbose=False):
-    """lint + rules + physics, for the map as it is now. For a .map whose
-    BSP is missing or older, physics runs on a geometry-only compile made in
-    a temporary folder. Where physics runs, the rules mapcheck also reports
-    (the counts and the sites' keys) are printed once, by physics. A check
-    whose physics could not run is INCOMPLETE (exit 1), never a PASS."""
-    path = Path(path)
-    if not path.is_file():
-        raise EnvError("%s does not exist" % path)
-    gts, how = gametype_list(gametype, path)
-    ext = path.suffix.lower()
-    if ext in (".map", ".reg"):
-        mapfile, bsp = path, path.with_suffix(".bsp")
-    elif ext == ".bsp":
-        bsp, mapfile = path, path.with_suffix(".map")
-    else:
-        raise EnvError("%s: give a .map or a .bsp" % path)
-    source = mapfile if mapfile.suffix.lower() == ".map" and mapfile.is_file() else None
-    errors = warnings = 0
-    incomplete = None
-    tmp = None
-    compiled = True             # bsp is the map's compile: not one that failed
-    bsp_numbering_note(path)
-    try:
-        if ext != ".bsp" and (not bsp.is_file() or bsp.stat().st_mtime < mapfile.stat().st_mtime):
-            note("%s %s: checking a geometry-only compile of the .map as it is now (your .bsp is left alone)"
-                 % (bsp.name, "is older than the .map" if bsp.is_file() else "does not exist yet"))
-            try:
-                tmp, bsp = scratch_compile(mapfile)
-                if bsp is None:
-                    errors += 1                       # compile_map printed the ERROR
-                    incomplete = "the map did not compile"
-                    bsp = mapfile.with_suffix(".bsp")
-                    compiled = False
-            except EnvError as err:
-                incomplete = "the map could not be compiled to check its physics: %s" % err
-                compiled = False
-        # the BSP's own problems: stale (a .bsp given), or its compile leaked
-        problems = bsp_problems(bsp, stale=ext == ".bsp") if compiled and bsp.is_file() else []
-        say("== lint %s" % path)
-        f = lint(path, compiled=bsp if ext != ".bsp" and not incomplete and bsp.is_file() else None)
-        finish_step("lint", f, summary=False)
-        errors += f.count("ERROR")
-        warnings += f.count("WARN")
+class CheckRun:
+    """What check's steps share: the map, the built map they read (a
+    temporary one when the map's own is missing or older), the game modes,
+    and why the check could not finish (unfinished, a plain sentence, and
+    fix), if it could not."""
 
-        if not incomplete:
+    def __init__(self, path, gametypes, verbose=False):
+        self.path = Path(path)
+        self.ext = self.path.suffix.lower()
+        if self.ext in (".map", ".reg"):
+            self.mapfile, self.bsp = self.path, self.path.with_suffix(".bsp")
+        elif self.ext == ".bsp":
+            self.bsp, self.mapfile = self.path, self.path.with_suffix(".map")
+        else:
+            raise EnvError("%s is not a map: check takes a .map file (or a built .bsp)" % shown(self.path))
+        self.source = self.mapfile if self.mapfile.suffix.lower() == ".map" and self.mapfile.is_file() else None
+        self.gametypes = gametypes
+        self.verbose = verbose
+        self.tmp = None
+        self.built = True                # self.bsp is the map's: not a build that failed
+        self.unfinished = self.fix = None
+        self.entities = None             # the entities step's findings (the movement step may say some)
+        self.bsp_problems = []
+
+    def stop(self, why, fix):
+        if not self.unfinished:
+            self.unfinished, self.fix = why, fix
+
+    def prepare(self):
+        """Builds the map as it is now when its own built map is missing or
+        older (geometry only, in a temporary folder), and finds the problems
+        of the built map itself."""
+        if self.ext != ".bsp" and (not self.bsp.is_file() or self.bsp.stat().st_mtime < self.mapfile.stat().st_mtime):
+            if self.verbose:
+                note("%s: checking a quick build of the map as it is now, made in a temporary folder (your own "
+                     "built map is left alone)" % ("the built map is older than the map" if self.bsp.is_file()
+                                                   else "the map is not built yet"))
+            try:
+                self.tmp, bsp = scratch_compile(self.mapfile)
+                if bsp is None:
+                    self.built = False
+                    self.stop("The map did not build (see above)", "Fix what is said above, save, and check again.")
+                else:
+                    self.bsp = bsp
+            except EnvError as err:
+                self.built = False
+                self.stop("The map could not be built: %s" % err, "Run peace setup to see what is missing.")
+        if self.built and self.bsp.is_file():
+            # a built map given to check: older than its map? its build leaked?
+            self.bsp_problems = bsp_problems(self.bsp, stale=self.ext == ".bsp")
+        if not self.unfinished:
             try:
                 ensure_mapcheck()
             except EnvError as err:
-                incomplete = "the map checker is missing: %s" % err
+                self.stop("The map checker is missing: %s" % err, "Run peace setup: it says how to get it.")
 
-        say("== rules %s %s" % (path, gametypes_note(gts, how)))
-        f = rules(path, gts)
-        shared = f if incomplete else f.without_physics()
-        finish_step("rules", shared, summary=False)
-        errors += shared.count("ERROR")
-        warnings += shared.count("WARN")
-        say("== physics %s %s" % (path if tmp else bsp, gametypes_note(gts, how)))
-        for text in problems:
-            say(text, 3)
-        errors += len(problems)
-        if not incomplete:
-            try:
-                e, w, _ = physics(bsp, gts, source, verbose, note=ext != ".bsp", extra_errors=len(problems))
-                errors += e
-                warnings += w
-            except EnvError as err:
-                incomplete = "the map checker did not run: %s" % err
-                rest = Findings(gts)
-                rest.items = [i for i in f.items if i["physics"]]
-                finish_step("rules", rest, summary=False)
-                errors += rest.count("ERROR")
-                warnings += rest.count("WARN")
+    def cleanup(self):
+        if self.tmp:
+            shutil.rmtree(str(self.tmp), ignore_errors=True)
+            self.tmp = None
+
+
+def check_files(run):
+    """Every texture, model and sound the map uses is one of Peace's."""
+    built = run.bsp if run.ext != ".bsp" and run.built and run.bsp.is_file() and not run.unfinished else None
+    lint(run.path, compiled=built).emit()
+
+
+def check_entities(run):
+    """What the game does with each entity, in each mode."""
+    run.entities = rules(run.path, run.gametypes)
+    # the map checker says the problems both find (the counts, the sites'
+    # keys) itself, so they are said once: here only when it cannot run
+    (run.entities if run.unfinished else run.entities.without_physics()).emit()
+
+
+def check_movement(run):
+    """Spawns, items, bomb sites and ladders, with the game's own movement
+    (the map checker, mapping/check)."""
+    for p in run.bsp_problems:
+        OUT.problem(p)
+    if run.unfinished:
+        return
+    try:
+        physics(run.bsp, run.gametypes, run.source, run.verbose, note=run.ext != ".bsp")
+    except EnvError as err:
+        run.stop("The map checker did not run: %s" % err, "Build the map again (peace build %s), then check "
+                 "again." % run.path.stem)
+        rest = Findings(run.gametypes)
+        rest.items = [i for i in run.entities.items if i["physics"]]
+        rest.emit()
+
+
+# The checks peace check runs, in order. Each takes the CheckRun and says its
+# problems with report() (or OUT.problem); check counts them. To add a check
+# (the mantle check from the mantle branch, for one), write its function and
+# add it to this list: nothing else needs to change.
+CHECKS = [
+    ("its textures, models and sounds", check_files),
+    ("its entities", check_entities),
+    ("its spawns, items, bomb sites and ladders", check_movement),
+]
+
+
+def check(path, gametype, verbose=False):
+    """Checks the map as it is now, for the game modes (gametype: a mode,
+    a list, or "arena" for its menu entry's): every check in CHECKS. Returns
+    0 when nothing must be fixed (notes allowed), 1 otherwise; a check that
+    could not finish is never a pass."""
+    path = Path(path)
+    if not path.is_file():
+        raise EnvError("there is no map %s" % shown(path))
+    gts, how = gametype_list(gametype, path)
+    run = CheckRun(path, gts, verbose)
+    if REPORT.map is None:
+        REPORT.begin(path, "check")
+    REPORT.modes = list(gts)
+    before = OUT.counted()
+    say("Checking %s for %s ..." % (path.stem, messages.modes_text(gts)))
+    bsp_numbering_note(path)
+    try:
+        run.prepare()
+        for name, step in CHECKS:
+            if verbose:
+                say("Checking %s ..." % name)
+            step(run)
     finally:
-        if tmp:
-            shutil.rmtree(str(tmp), ignore_errors=True)
-    if errors:
-        say("check: FAIL (%d errors, %d warnings)%s"
-            % (errors, warnings, "; physics did not run" if incomplete else ""), 3)
-        return 1
-    if incomplete:
-        say("check: INCOMPLETE (%d warnings): %s - so spawns, items, sites and ladders are unchecked" %
-            (warnings, incomplete), 3)
-        return 1
-    say("check: PASS (%d warnings)" % warnings)
-    return 0
+        run.cleanup()
+    if run.unfinished:
+        report("check-not-finished", Where(text=shown(path)), reason=run.unfinished, fix=run.fix)
+    problems, notes = OUT.counted(before)
+    say("Checked %s: %s." % (path.stem, counted(problems, notes)), 3 if problems else 1)
+    return 1 if problems else 0
 
 
 # ---------------------------------------------------------------------------
@@ -3575,7 +4300,9 @@ def timings_table(d):
     if d["rotations"]:
         lines.append("")
     for s in stuck:
-        lines.append("note: the replay of %s - the graph's time is shown, marked ~ and *" % s)
+        # "note: the replay of" is what .github/workflows/maps.yml looks for
+        lines.append("note: the replay of %s did not reach its end - the time along the map of where players "
+                     "can go is shown instead, marked ~ and *" % s)
     while lines and not lines[-1]:
         lines.pop()
     return lines
@@ -3818,24 +4545,11 @@ def timings_picture(d):
 
 
 def timings_findings(out, radiant):
-    """mapcheck's lines: findings printed as physics prints them (OK lines
-    only for the graph and the spawns); returns the ERROR and WARN counts."""
-    errors = warnings = 0
-    for line in out:
-        m = MAPCHECK_LINE.match(line)
-        if not m:
-            continue
-        level, num, cls, where, msg = m.groups()
-        if level == "OK" and ("peacemap timings has the routes" in msg or "movement graph" not in msg and
-                              "info_player_deathmatch reaches" not in msg):
-            continue
-        if level == "ERROR":
-            errors += 1
-        elif level == "WARN":
-            warnings += 1
-        say("%s entity %s %s %s: %s" % (level, num, cls, where, msg), LEVELS[level],
-            (int(num), 0) if radiant and level != "OK" and int(num) > 0 else None)
-    return errors, warnings
+    """The map checker's findings for the balance review's times, said as
+    check says them (of its fine lines, only the floor map's and the
+    spawns'); returns (problems, notes)."""
+    return say_checker(out, radiant, keep_ok=lambda msg: "peacemap timings has the routes" not in msg and (
+        "movement graph" in msg or "info_player_deathmatch reaches" in msg))
 
 
 def cmd_timings(args):
@@ -3859,23 +4573,27 @@ def cmd_timings(args):
     image = Path(args.image) if args.image else timings_image_path(bsp)
     json_out = json_target(args.json)
     source = mapfile if mapfile.suffix.lower() == ".map" and mapfile.is_file() else None
-    say("== timings %s [%s]%s" % (path, gt, "" if how == "asked" else " (%s)" % how))
+    if REPORT.map is None:
+        REPORT.begin(path, "timings")
+    say("Balance review, part 1 of 2: how long players take to get places (%s, in %s)"
+        % (path.stem, messages.MODE_NAMES.get(gt, gt)))
     tmp = None
     problems = []
     timed = bsp
     try:
         if ext != ".bsp" and (not bsp.is_file() or bsp.stat().st_mtime < mapfile.stat().st_mtime):
-            # as check: a geometry-only compile of the .map as it is now
-            note("%s %s: timing a geometry-only compile of the .map as it is now (your .bsp is left alone)"
-                 % (bsp.name, "is older than the .map" if bsp.is_file() else "does not exist yet"))
+            # as check: a geometry-only build of the .map as it is now
+            note("Timing a quick build of the map as it is now, made in a temporary folder (your own built map "
+                 "is left alone).")
             tmp, timed = scratch_compile(mapfile)
             if timed is None:
-                say("timings: FAIL - the map did not compile (above)", 3)
+                say("The times could not be worked out: the map did not build (see above).", 3)
+                old_verdict("timings", 1, 0)
                 return 1
         else:
             problems = bsp_problems(bsp, stale=ext == ".bsp")
-        for text in problems:
-            say(text, 3)
+        for p in problems:
+            OUT.problem(p)
         exe = ensure_mapcheck()
         fd, json_path = tempfile.mkstemp(prefix="peacemap-timings-", suffix=".json")
         os.close(fd)
@@ -3890,11 +4608,11 @@ def cmd_timings(args):
             r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             out = r.stdout.decode("utf-8", "replace").splitlines()
             if r.returncode not in (0, 1) or not os.path.getsize(json_path):
-                raise EnvError("mapcheck --timings failed (exit %d): %s" % (
-                    r.returncode, r.stderr.decode("utf-8", "replace").strip() or "no output"))
-            radiant = bool(source) and not any("does not match the BSP" in s or "cannot be read" in s for s in out)
-            if not radiant:
-                say(BSP_NUMBERS_NOTE)
+                raise EnvError("the map checker could not time the map (exit code %d): %s" % (
+                    r.returncode, r.stderr.decode("utf-8", "replace").strip() or "it gave no reason"))
+            radiant = bool(source) and checker_matches_map(out)
+            if not source:
+                report("numbers-not-radiants", reason="There is no map file beside the built map")
             errors, warnings = timings_findings(out, radiant)
             with open(json_path, "rb") as fh:
                 d = json.loads(fh.read().decode("utf-8"))
@@ -3906,7 +4624,7 @@ def cmd_timings(args):
         if tmp:
             shutil.rmtree(str(tmp), ignore_errors=True)
     nodes = sum(1 for n in d["nodes"] if n[3] < 0)
-    say("graph: %d floor spots on a %d-unit grid, %d moves; running at %d u/s (class speed 1.0), sprinting x%s "
+    say("Where players can go: %d floor spots on a %d-unit grid, %d moves; running at %d u/s (class speed 1.0), sprinting x%s "
         "for %.0f s at a time; %.1f s" % (nodes, d["grid"], len(d["edges"]), d["speed"], fmt_num(d["sprint_scale"]),
                                           d["sprint_ms"] / 1000.0, time.time() - started))
     for line in timings_table(d):
@@ -3914,15 +4632,13 @@ def cmd_timings(args):
     data = timings_picture(d)
     image.parent.mkdir(parents=True, exist_ok=True)
     image.write_bytes(data)
-    say("picture: %s" % image)
+    say("Picture: %s" % shown(image))
     if args.json:
-        say("graph and routes: %s" % args.json)
-    errors += len(problems)
-    if errors:
-        say("timings: FAIL (%d errors, %d warnings)" % (errors, warnings), 3)
-        return 1
-    say("timings: PASS (%d warnings)" % warnings)
-    return 0
+        say("Where players can go and the routes, as JSON: %s" % args.json)
+    errors += sum(1 for p in problems if p.severity == "problem")
+    say("Balance review, part 1 of 2 (times): %s." % counted(errors, warnings), 3 if errors else 1)
+    old_verdict("timings", errors, warnings)
+    return 1 if errors else 0
 
 
 # ---------------------------------------------------------------------------
@@ -4413,27 +5129,14 @@ def audit_point(msg):
 
 
 def audit_findings(out, radiant):
-    """mapcheck's lines for the audit: ERROR and WARN, and the audit's own OK
-    lines; returns the ERROR and WARN counts. In Radiant, a finding at a place
-    (a landing, a line's end, a far watcher) is a point a click marks; one
-    about an entity (a start, a site) selects it."""
-    errors = warnings = 0
-    keep = ("movement graph", "perch ", "watch ")   # the rest of the OK lines are in the report
-    for line in out:
-        m = MAPCHECK_LINE.match(line)
-        if not m:
-            continue
-        level, num, cls, where, msg = m.groups()
-        if level == "OK" and not any(k in msg for k in keep):
-            continue
-        if level == "ERROR":
-            errors += 1
-        elif level == "WARN":
-            warnings += 1
-        point = audit_point(msg) if level != "OK" else None
-        select = (int(num), 0) if radiant and level != "OK" and int(num) > 0 and not point else None
-        say("%s entity %s %s %s: %s" % (level, num, cls, where, msg), LEVELS[level], select, point)
-    return errors, warnings
+    """The map checker's findings for the sight lines, said as check says
+    them (of its fine lines, the floor map's and the intended perches' and
+    watches'; the rest are in the report); returns (problems, notes). In
+    Radiant, a finding at a place (a landing, a line's end, a far watcher)
+    is a point a click marks; one about an entity (a start, a site) selects
+    it."""
+    keep = ("movement graph", "perch ", "watch ")
+    return say_checker(out, radiant, keep_ok=lambda msg: any(k in msg for k in keep), point_of=audit_point)
 
 
 def json_target(path):
@@ -4475,7 +5178,10 @@ def cmd_audit(args):
     image = Path(args.image) if args.image else audit_image_path(bsp)
     json_out = json_target(args.json)
     source = mapfile if mapfile.suffix.lower() == ".map" and mapfile.is_file() else None
-    say("== audit %s [%s]%s" % (path, gt, "" if how == "asked" else " (%s)" % how))
+    if REPORT.map is None:
+        REPORT.begin(path, "audit")
+    say("Balance review, part 2 of 2: sight lines and positions (%s, in %s)"
+        % (path.stem, messages.MODE_NAMES.get(gt, gt)))
     tmp = None
     problems = []
     audited = bsp
@@ -4485,19 +5191,20 @@ def cmd_audit(args):
             # always - the sight lines need the PVS a full vis makes (a quick
             # compile's fast vis lets nearly every pair through); the mapper's
             # own .bsp is left alone
-            note("auditing a geometry and full-vis compile of %s as it is now, made in a temporary folder (your "
-                 ".bsp is left alone)" % mapfile.name)
+            note("Building %s as it is now, with what can be seen from where, in a temporary folder (your own "
+                 "built map is left alone)." % mapfile.stem)
             tmp, audited = scratch_compile(mapfile, "bsp-vis")
             if audited is None:
-                say("audit: FAIL - the map did not compile (above)", 3)
+                say("The sight lines could not be reviewed: the map did not build (see above).", 3)
+                old_verdict("audit", 1, 0)
                 return 1
         else:
             problems = bsp_problems(bsp, stale=True)
             if not bsp_has_pvs(bsp):
-                note("%s has no vis (or a vis of one cluster): every pair of spots is traced (minutes on a big map) - "
-                     "compile it with --final, or audit the .map" % bsp.name)
-        for text in problems:
-            say(text, 3)
+                note("The built map %s does not record what can be seen from where, so every pair of spots is "
+                     "tried (minutes on a big map): build it with --final, or review the .map." % bsp.name)
+        for p in problems:
+            OUT.problem(p)
         exe = ensure_mapcheck()
         fd, json_path = tempfile.mkstemp(prefix="peacemap-audit-", suffix=".json")
         os.close(fd)
@@ -4512,11 +5219,11 @@ def cmd_audit(args):
             r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             out = r.stdout.decode("utf-8", "replace").splitlines()
             if r.returncode not in (0, 1) or not os.path.getsize(json_path):
-                raise EnvError("mapcheck --audit failed (exit %d): %s" % (
-                    r.returncode, r.stderr.decode("utf-8", "replace").strip() or "no output"))
-            radiant = bool(source) and not any("does not match the BSP" in s or "cannot be read" in s for s in out)
-            if not radiant:
-                say(BSP_NUMBERS_NOTE)
+                raise EnvError("the map checker could not review the sight lines (exit code %d): %s" % (
+                    r.returncode, r.stderr.decode("utf-8", "replace").strip() or "it gave no reason"))
+            radiant = bool(source) and checker_matches_map(out)
+            if not source:
+                report("numbers-not-radiants", reason="There is no map file beside the built map")
             errors, warnings = audit_findings(out, radiant)
             with open(json_path, "rb") as fh:
                 d = json.loads(fh.read().decode("utf-8"))
@@ -4532,16 +5239,14 @@ def cmd_audit(args):
     data = audit_picture(d)
     image.parent.mkdir(parents=True, exist_ok=True)
     image.write_bytes(data)
-    say("picture: %s" % image)
+    say("Picture: %s" % shown(image))
     if args.json:
-        say("audit data: %s" % args.json)
-    say("audit took %.1f s" % (time.time() - started))
-    errors += len(problems)
-    if errors:
-        say("audit: FAIL (%d errors, %d warnings)" % (errors, warnings), 3)
-        return 1
-    say("audit: PASS (%d warnings)" % warnings)
-    return 0
+        say("The review's data, as JSON: %s" % args.json)
+    say("The sight lines took %.1f s to review." % (time.time() - started))
+    errors += sum(1 for p in problems if p.severity == "problem")
+    say("Balance review, part 2 of 2 (sight lines): %s." % counted(errors, warnings), 3 if errors else 1)
+    old_verdict("audit", errors, warnings)
+    return 1 if errors else 0
 
 
 # ---------------------------------------------------------------------------
@@ -4627,6 +5332,12 @@ def run_q3map2(cmd, relay, quiet=False):
                     first = False
                     continue
                 first = False
+                # q3map2's errors and its leak are level 3, which ends Radiant's
+                # reading (watchbsp.cpp): sent as level 2, so the tool's own
+                # explanation still arrives; the run's last line stops the
+                # build. Every node starts a frame (inout.cpp xml_SendNode).
+                if body.startswith(b'<message level="3">'):
+                    body = b'<message level="2">' + body[len(b'<message level="3">'):]
                 relay.frame(body)
             conn.close()
     rc = p.wait()
@@ -4660,28 +5371,37 @@ def inside(path, folder):
         return False
 
 
-def compile_map(path, mode="quick", threads=None, quiet=False, relay=True):
-    """q3map2 on the stage; the .bsp lands beside the map. quiet: q3map2's
-    output only on a failure (check's scratch compile)."""
+# what each of the compiler's steps works out, in the mapper's words
+STEP_NAMES = {"-meta": "the brushes, and whether the map is sealed", "-vis": "what can be seen from where",
+              "-light": "the lighting"}
+
+
+def compile_map(path, mode="quick", threads=None, quiet=False, relay=True, owner=None, steps_shown=False):
+    """Builds the map with the compiler (q3map2) from Peace's own files only
+    (the folder stage() fills); the built map (.bsp) lands beside the map.
+    quiet: the compiler's own output only when it fails; steps_shown: one
+    line a step even then. relay: without quiet, the compiler's messages go
+    to Radiant as they come. owner: the map the mapper edits when path is a
+    copy of it (check's): a leak's line and picture go beside the owner, and
+    problems name it. Returns 0, or 1 when it did not build (said)."""
     mapfile = Path(path).resolve()
+    owner = Path(owner).resolve() if owner else mapfile
     if mapfile.suffix.lower() not in (".map", ".reg"):
-        raise EnvError("%s: compile takes a .map (or a Radiant region .reg)" % path)
+        raise EnvError("%s is not a map: build takes a .map file (or a .reg region Radiant saved)" % shown(path))
     if not mapfile.is_file():
-        raise EnvError("%s does not exist" % mapfile)
-    if in_stage(mapfile) and not inside(mapfile, STAGE_MAPS):
+        raise EnvError("there is no map %s" % shown(mapfile))
+    if in_stage(owner) and not inside(owner, STAGE_MAPS):
         # (Radiant's own maps folder is a plain one only where no link can
         # be made: link_stage_maps; maps saved there are fine)
-        warn("%s is inside mapping/.stage, which is not under version control: save it in mapping/maps "
-             "(File, Save as)" % mapfile)
+        report("map-in-tool-folder", Where(text=shown(owner)), file=owner.name)
     try:
         ents = read_map(mapfile)
     except (MapReadError, ValueError) as e:
-        say("ERROR map: %s cannot be read as a .map (%s) - save it again from Radiant" % (mapfile.name, e), 3)
+        report("map-unreadable", Where(text=shown(owner)), file=owner.name, error=str(e))
         return 1
     if not ents or not any(e.prims for e in ents):
         # q3map2 crashes on a map with no brushes (exit -11)
-        say("ERROR map: %s has no brushes, so there is nothing to build - start from a room the tool makes "
-            "(peace new NAME), or build a closed room yourself, save, then build" % mapfile.name, 3)
+        report("no-brushes", Where(text=shown(owner)), file=owner.name)
         return 1
     q3map2, source = resolve_q3map2()
     stage(quiet=True)
@@ -4690,34 +5410,47 @@ def compile_map(path, mode="quick", threads=None, quiet=False, relay=True):
     if threads:
         base += ["-threads", str(threads)]
     stages = COMPILE_STAGES[mode]
+    relay = relay and not quiet
     if not quiet:
-        note("compile %s (%s, %d stage%s) with %s [%s] on the Peace-only stage %s"
-             % (mapfile.name, mode, len(stages), "" if len(stages) == 1 else "s", q3map2, source, STAGE))
+        note("Building %s (%s): %d step%s, with the compiler %s (%s)"
+             % (owner.name, mode, len(stages), "" if len(stages) == 1 else "s", q3map2, source))
     started = time.time()
     for n, extra in enumerate(stages):
         cmd = base[:1] + extra[:1] + base[1:] + extra[1:] + [str(mapfile)]
+        what = STEP_NAMES.get(extra[0], extra[0])
         if not quiet:
-            note("stage %d/%d: q3map2 %s" % (n + 1, len(stages), " ".join(extra)))
+            note("Step %d of %d: %s (the compiler's options: %s)" % (n + 1, len(stages), what, " ".join(extra)))
+        elif steps_shown and len(stages) > 1:
+            say("  step %d of %d: %s ..." % (n + 1, len(stages), what))
         rc, leaked, lines = run_q3map2(cmd, OUT.link if relay else None, quiet)
         if rc != 0:
             if quiet:
+                say("The compiler's last lines:")
                 for line in lines[-40:]:
-                    print(line, flush=True)
-            say("ERROR map: q3map2 %s %s - read its output above" % (
-                extra[0], "crashed (signal %d)" % -rc if rc < 0 else "failed (exit %d)" % rc), 3)
+                    say("  | " + line)
+            fields = {"step": n + 1, "steps": len(stages), "stepname": what}
+            if rc < 0:
+                report("build-crashed", Where(text=shown(owner)), signal=" (signal %d)" % -rc, **fields)
+            else:
+                report("build-failed", Where(text=shown(owner)), code=rc, **fields)
             return 1
         if leaked:
-            say("ERROR map: the map leaks: the void outside reaches an entity, so q3map2 cannot tell inside "
-                "from outside (no vis, broken light) - in Radiant use File, Pointfile to see the leak's line "
-                "(%s) and seal the hole with a structural brush" % mapfile.with_suffix(".lin").name, 3)
+            lin = mapfile.with_suffix(".lin")
+            if owner != mapfile and lin.is_file():
+                try:
+                    shutil.copy2(str(lin), str(owner.with_suffix(".lin")))     # for Radiant's File, Pointfile
+                except OSError:
+                    pass
+            OUT.problem(leak_problem_from_line(lin, owner, sent=bool(relay and OUT.link)))
             return 1
-    bsp = mapfile.with_suffix(".bsp")
+    clear_leak(owner)
     if not quiet:
-        note("compiled %s in %.1f s" % (bsp, time.time() - started))
+        note("Built %s in %.1f s" % (shown(mapfile.with_suffix(".bsp")), time.time() - started))
     return 0
 
 
 def cmd_compile(args):
+    REPORT.begin(args.map, "compile")
     mode = "bsp-only" if args.bsp_only else "final" if args.final else "quick"
     return compile_map(args.map, mode, args.threads)
 
@@ -4793,28 +5526,30 @@ def temp_basepath(game):
 
 COLOR = re.compile(r"\^[^^]")
 
-# Console lines that say a map did not load as made, from the code that prints them
-LOG_PROBLEMS = [
-    (re.compile(r"^ERROR: (.*)"), "ERROR", "the server dropped the map (Com_Error): {0}"),
-    (re.compile(r"^Sys_Error: (.*)|Couldn't load default\.cfg"), "ERROR", "the engine stopped: {0}"),
-    (re.compile(r"^SND: map has no peace_bombsite"), "ERROR",
-     "no peace_bombsite: S&D never starts a round (g_snd.c:155) - place sites A and B"),
-    (re.compile(r"^SND: invalid or duplicate bomb site (-?\d+)"), "ERROR",
-     "bomb site {0} was freed as invalid or a duplicate (g_snd.c:129-131) - fix the sites' \"site\" keys"),
-    (re.compile(r"^FinishSpawningItem: (\S+) startsolid at (.*)"), "ERROR",
-     "{0} at {1} starts in solid and was freed (g_items.c:1061-1066) - raise it off the floor and walls"),
-    (re.compile(r"^(\S+) doesn't have a spawn function"), "WARN",
-     "{0} has no spawn function and was freed (g_spawn.c:294)"),
-    (re.compile(r"^G_PickTarget: target (.*) not found"), "WARN", "target {0} names no entity (g_utils.c:216)"),
-    (re.compile(r"^(func_train .*|Train corner .*|path_corner with no targetname.*|untargeted .*|"
-                r".* is a bad target|Couldn't find teleporter destination|.*has random >= wait|"
-                r"Couldn't find target for misc_partal_surface)$"), "WARN", "{0}"),
+# Console lines that say a map did not load as made, from the code that
+# prints them: (pattern, the catalogue's id, its fields from the match)
+LOG_PROBLEMS = [(re.compile(rx), id, fields) for rx, id, fields in [
+    (r"^ERROR: (.*)", "game-stopped-map", lambda m: {"detail": m.group(1)}),       # Com_Error
+    (r"^Sys_Error: (.*)", "game-stopped-map", lambda m: {"detail": m.group(1)}),
+    (r"Couldn't load default\.cfg", "game-stopped-map", lambda m: {"detail": m.group(0)}),
+    (r"^SND: map has no peace_bombsite", "no-sites", None),                         # g_snd.c:155
+    (r"^SND: invalid or duplicate bomb site (-?\d+)", "game-removed-site",          # g_snd.c:129-131
+     lambda m: {"number": m.group(1)}),
+    (r"^FinishSpawningItem: (\S+) startsolid at (.*)", "game-removed-item",         # g_items.c:1061-1066
+     lambda m: {"item": m.group(1), "at": checker_point(m.group(2))}),
+    (r"^(\S+) doesn't have a spawn function", "unknown-entity",                     # g_spawn.c:294
+     lambda m: {"classname": m.group(1)}),
+    (r"^G_PickTarget: target (.*) not found", "target-missing",                      # g_utils.c:216
+     lambda m: {"target": m.group(1)}),
+    (r"^(func_train .*|Train corner .*|path_corner with no targetname.*|untargeted .*|.* is a bad target|"
+     r"Couldn't find teleporter destination|.*has random >= wait|Couldn't find target for misc_partal_surface)$",
+     "game-said", lambda m: {"detail": m.group(1)}),
     # the game's own map warnings (g_utils.c:255, g_items.c:1110-1180); the
     # engine's other WARNING lines (sound, network, ...) are not the map's
-    (re.compile(r"^WARNING: (Entity used itself\.|No team_\w+ in map)"), "WARN", "{0}"),
-    (re.compile(r"spawndummy: (.*)"), "WARN", "spawndummy: {0}"),
-    (re.compile(r"Received signal (\d+)"), "SIGNAL", "{0}"),
-]
+    (r"^WARNING: (Entity used itself\.|No team_\w+ in map)", "game-said", lambda m: {"detail": m.group(1)}),
+    (r"spawndummy: (.*)", "game-said", lambda m: {"detail": "the training dummy: " + m.group(1)}),
+    (r"Received signal (\d+)", "game-crashed", lambda m: {"signal": m.group(1)}),
+]]
 
 
 NO_DISPLAY = re.compile(r"SDL_Init\( SDL_INIT_VIDEO \) FAILED|GLimp_Init\(\) - could not load OpenGL")
@@ -4823,42 +5558,43 @@ NO_DISPLAY = re.compile(r"SDL_Init\( SDL_INIT_VIDEO \) FAILED|GLimp_Init\(\) - c
 NO_MODULE = re.compile(r"VM_Create on (\w+) failed")
 
 
-def scan_log(lines, name, gt, dedicated):
-    problems = []
+def scan_log(lines, name, gt, dedicated, log="the output above"):
+    """What the game's output says went wrong with the map, as problems.
+    log: where the whole output is, for the fixes."""
+    found = []
     loaded = False
     begun = 0
+    where = Where(text="while the game ran %s" % name)
     for raw in lines:
         line = COLOR.sub("", raw).strip()
         if NO_DISPLAY.search(line):
-            raise EnvError("the client could not open a window (%s): run test from your desktop session, or "
-                           "use 'test --dedicated', which needs no display" % line)
+            raise EnvError("the game could not open a window (%s) - play the map from your own desktop, not over "
+                           "a remote connection" % line)
         m = NO_MODULE.search(line)
         if m:
-            raise EnvError("the engine could not load its %s module (\"%s\"; the lines above say why): rebuild "
-                           "the game, or name a working build with 'peacemap.py config --game DIR'"
-                           % (m.group(1), m.group(0)))
+            raise EnvError("the game could not load its %s part (\"%s\"; the lines above say why) - build the "
+                           "game again, then run peace setup to see that the tool finds it" % (m.group(1), m.group(0)))
         if line == "------- Game Initialization -------":
             loaded = True
         if line.startswith("ClientBegin: "):
             begun += 1
-        for rx, level, msg in LOG_PROBLEMS:
+        for rx, id, fields in LOG_PROBLEMS:
             m = rx.search(line)
             if not m:
                 continue
-            if level == "SIGNAL":
-                if m.group(1) not in ("2", "15"):       # ours: SIGTERM, or Ctrl+C
-                    problems.append(("ERROR", "the engine crashed (signal %s)" % m.group(1)))
+            if id == "game-crashed" and m.group(1) in ("2", "15"):    # ours: SIGTERM, or Ctrl+C
                 break
-            if gt != GT_SND and "peace_bombsite" in msg:
+            if gt != GT_SND and id == "no-sites":
                 break
-            groups = [g or line for g in m.groups()] or [line]
-            problems.append((level, msg.format(*groups)))
+            f = fields(m) if fields else {}
+            f.setdefault("log", log)
+            found.append(Problem(id, where, **f))
             break
     if not loaded:
-        problems.append(("ERROR", "the game never initialised on %s: read the output above" % name))
+        found.append(Problem("game-never-started", where, map=name, log=log))
     elif dedicated and begun < 2:
-        problems.append(("WARN", "only %d of the 2 training dummies entered the game" % begun))
-    return problems
+        found.append(Problem("dummy-missing", where, count=begun, log=log))
+    return found
 
 
 def test_setup(args, report=True):
@@ -4906,16 +5642,12 @@ def cmd_test(args, setup=None):
     bsp = target if target.suffix.lower() == ".bsp" else target.with_suffix(".bsp")
     if not bsp.is_file():
         raise EnvError("%s does not exist: compile the map first" % bsp)
-    src = bsp.with_suffix(".map")
-    # about the BSP, not the run: counted in the verdict with scan_log's
-    pre = []
-    if src.is_file() and src.stat().st_mtime > bsp.stat().st_mtime:
-        pre.append(("WARN", "%s is older than %s: testing the old compile" % (bsp.name, src.name)))
-    if bsp_leaked(bsp):
-        pre.append(("WARN", "%s leaks: it loads, but q3map2 could not tell inside from outside - "
-                            "'check' says how to find the hole" % bsp.name))
-    for level, msg in pre:
-        say("%s map: %s" % (level, msg), LEVELS[level])
+    if REPORT.map is None:
+        REPORT.begin(bsp, "test")
+    # about the built map, not the run: said first, counted with the game's
+    pre = bsp_problems(bsp)
+    for p in pre:
+        OUT.problem(p)
     name = bsp.stem
     gt = GAMETYPES[args.gametype]
     game, binary, home, explicit = setup or test_setup(args)
@@ -4994,25 +5726,26 @@ def cmd_test(args, setup=None):
     finally:
         if tmp:
             shutil.rmtree(str(tmp), ignore_errors=True)
-    problems = scan_log(lines, name, gt, args.dedicated)
-    for level, msg in problems:
-        say("%s map: %s" % (level, msg), LEVELS[level])
-    problems = pre + problems
-    errors = sum(1 for level, _ in problems if level == "ERROR")
+    found = scan_log(lines, name, gt, args.dedicated)
+    for problem in found:
+        OUT.problem(problem)
+    found = pre + found
+    errors = sum(1 for f in found if f.severity == "problem")
+    notes = len(found) - errors
+    mode = MENU.get(args.gametype, args.gametype)
     if args.dedicated:
         if errors:
-            say("test: FAIL (%d errors, %d warnings) after %d s on the dedicated server"
-                % (errors, len(problems) - errors, args.seconds), 3)
-            return 1
-        say("test: PASS (%d warnings): %s loaded in %s and ran %d s" %
-            (len(problems), name, args.gametype, args.seconds))
-        return 0
-    if errors:
-        say("test: FAIL (%d errors, %d warnings): read the game's output above" % (errors, len(problems) - errors), 3)
-        return 1
-    say("test: PASS (%d warnings): %s loaded in %s; the game exited (code %s)"
-        % (len(problems), name, args.gametype, p.returncode))
-    return 0
+            say("Tried %s in %s for %d s on a server: %s." % (name, mode, args.seconds, counted(errors, notes)), 3)
+        else:
+            say("Tried %s in %s for %d s on a server: it loaded, %s." % (name, mode, args.seconds,
+                                                                         counted(0, notes)))
+    elif errors:
+        say("Played %s in %s: %s (the game's output is above)." % (name, mode, counted(errors, notes)), 3)
+    else:
+        say("Played %s in %s: it loaded, %s; the game closed (exit code %s)."
+            % (name, mode, counted(0, notes), p.returncode))
+    old_verdict("test", errors, notes)
+    return 1 if errors else 0
 
 
 # ---------------------------------------------------------------------------
@@ -5023,30 +5756,30 @@ def cmd_install(args):
     target = Path(args.map).resolve()
     bsp = target if target.suffix.lower() == ".bsp" else target.with_suffix(".bsp")
     if not bsp.is_file():
-        raise EnvError("%s does not exist: compile the map first" % bsp)
+        raise EnvError("%s is not built yet - build it first (peace build %s --final)" % (shown(bsp), bsp.stem))
+    REPORT.begin(bsp, "install")
     into = Path(args.into).resolve() if args.into else ASSETS
     name = bsp.stem
     stale = newer_source(bsp)
     if stale:
-        say("install: refused: %s was saved after %s was compiled - compile it again (Peace: compile final), "
-            "then install" % (stale.name, bsp.name), 3)
+        OUT.problem(stale_problem(bsp, stale))
+        say("Not installed: build it again first (peace build %s --final)." % name, 3)
         return 1
-    leak = leak_error(bsp)
+    leak = leak_problem(bsp)
     if leak:
-        say(leak, 3)
-        say("install: refused: %s leaks (above)" % bsp.name, 3)
+        OUT.problem(leak)
+        say("Not installed: the map leaks (above).", 3)
         return 1
     vis, light = bsp_vis_light(bsp)
     if not (vis and light):
-        say("install: refused: %s has no %s: it was compiled --bsp-only, or its compile stopped - compile it "
-            "with 'compile --final' (Peace: compile final), then install"
-            % (bsp.name, "vis or light" if not (vis or light) else "vis" if not vis else "light"), 3)
+        say("Not installed: %s was built without %s - build it with full lighting first (peace build %s "
+            "--final)." % (bsp.name, "lighting or what can be seen from where" if not (vis or light) else
+                           "what can be seen from where" if not vis else "lighting", name), 3)
         return 1
-    # the compiled map, checked as it will be played: lint (the BSP's own
-    # shaders), rules and physics for the game types its .arena lists
+    # the built map, checked as it will be played: its textures (the built
+    # map's own), entities and movement for the modes its menu entry lists
     if check(bsp, "arena"):
-        say("install: refused: %s does not pass check (above) - fix the map, compile and install again"
-            % bsp.name, 3)
+        say("Not installed: fix the problems above, build it again and install again.", 3)
         return 1
     copies = [(bsp, into / "maps" / bsp.name)]
     arena = find_beside(bsp, "scripts", name, (".arena",))
@@ -5562,13 +6295,14 @@ def build_quietly(mapfile, mode, verbose=False):
     started = time.time()
     if not verbose:
         say("Building %s%s ..." % (mapfile.stem, " with full lighting" if mode == "final" else ""))
-    if compile_map(mapfile, mode, quiet=not verbose):
+    if compile_map(mapfile, mode, quiet=not verbose, steps_shown=True):
         return None
     return time.time() - started
 
 
 def cmd_build(args):
     path = source_of(resolve_map(args.map), "build")
+    REPORT.begin(path, "build")
     took = build_quietly(path, "final" if args.final else "quick", args.verbose)
     if took is None:
         say("%s did not build: fix what is said above, save, and build again." % path.stem, 3)
@@ -5579,14 +6313,21 @@ def cmd_build(args):
 
 def cmd_check(args):
     path = resolve_map(args.map)
+    REPORT.begin(path, "check")
     return check(path, args.mode or args.gametype or "arena", args.verbose)
 
 
 def cmd_balance(args):
     """The optional balance review: today's timings and audit, as they are."""
     path = resolve_map(args.map)
+    REPORT.begin(path, "balance")
+    say("Balance review of %s (optional: nothing in it stops the map being played or added to the game)."
+        % path.stem)
+    before = OUT.counted()
     a = cmd_timings(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
     b = cmd_audit(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
+    problems, notes = OUT.counted(before)
+    say("Balance review of %s: %s." % (path.stem, counted(problems, notes)), 3 if max(a, b) else 1)
     return max(a, b)
 
 
@@ -5849,16 +6590,20 @@ def start_game(bsp, name, mode, gt, setup, dedicated, seconds, started, parts, v
             shutil.rmtree(str(tmp), ignore_errors=True)
     if not lines:
         lines = console
-    problems = scan_log(lines, name, gt, False)
+    log = shown(PLAY_LOG)
+    problems = scan_log(lines, name, gt, False, log)
     if state["in"] is None:
-        problems.append(("ERROR", "the game %s before you were in the map" % (
-            "stopped" if dedicated else "closed")))
-    for level, msg in problems:
-        say("%s map: %s" % (level, msg), LEVELS[level])
-    if any(level == "ERROR" for level, _ in problems):
+        problems.append(Problem("game-closed-early", Where(text="while the game ran %s" % name),
+                                how="stopped" if dedicated else "closed", log=log))
+    bad = any(p.severity == "problem" for p in problems)
+    if bad:
+        say("The game's last lines:")
         for line in lines[-15:]:
             say("  | " + line)
-        say("The game's whole output is in %s" % shown(PLAY_LOG), 3)
+    for p in problems:
+        OUT.problem(p)
+    if bad:
+        say("The game's whole output is in %s" % log, 3)
         return 1
     say("Played %s; the game %s." % (name, "ran %d s" % seconds if dedicated else "is closed"))
     return 0
@@ -6285,6 +7030,8 @@ def main(argv=None):
     p.set_defaults(func=cmd_ci)
 
     args = ap.parse_args(argv)
+    global RUNNING
+    RUNNING = args.command
     if args.command == "help":
         if args.topic:
             topic = sub.choices.get(args.topic)
@@ -6298,50 +7045,66 @@ def main(argv=None):
         ap.print_help()
         return 2
     status = 2
+    doing = COMMAND_VERBS.get(args.command, "do it")
     try:
         if getattr(args, "connect", None):
             OUT.link = RadiantLink(args.connect)
         status = args.func(args)
         return status
     except EnvError as e:
-        msg = "peacemap: error: %s" % e
-        OUT.error(msg)
+        # the tool could not do it (something missing, a name taken): one
+        # plain line, what to do after its " - "
+        what, sep, fix = str(e).rpartition(" - ")
+        if not sep:
+            what, fix = str(e), ""
+        OUT.error("Could not %s: %s%s" % (doing, sentence(what), " " + sentence(fix) if fix else ""))
+        REPORT.add(Problem("could-not", Where(text="the command peace %s" % args.command),
+                           detail=sentence(what), fix=sentence(fix) if fix else ""))
         status = 2
         return status
     except subprocess.CalledProcessError as e:
-        msg = "peacemap: error: %s failed (exit %d): read its output above" % (
-            " ".join(str(c) for c in e.cmd) if isinstance(e.cmd, (list, tuple)) else e.cmd, e.returncode)
-        OUT.error(msg)
+        prog = Path(str(e.cmd[0] if isinstance(e.cmd, (list, tuple)) else e.cmd).split()[0]).name
+        OUT.error("Could not %s: the program %s stopped with exit code %d (its output is above)."
+                  % (doing, prog, e.returncode))
+        REPORT.add(Problem("could-not", Where(text="the command peace %s" % args.command),
+                           detail="The program %s stopped with exit code %d." % (prog, e.returncode),
+                           fix="Its output is shown above the problem."))
         status = 2
         return status
     except KeyboardInterrupt:
+        OUT.error("Stopped (Ctrl+C).")
         status = 2
         return status
     except Exception:
         # a fault in the tool itself: the details go to a file, never to the screen
-        OUT.error("peacemap: the map tool hit a problem of its own (a fault in the tool, not in your map): %s"
-                  % log_fault(argv))
+        OUT.error(messages.report_fault(ERROR_LOG, "was trying to %s" % doing, argv))
+        REPORT.add(Problem("tool-fault", Where(text="the command peace %s" % args.command),
+                           doing="was trying to %s" % doing, log=str(ERROR_LOG.resolve())))
         status = 2
         return status
     finally:
+        try:
+            REPORT.finish(status)
+        except Exception:
+            pass                              # the problems file is the window's; never a fault of its own
         OUT.close(status, args.command)
 
 
 ERROR_LOG = MAPPING / "peacemap-error.log"
 
-
-def log_fault(argv):
-    """Appends the current exception's details to mapping/peacemap-error.log;
-    says where they went."""
-    import traceback
-    try:
-        with open(str(ERROR_LOG), "a", encoding="utf-8") as f:
-            f.write("==== %s: peace %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
-                                            " ".join(sys.argv[1:] if argv is None else argv)))
-            traceback.print_exc(file=f)
-        return "the details are in %s" % shown(ERROR_LOG)
-    except OSError:
-        return "and its details could not be saved"
+# What each command does, for "Could not ..." and a fault's line
+COMMAND_VERBS = {
+    "setup": "set up the tool", "new": "make the map", "edit": "open the map in the editor",
+    "build": "build the map", "play": "play the map", "check": "check the map",
+    "add-to-game": "add the map to the game", "remove-from-game": "take the map out of the game",
+    "balance": "run the balance review", "window": "open the tool's window", "config": "change the settings",
+    "editor": "get the editor", "stage": "gather Peace's files for the editor", "radiant": "open the editor",
+    "compile": "build the map", "lint": "check the map's textures, models and sounds",
+    "rules": "check the map's entities", "physics": "check the map's spawns, items, bomb sites and ladders",
+    "timings": "time the routes through the map", "audit": "review the map's sight lines",
+    "test": "start the game in the map", "playtest": "play the map", "install": "install the map",
+    "ci": "check the example maps",
+}
 
 
 if __name__ == "__main__":

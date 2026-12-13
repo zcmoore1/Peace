@@ -19,9 +19,16 @@ libraries, no fonts, no third-party art:
 output_dir instead of writing (exit 1 on a difference). Only integers and
 IEEE +, -, *, / on floats are used (no sqrt or hypot), so each is the same
 bytes on every platform and Python version.
+
+The map tool (peacemap.py new and add-to-game) draws the same plan from any
+.map with draw_map_levelshot(), and marks that picture as its own in the
+TGA's image ID (levelshot_is_ours): a picture without the mark, or whose
+pixels no longer match it, is the mapper's and is never drawn over.
 """
 
+import hashlib
 import os
+import re
 import struct
 import sys
 from pathlib import Path
@@ -107,7 +114,44 @@ FONT = {
     "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
     "&": [".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"],
     " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
+    # the rest of the alphabet, the digits and some punctuation, for the
+    # names mappers give their maps
+    "G": [".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".###."],
+    "H": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "J": ["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
+    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+    "Q": [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+    "V": ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+    "W": ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "#.#.#", ".#.#."],
+    "X": ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+    "Z": ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
+    "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+    "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+    "3": ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."],
+    "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+    "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+    "6": ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."],
+    "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+    "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+    "9": [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
+    "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
+    "'": ["..#..", "..#..", ".#...", ".....", ".....", ".....", "....."],
+    ".": [".....", ".....", ".....", ".....", ".....", ".##..", ".##.."],
+    ",": [".....", ".....", ".....", ".....", ".##..", "..#..", ".#..."],
+    ":": [".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."],
+    "!": ["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."],
+    "?": [".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."],
+    "(": ["...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#."],
+    ")": [".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#..."],
+    "/": [".....", "....#", "...#.", "..#..", ".#...", "#....", "....."],
+    "+": [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
 }
+
+
+def plan_title(name):
+    """name in the letters FONT has: upper case, anything else a space."""
+    return "".join(c if c in FONT else " " for c in str(name).upper())
 
 PLAN_BG = (16, 21, 28)
 PLAN_GRID = (22, 29, 38)
@@ -180,7 +224,7 @@ class Canvas(object):
 
     def text(self, x, y, s, scale, color):
         for ch in s:
-            glyph = FONT[ch]
+            glyph = FONT.get(ch, FONT[" "])
             for gy, row in enumerate(glyph):
                 for gx, bit in enumerate(row):
                     if bit == "#":
@@ -203,18 +247,54 @@ def _shade(color, top, height):
     return tuple(min(255, c * f // 256) for c in color)
 
 
-def map_plan(build, title, w=W, h=H):
-    """An overhead plan of a mapgen.py map, as a top-to-bottom list of
-    (r, g, b). North is to the right and east is down: on an S&D map the
-    attackers come in from the left and the defenders hold the right. The
-    scale is the largest k / 16 pixels a unit that fits the map in the image
-    with room for the labels."""
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import mapgen
-    m = getattr(mapgen, build)()
+class PlanBrush(object):
+    """What a plan needs of a brush: its bounds and its faces' shaders
+    (names as a .map writes them, without textures/)."""
 
-    brushes = [b for b in m.world_brushes if isinstance(b, mapgen.Brush)]
+    def __init__(self, mins, maxs, shaders):
+        self.mins, self.maxs, self.shaders = tuple(mins), tuple(maxs), set(shaders)
+
+
+def _mapgen():
+    sys.dont_write_bytecode = True
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import mapgen
+    return mapgen
+
+
+def map_plan(build, title, w=W, h=H):
+    """An overhead plan (draw_plan) of a mapgen.py map, from its builder."""
+    mapgen = _mapgen()
+    m = getattr(mapgen, build)()
+    brushes = [PlanBrush(b.mins, b.maxs, (s.shader for s in b.sides.values()))
+               for b in m.world_brushes if isinstance(b, mapgen.Brush)]
+    return draw_plan(brushes, m.entities, title, w, h)
+
+
+def _int(v, default=0):
+    m = re.match(r"\s*([-+]?\d+)", v or "")
+    return int(m.group(1)) if m else default
+
+
+def _xy(e):
+    """An entity's origin x and y as whole units, or None."""
+    parts = (e.get("origin") or "").split()
+    try:
+        return int(float(parts[0])), int(float(parts[1]))
+    except (IndexError, ValueError):
+        return None
+
+
+def draw_plan(brushes, entities, title, w=W, h=H):
+    """An overhead plan, as a top-to-bottom list of (r, g, b). brushes:
+    PlanBrush, the floor at z = 0; entities: dicts of a map's keys. North is
+    to the right and east is down: on an S&D map the attackers come in from
+    the left and the defenders hold the right. The scale is the largest
+    k / 16 pixels a unit that fits the map in the image with room for the
+    labels."""
+    mapgen = _mapgen()
     top = max(b.maxs[2] for b in brushes)
     floor = [b for b in brushes if b.maxs[2] <= 0]
     fx0 = min(b.mins[0] for b in floor)
@@ -252,13 +332,13 @@ def map_plan(build, title, w=W, h=H):
             img.rect(ix0, gy, ix1, gy + 1, PLAN_FLOOR_GRID)
 
     def shaders(b):
-        return set(s.shader for s in b.sides.values())
+        return b.shaders
 
     # tool brushes (hint planes, clip) draw nothing in the game: none in the plan
     brushes = [b for b in brushes if not all(n.startswith("common/") for n in shaders(b))]
 
-    sites = dict((int(e.get("site", "0")), e) for e in m.entities
-                 if e["classname"] == "peace_bombsite")
+    sites = dict((_int(e.get("site", "0")), e) for e in entities
+                 if e.get("classname") == "peace_bombsite" and _xy(e))
     # standing brushes, lowest first; a site pad glows in its site's colour
     standing = [b for b in brushes if b.mins[2] >= 0 and b.maxs[2] > 0 and b.mins[2] < top
                 and b.mins[2] == 0]
@@ -278,7 +358,7 @@ def map_plan(build, title, w=W, h=H):
         img.rect(x0, y0, x1, y1, color)
         img.frame(x0, y0, x1, y1, tuple(c * 3 // 5 for c in color))
     for index, e in sorted(sites.items()):
-        sx, sy, _ = (int(float(v)) for v in e["origin"].split())
+        sx, sy = _xy(e)
         cx, cy = to_image(sx, sy)
         color = PLAN_SITE.get(index, PLAN_TEXT)
         img.disc(cx * 4 + 2, cy * 4 + 2, 4 * 30, color, 72)
@@ -307,10 +387,10 @@ def map_plan(build, title, w=W, h=H):
             img.frame(x0, y0, x1, y1, (200, 206, 214), 160)
     # the starts: S&D's when the map has them, else the deathmatch spots;
     # then the items
-    classes = set(e["classname"] for e in m.entities)
+    classes = set(e.get("classname", "") for e in entities)
     teams = "team_CTF_redplayer" in classes or "team_CTF_blueplayer" in classes
-    for e in m.entities:
-        cls = e["classname"]
+    for e in entities:
+        cls = e.get("classname", "")
         if teams:
             color = {"team_CTF_redplayer": PLAN_ATTACK,
                      "team_CTF_blueplayer": PLAN_DEFEND}.get(cls)
@@ -320,18 +400,21 @@ def map_plan(build, title, w=W, h=H):
         if not color:
             r = 7
             color = next((c for prefix, c in PLAN_ITEMS if cls.startswith(prefix)), None)
-        if not color:
+        if not color or not _xy(e):
             continue
-        sx, sy, _ = (int(float(v)) for v in e["origin"].split())
+        sx, sy = _xy(e)
         cx, cy = to_image(sx, sy)
         img.disc(cx * 4 + 2, cy * 4 + 2, r + 4, (10, 10, 12))
         img.disc(cx * 4 + 2, cy * 4 + 2, r, color)
-    # labels in the margins
+    # labels in the margins; a long name in smaller letters, cut to fit
     mid = h // 2 - 7
     if teams:
         img.text((ix0 - _text_width("ATK", 2)) // 2, mid, "ATK", 2, PLAN_ATTACK)
         img.text(ix1 + (w - ix1 - _text_width("DEF", 2)) // 2, mid, "DEF", 2, PLAN_DEFEND)
-    img.text((w - _text_width(title, 2)) // 2, iy1 + (h - iy1 - 14) // 2, title, 2, PLAN_TEXT)
+    scale = 2 if _text_width(title, 2) <= w - 8 else 1
+    while title and _text_width(title, scale) > w - 8:
+        title = title[:-1]
+    img.text((w - _text_width(title, scale)) // 2, iy1 + (h - iy1 - 7 * scale) // 2, title, scale, PLAN_TEXT)
     return img.pixels()
 
 
@@ -375,6 +458,244 @@ def outpost_plan(w=W, h=H):
 
 def kilnyard_plan(w=W, h=H):
     return map_plan("build_sd_kilnyard", "KILNYARD", w, h)
+
+
+# ---------------------------------------------------------------------------
+# a plan from any .map (the map tool's new maps, and maps edited in Radiant)
+# ---------------------------------------------------------------------------
+_MAP_TOKEN = re.compile(r'"([^"]*)"|(//[^\n]*)|([{}()])|([^\s{}()"]+)')
+
+
+def _map_tokens(text):
+    for m in _MAP_TOKEN.finditer(text):
+        if m.group(2):
+            continue                                  # a comment
+        if m.group(1) is not None:
+            yield m.group(1), True
+        else:
+            yield m.group(3) or m.group(4), False
+
+
+def _num(t):
+    try:
+        return float(t)
+    except ValueError:
+        return 0.0
+
+
+def read_map_plan(text):
+    """(PlanBrush list in map units, entity key dicts) of a .map's text:
+    every entity's brushes and patches (the worldspawn's, func_group's, any
+    brush entity's). A brush's bounds come from its planes' corners, a
+    patch's from its control points. Classic brushes and brushDef both."""
+    toks = list(_map_tokens(text))
+    n = len(toks)
+    brushes, entities = [], []
+
+    def is_(k, s):
+        return k < n and not toks[k][1] and toks[k][0] == s
+
+    def skip_group(k):
+        """past the balanced ( ... ) or { ... } that opens at k"""
+        opening = toks[k][0]
+        closing = {"(": ")", "{": "}"}[opening]
+        depth = 0
+        while k < n:
+            if is_(k, opening):
+                depth += 1
+            elif is_(k, closing):
+                depth -= 1
+                if depth == 0:
+                    return k + 1
+            k += 1
+        return k
+
+    def faces(k):
+        """the faces from k to the closing }: (planes, shaders, past the })"""
+        planes, shaders = [], set()
+        while k < n and not is_(k, "}"):
+            if not is_(k, "("):
+                k += 1
+                continue
+            pts = []
+            while len(pts) < 3 and is_(k, "(") and is_(k + 4, ")"):
+                pts.append(tuple(_num(toks[k + c][0]) for c in (1, 2, 3)))
+                k += 5
+            if len(pts) < 3:
+                k += 1
+                continue
+            if is_(k, "("):                       # brushDef's texture matrix
+                k = skip_group(k)
+            if k < n:
+                shaders.add(toks[k][0])
+            planes.append(_plane(pts))
+            k += 1
+            while k < n and not is_(k, "(") and not is_(k, "}"):
+                k += 1
+        return planes, shaders, k + 1
+
+    def primitive(k):
+        """a brush or patch whose { is just before k; returns past its }"""
+        head = toks[k][0] if k < n else ""
+        if head in ("patchDef2", "patchDef3") and is_(k + 1, "{"):
+            end = skip_group(k + 1)
+            shader = toks[k + 2][0] if k + 2 < n else ""
+            nums = [_num(t) for t, q in toks[k + 3:end] if not q and t not in "(){}"]
+            # the size group (5 numbers, patchDef3 7), then points of x y z s t
+            pts = nums[7 if head == "patchDef3" else 5:]
+            corners = [pts[m:m + 3] for m in range(0, len(pts) - 4, 5)]
+            if corners:
+                brushes.append(PlanBrush([min(c[a] for c in corners) for a in range(3)],
+                                         [max(c[a] for c in corners) for a in range(3)], [shader]))
+            k = end
+        elif head == "brushDef" and is_(k + 1, "{"):
+            planes, shaders, k = faces(k + 2)
+            box = _brush_bounds(planes)
+            if box:
+                brushes.append(PlanBrush(box[0], box[1], shaders))
+        else:
+            planes, shaders, k = faces(k)
+            box = _brush_bounds(planes)
+            if box:
+                brushes.append(PlanBrush(box[0], box[1], shaders))
+            return k
+        while k < n and not is_(k, "}"):         # the primitive's own }
+            k += 1
+        return k + 1
+
+    k = 0
+    while k < n:
+        if not is_(k, "{"):
+            k += 1
+            continue
+        ent = {}
+        k += 1
+        while k < n and not is_(k, "}"):
+            t, q = toks[k]
+            if q:
+                ent[t] = toks[k + 1][0] if k + 1 < n else ""
+                k += 2
+            elif t == "{":
+                k = primitive(k + 1)
+            else:
+                k += 1
+        entities.append(ent)
+        k += 1
+    return brushes, entities
+
+
+def _plane(pts):
+    """(normal, dist) of a face's three points as q3map2 makes it: the
+    normal (p0 - p1) x (p2 - p1), facing out of the brush."""
+    p0, p1, p2 = pts
+    a = (p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2])
+    b = (p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2])
+    nx, ny, nz = a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5 or 1.0
+    nx, ny, nz = nx / length, ny / length, nz / length
+    return (nx, ny, nz), nx * p1[0] + ny * p1[1] + nz * p1[2]
+
+
+def _brush_bounds(planes):
+    """The bounds of the corners where three planes meet inside all the
+    others (rounded to whole units), or None."""
+    corners = []
+    count = len(planes)
+    for a in range(count):
+        for b in range(a + 1, count):
+            for c in range(b + 1, count):
+                (n1, d1), (n2, d2), (n3, d3) = planes[a], planes[b], planes[c]
+                # Cramer's rule on n . x = d
+                det = (n1[0] * (n2[1] * n3[2] - n2[2] * n3[1]) - n1[1] * (n2[0] * n3[2] - n2[2] * n3[0])
+                       + n1[2] * (n2[0] * n3[1] - n2[1] * n3[0]))
+                if abs(det) < 1e-9:
+                    continue
+                x = (d1 * (n2[1] * n3[2] - n2[2] * n3[1]) - n1[1] * (d2 * n3[2] - n2[2] * d3)
+                     + n1[2] * (d2 * n3[1] - n2[1] * d3)) / det
+                y = (n1[0] * (d2 * n3[2] - n2[2] * d3) - d1 * (n2[0] * n3[2] - n2[2] * n3[0])
+                     + n1[2] * (n2[0] * d3 - d2 * n3[0])) / det
+                z = (n1[0] * (n2[1] * d3 - d2 * n3[1]) - n1[1] * (n2[0] * d3 - d2 * n3[0])
+                     + d1 * (n2[0] * n3[1] - n2[1] * n3[0])) / det
+                if all(n[0] * x + n[1] * y + n[2] * z <= d + 0.01 for n, d in planes):
+                    corners.append((x, y, z))
+    if not corners:
+        return None
+    return ([int(round(min(p[i] for p in corners))) for i in range(3)],
+            [int(round(max(p[i] for p in corners))) for i in range(3)])
+
+
+SPAWNS = ("team_CTF_redplayer", "team_CTF_blueplayer", "info_player_deathmatch", "info_player_start")
+FEET = 24       # a spawn's origin is MINS_Z above the feet (bg_public.h)
+
+
+def plan_from_map(mapfile, title, w=W, h=H):
+    """draw_plan of a .map file: the floor is the highest top under the
+    lowest spawn point (its feet are 24 below its origin), or the lowest top
+    of all when there are none. Brushes reaching down through the floor are
+    drawn from it."""
+    brushes, entities = read_map_plan(Path(mapfile).read_text(encoding="utf-8", errors="replace"))
+    if not brushes:
+        raise ValueError("%s has no brushes to draw" % mapfile)
+    floors = []
+    for e in entities:
+        if e.get("classname") not in SPAWNS:
+            continue
+        parts = (e.get("origin") or "").split()
+        if len(parts) != 3:
+            continue
+        x, y, z = (_num(p) for p in parts)
+        under = [b.maxs[2] for b in brushes
+                 if b.mins[0] <= x <= b.maxs[0] and b.mins[1] <= y <= b.maxs[1] and b.maxs[2] <= z - FEET + 8]
+        floors.append(max(under) if under else int(z) - FEET)
+    zf = min(floors) if floors else min(b.maxs[2] for b in brushes)
+    shifted = []
+    for b in brushes:
+        lo, hi = list(b.mins), list(b.maxs)
+        lo[2] -= zf
+        hi[2] -= zf
+        if lo[2] < 0 < hi[2]:
+            lo[2] = 0
+        shifted.append(PlanBrush(lo, hi, b.shaders))
+    return draw_plan(shifted, entities, plan_title(title), w, h)
+
+
+# The image ID of a levelshot the map tool drew: this, then the first 16 hex
+# digits of the SHA-256 of the pixel data after it (the engine's TGA reader
+# skips the ID: tr_image_tga.c)
+TOOL_MARK = b"peacemap levelshot "
+
+
+def marked_tga_bytes(w, h, px):
+    """tga_bytes with the map tool's mark in the image ID."""
+    plain = tga_bytes(w, h, px)
+    body = plain[18:]
+    ident = TOOL_MARK + hashlib.sha256(body).hexdigest()[:16].encode("ascii")
+    return bytes((len(ident),)) + plain[1:18] + ident + body
+
+
+def levelshot_is_ours(path):
+    """Whether path is a levelshot the map tool drew and nobody changed
+    since: a TGA with the tool's mark whose pixels still match it."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    if len(data) < 18 or data[1] != 0 or data[2] != 2:
+        return False
+    ident = data[18:18 + data[0]]
+    if not ident.startswith(TOOL_MARK):
+        return False
+    body = data[18 + data[0]:]
+    return ident[len(TOOL_MARK):] == hashlib.sha256(body).hexdigest()[:16].encode("ascii")
+
+
+def draw_map_levelshot(mapfile, title, path):
+    """Draws a .map's plan into path as the map tool's own levelshot."""
+    data = marked_tga_bytes(W, H, plan_from_map(mapfile, title))
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
 
 
 SHOTS = {

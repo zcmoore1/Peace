@@ -1,58 +1,73 @@
 #!/usr/bin/env python3
-"""peacemap: Peace's map tool.
+r"""Peace's map tool: make a map, play it, put it in the game.
 
-Makes stock NetRadiant-custom (NRC) a Peace editor, compiles maps with
-Peace-only data, checks them the way the game uses them and starts the game
-on them. Standard library only, Python 3.8 or later, Linux first (the owner
-maps on Linux) and Windows. Paths may hold spaces.
+On Windows double-click mapping\peace.cmd, or run it with a command:
+mapping\peace.cmd new my_map. Elsewhere: mapping/peace new my_map.
 
-  python3 mapping/tools/peacemap.py COMMAND ...      (python on Windows)
+  setup                          see what is ready; it gets the editor and the
+                                 map checker when they are missing
+  new NAME [--modes sd,tdm,ffa] [--size small|medium|large]
+                                 a new map in mapping/maps: a closed, lit room
+                                 with both teams' spawns, bomb sites A and B,
+                                 a spectator view, a menu entry and a picture
+  edit [MAP]                     open it in Radiant (an example opens as your copy)
+  build MAP [--final]            build it (--final: full lighting)
+  play MAP [--mode sd|tdm|ffa] [--choose-mode]
+                                 build, check and start the game in it; Search
+                                 and Destroy alone has practice settings and a
+                                 training dummy to defend
+  check MAP [--mode sd|tdm|ffa]  look for problems
+  add-to-game MAP                put the finished map in the game's menu
+  remove-from-game MAP           take it out again, exactly as before
+  balance MAP                    optional balance review: run times, sight lines
+  window                         the tool's window
 
-  config [--nrc DIR] [--game DIR] [--homepath DIR]   write or print mapping/peacemap.local.json
-  editor [--dir DIR] [--build] [--force]   get NetRadiant-custom 20260114 and record it
-  stage                                    refresh mapping/.stage, the Peace-only data Radiant sees
-  radiant [MAP]                            install the Peace gamepack and start Radiant
-  compile MAP [--bsp-only|--quick|--final] [--threads N]
-  lint MAP|BSP                             every shader, model, sound the map names is Peace's
-  rules MAP|BSP [--gametype GT]            entity rules read from the game code
-  physics BSP [--gametype GT]              mapping/check's mapcheck: the real Pmove on the map
-  check MAP|BSP [--gametype GT]            lint + rules + physics
-  timings MAP|BSP [--gametype sd|ffa|tdm] [--image FILE.png] [--json FILE.json] [--grid N]
-                                           arrival times and routes from the real Pmove: a table and a picture
-  audit MAP|BSP [--gametype sd|ffa|tdm] [--image FILE.png] [--json FILE.json] [--grid N]
-                                           S&D audit: sight lines, perches, shortcuts, escapes; a report and a picture
-  test MAP|BSP [--gametype sd|ffa|tdm] [--dedicated] [--seconds N]
-  playtest MAP [--gametype sd|ffa|tdm] [--dedicated]   compile --quick, check, then test
-  install MAP|BSP [--into DIR]             check a finished map, then copy it into assets/baseq3
-  ci                                       compile and check every mapping/src/*.map
+MAP is a map's name (your maps in mapping/maps first, then the examples in
+mapping/src), or the path of a .map or .bsp file. sd is Search and Destroy,
+tdm Team Deathmatch and ffa Free For All.
 
-GT is sd, ffa, tdm, all, or arena (the default): the game types the map's
-.arena lists in its "type" (snd -> sd, ffa -> ffa, team -> tdm), S&D when
-there is no .arena.
-
-Exit status: 0 ok, 1 problems found, 2 usage or environment error.
-
-Findings read
-  ERROR entity 12 peace_bombsite (256 256 40): [sd] what is wrong - how to fix it
-where the entity number is Radiant's (the order in the .map, worldspawn 0)
-and [..] names the game types the line is about. Every command but config,
-editor, stage, radiant, install and ci also takes --connect ADDR, which
-Radiant's Build menu passes as [MonitorAddress]: the lines then go to
-Radiant's console, a failure stops the rest of the build, and a finding
-about an entity or brush selects it when it is clicked in Radiant's
-compile feedback list (an audit finding at a place marks the place).
-
-Maps live in mapping/src (or anywhere outside mapping/.stage). The stage's
-baseq3/maps is a link to mapping/src, so Radiant's File, Save puts a new map
-there.
-
-Settings (mapping/peacemap.local.json, gitignored; the environment wins):
-  nrc       PEACE_NRC       the NetRadiant-custom folder (the one holding radiant,
-                            or an extracted AppImage holding usr/bin/radiant)
-  game      PEACE_GAME      the folder holding ioquake3/ioq3ded and baseq3/
-  homepath  PEACE_HOMEPATH  the engine's home folder (maps for test go in <homepath>/baseq3)
-            Q3MAP2          an explicit q3map2 to use instead of the one in nrc
+Every problem says what is wrong, where, and how to fix it; in Radiant's
+Build menu, clicking one selects the thing it is about. Exit status: 0
+fine, 1 problems found, 2 the tool could not do it.
 """
+
+# For developers. The older command names still work and are not listed in
+# --help: config [--nrc DIR] [--game DIR] [--homepath DIR] (writes or prints
+# mapping/peacemap.local.json), editor [--dir DIR] [--build] [--force], stage
+# (refreshes mapping/.stage, the Peace-only data Radiant and q3map2 see),
+# radiant [MAP], compile MAP [--bsp-only|--quick|--final] [--threads N], lint
+# MAP|BSP, rules MAP|BSP [--gametype GT], physics BSP [--gametype GT],
+# timings and audit MAP|BSP [--gametype sd|ffa|tdm] [--image FILE.png]
+# [--json FILE.json] [--grid N], test MAP|BSP [--gametype sd|ffa|tdm]
+# [--dedicated] [--seconds N], playtest MAP [--gametype ...] [--dedicated],
+# install MAP|BSP [--into DIR] and ci (compile and check every
+# mapping/src/*.map). GT is sd, ffa, tdm, all, or arena (the default): the
+# game types the map's .arena lists in its "type" (snd -> sd, ffa -> ffa,
+# team -> tdm), S&D when there is no .arena.
+#
+# Findings read
+#   ERROR entity 12 peace_bombsite (256 256 40): [sd] what is wrong - how to fix it
+# where the entity number is Radiant's (the order in the .map, worldspawn 0)
+# and [..] names the game types the line is about. Every command takes
+# --connect ADDR, which Radiant's Build menu passes as [MonitorAddress]: the
+# lines then go to Radiant's console, a failure stops the rest of the build,
+# and a finding about an entity or brush selects it when it is clicked in
+# Radiant's compile feedback list (an audit finding at a place marks it).
+#
+# The mapper's maps live in mapping/maps, the generated examples in
+# mapping/src. The stage's baseq3/maps is a link to mapping/maps (a plain
+# folder where no link can be made), so Radiant's File, Save puts a new map
+# there.
+#
+# Settings (mapping/peacemap.local.json, gitignored; the environment wins):
+#   nrc       PEACE_NRC       the NetRadiant-custom folder (the one holding radiant,
+#                             or an extracted AppImage holding usr/bin/radiant)
+#   game      PEACE_GAME      the folder holding ioquake3/ioq3ded and baseq3/
+#   homepath  PEACE_HOMEPATH  the engine's home folder (maps for test go in <homepath>/baseq3)
+#             Q3MAP2          an explicit q3map2 to use instead of the one in nrc
+#
+# Standard library only, Python 3.9 or later; Windows and Linux. Paths may
+# hold spaces.
 
 import argparse
 import hashlib
@@ -647,7 +662,9 @@ def cmd_config(args):
 # ---------------------------------------------------------------------------
 
 STAGE_MANIFEST = STAGE / ".peacemap-staged"     # the files stage() copied, one path a line
-SOURCE_MAPS = MAPPING / "src"
+SOURCE_MAPS = MAPPING / "src"                   # the generated examples (mapgen.py)
+MY_MAPS = MAPPING / "maps"                      # the mapper's own maps
+STAGE_MAPS = STAGE / BASEGAME / "maps"          # Radiant's maps folder: a link to MY_MAPS
 
 
 def is_link(p):
@@ -674,15 +691,19 @@ def same_folder(a, b):
 
 
 def link_stage_maps(maps_dir, staged):
-    """Makes the stage's baseq3/maps a link to mapping/src. It is Radiant's
+    """Makes the stage's baseq3/maps a link to mapping/maps. It is Radiant's
     maps folder (NRC has no prefix for Peace, so userGamePath is the stage's
     baseq3/: map.cpp MapModuleObserver, mainframe.cpp), where File, Save,
     Open and the autosave of an unnamed map go (map.cpp map_save,
-    autosave.cpp). Through the link a new map lands in mapping/src, under
+    autosave.cpp). Through the link a new map lands in mapping/maps, under
     version control, and nothing of the stage's own is ever written there.
     A real maps folder left by an older stage is emptied first: its staged
-    BSPs are deleted and the mapper's own files are moved to mapping/src
-    (never over one there). Returns a reason when no link could be made."""
+    BSPs are deleted and the mapper's own files are moved to mapping/maps
+    (never over one there). Where no link can be made (a drive that has
+    neither symlinks nor junctions) the folder stays a plain one, without a
+    word: maps saved there still build, play and check, and a bare name
+    finds them (map_folders). Returns a reason only for what the mapper must
+    sort out by hand."""
     def ours(p):
         # staged (the manifest), or, for a stage made before the manifest
         # existed, the same file as the one in assets/baseq3/maps
@@ -693,47 +714,78 @@ def link_stage_maps(maps_dir, staged):
         return not staged and src.is_file() and src.stat().st_size == p.stat().st_size
 
     if is_link(maps_dir):
-        if same_folder(maps_dir, SOURCE_MAPS):
+        if same_folder(maps_dir, MY_MAPS):
             return None
-        if WINDOWS:
-            os.rmdir(str(maps_dir))            # removes a junction, not what it points at
-        else:
-            os.unlink(str(maps_dir))
+        # a link left pointing elsewhere (mapping/src, before mapping/maps):
+        # only the link goes, never what it points at
+        try:
+            if WINDOWS:
+                os.rmdir(str(maps_dir))        # removes a junction, not what it points at
+            else:
+                os.unlink(str(maps_dir))
+        except OSError:
+            return None                        # still a working folder: leave it
     elif maps_dir.is_dir():
+        MY_MAPS.mkdir(parents=True, exist_ok=True)
+        if not can_link(maps_dir.parent):
+            return None                        # the plain folder of a drive without links: it works as it is
         for p in sorted(maps_dir.rglob("*"), reverse=True):
             if p.is_file() and ours(p):
                 p.unlink()
             elif p.is_dir() and not any(p.iterdir()):
                 p.rmdir()
         for p in sorted(maps_dir.iterdir()):
-            dest = SOURCE_MAPS / p.name
+            dest = MY_MAPS / p.name
             if dest.exists():
-                return ("%s holds %s, and mapping/src already has one of that name: move your files out of %s "
-                        "by hand (into mapping/src, renamed), then run peacemap again" % (maps_dir, p.name, maps_dir))
+                return ("Radiant's maps folder %s holds %s, and mapping/maps already has a file of that name: "
+                        "move yours out of %s by hand (into mapping/maps, renamed), then try again"
+                        % (maps_dir, p.name, maps_dir))
         for p in sorted(maps_dir.iterdir()):
-            shutil.move(str(p), str(SOURCE_MAPS / p.name))
-            warn("moved %s out of the stage into %s: maps live in mapping/src" % (p.name, SOURCE_MAPS))
+            shutil.move(str(p), str(MY_MAPS / p.name))
+            note("moved %s from Radiant's maps folder into %s, where your maps live" % (p.name, MY_MAPS))
         maps_dir.rmdir()
     elif maps_dir.exists():
         return "%s is a file, not a folder: delete it" % maps_dir
-    SOURCE_MAPS.mkdir(parents=True, exist_ok=True)
+    MY_MAPS.mkdir(parents=True, exist_ok=True)
+    # relative, so the repo can move: mapping/.stage/baseq3/maps -> ../../maps
+    if not make_folder_link(maps_dir, MY_MAPS):
+        # neither a symlink nor a junction (FAT or exFAT, a network share): a
+        # plain folder, which still works (above); nothing for the mapper to do
+        maps_dir.mkdir(parents=True, exist_ok=True)
+    return None
+
+
+def make_folder_link(link, target):
+    """A link at link to the folder target: a relative symlink, else on
+    Windows a junction (no Developer Mode or admin needed). True if made."""
     try:
-        # relative, so the repo can move: mapping/.stage/baseq3/maps -> ../../src
-        os.symlink(os.path.relpath(str(SOURCE_MAPS), str(maps_dir.parent)), str(maps_dir),
-                   target_is_directory=True)
-        return None
-    except (OSError, NotImplementedError) as e:
-        reason = str(e)
+        os.symlink(os.path.relpath(str(target), str(link.parent)), str(link), target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        pass
     if WINDOWS:
-        # a symlink needs Developer Mode; a junction needs nothing
-        r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(maps_dir), str(SOURCE_MAPS)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if r.returncode == 0:
-            return None
-        reason = r.stderr.decode("utf-8", "replace").strip() or reason
-    maps_dir.mkdir()
-    return "cannot link %s to mapping/src (%s): Radiant's Save dialog starts in the stage; save maps in " \
-           "mapping/src instead" % (maps_dir, reason)
+        try:
+            r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return r.returncode == 0 and link.is_dir()
+        except OSError:
+            pass
+    return False
+
+
+def can_link(folder):
+    """Whether a folder link can be made in folder: tried on a throwaway name."""
+    probe = folder / ".peacemap-link-probe"
+    for _ in range(2):
+        if is_link(probe):
+            try:
+                os.rmdir(str(probe)) if WINDOWS else os.unlink(str(probe))
+            except OSError:
+                return False
+            return True
+        if probe.exists() or not make_folder_link(probe, MY_MAPS):
+            return False
+    return False
 
 
 def stage(quiet=False):
@@ -742,7 +794,7 @@ def stage(quiet=False):
     copied (Peace ships none), so a retail pak dropped into assets by mistake
     never reaches the editor or the compiler. assets' maps/ (compiled BSPs,
     which neither Radiant nor q3map2 reads) is not mirrored: the stage's
-    maps is a link to mapping/src (link_stage_maps).
+    maps is a link to mapping/maps (link_stage_maps).
 
     Only files stage() itself copied are ever deleted (the manifest names
     them): Radiant writes into its engine path, and whatever else is in the
@@ -793,7 +845,7 @@ def stage(quiet=False):
     for root, dirs, files in os.walk(str(dst_root), topdown=False):
         r = Path(root)
         if r == maps_dir or maps_dir in r.parents:
-            continue                    # mapping/src, if a junction was walked into
+            continue                    # mapping/maps, if a junction was walked into
         for name in files:
             rel = (r / name).relative_to(dst_root).as_posix()
             if rel not in wanted:
@@ -809,12 +861,12 @@ def stage(quiet=False):
         warn(problem)
     if foreign:
         warn("%d file%s in the stage did not come from assets/baseq3 and %s kept: %s%s - maps belong in "
-             "mapping/src, assets in assets/baseq3; delete stale ones by hand"
+             "mapping/maps, assets in assets/baseq3; delete stale ones by hand"
              % (len(foreign), "" if len(foreign) == 1 else "s", "is" if len(foreign) == 1 else "are",
                 ", ".join(foreign[:5]), " ..." if len(foreign) > 5 else ""))
     if not quiet:
         note("stage %s: %d files, %d copied, %d removed; baseq3/maps -> %s"
-             % (STAGE, len(wanted), copied, removed, SOURCE_MAPS if not problem else "(a plain folder)"))
+             % (STAGE, len(wanted), copied, removed, MY_MAPS if is_link(maps_dir) else "(a plain folder)"))
     return STAGE
 
 
@@ -3362,10 +3414,6 @@ def check(path, gametype, verbose=False):
     return 0
 
 
-def cmd_check(args):
-    return check(args.map, args.gametype, args.verbose)
-
-
 # ---------------------------------------------------------------------------
 # timings: mapcheck's movement graph as a table and an overhead picture
 # ---------------------------------------------------------------------------
@@ -4557,10 +4605,15 @@ def recv_exact(conn, n):
 
 
 def in_stage(path):
+    return inside(path, STAGE)
+
+
+def inside(path, folder):
+    """Whether path is in folder (both as they resolve)."""
     try:
-        Path(path).resolve().relative_to(STAGE.resolve())
+        Path(path).resolve().relative_to(Path(folder).resolve())
         return True
-    except ValueError:
+    except (ValueError, OSError):
         return False
 
 
@@ -4572,8 +4625,10 @@ def compile_map(path, mode="quick", threads=None, quiet=False, relay=True):
         raise EnvError("%s: compile takes a .map (or a Radiant region .reg)" % path)
     if not mapfile.is_file():
         raise EnvError("%s does not exist" % mapfile)
-    if in_stage(mapfile):
-        warn("%s is inside mapping/.stage, which is not under version control: save it in mapping/src "
+    if in_stage(mapfile) and not inside(mapfile, STAGE_MAPS):
+        # (Radiant's own maps folder is a plain one only where no link can
+        # be made: link_stage_maps; maps saved there are fine)
+        warn("%s is inside mapping/.stage, which is not under version control: save it in mapping/maps "
              "(File, Save as)" % mapfile)
     try:
         ents = read_map(mapfile)
@@ -4582,8 +4637,8 @@ def compile_map(path, mode="quick", threads=None, quiet=False, relay=True):
         return 1
     if not ents or not any(e.prims for e in ents):
         # q3map2 crashes on a map with no brushes (exit -11)
-        say("ERROR map: %s has no brushes, so there is nothing to compile - build a sealed room (or start from "
-            "mapping/src/peace_sd_starter.map, File, Save as), save, then compile" % mapfile.name, 3)
+        say("ERROR map: %s has no brushes, so there is nothing to build - start from a room the tool makes "
+            "(peace new NAME), or build a closed room yourself, save, then build" % mapfile.name, 3)
         return 1
     q3map2, source = resolve_q3map2()
     stage(quiet=True)
@@ -5031,45 +5086,1016 @@ def cmd_ci(args):
 
 
 # ---------------------------------------------------------------------------
+# The mapper's commands: setup, new, edit, build, play, check, add-to-game,
+# remove-from-game, balance, window. Built on the functions above. The older
+# names (config, editor, stage, radiant, compile, lint, rules, physics,
+# timings, audit, test, playtest, install, ci) still work; --help lists only
+# these.
+# ---------------------------------------------------------------------------
+
+SCRIPTS = MAPPING / "scripts"           # .arena files: a map's entry in the game's menu
+LEVELSHOTS = MAPPING / "levelshots"     # the menu's pictures
+BACKUPS = MAPPING / "backups"           # a copy of whatever the tool replaced that someone may have edited
+ADDED = MAPPING / ".added"              # what add-to-game did, so remove-from-game can undo it exactly
+PLAY_LOG = MAPPING / ".play" / "last-game.log"
+WINDOW = TOOLS / "peacemap_window.py"
+MODES = ("sd", "tdm", "ffa")            # the mapper's names for the game modes
+ARENA_TYPE = {"sd": "snd", "tdm": "team", "ffa": "ffa"}      # their .arena "type" words (ui_startserver.c)
+DUMMY_NAME = "MNACulate"                # spawndummy's player (g_svcmds.c Svcmd_SpawnDummy_f)
+NAME_MAX = 40
+
+
+def generators():
+    """mapgen.py and make_levelshot.py, beside this file."""
+    sys.dont_write_bytecode = True
+    if str(TOOLS) not in sys.path:
+        sys.path.insert(0, str(TOOLS))
+    import mapgen
+    import make_levelshot
+    return mapgen, make_levelshot
+
+
+def shown(path):
+    """A path as the mapper reads it: from the repo's top when inside it."""
+    p = Path(path)
+    try:
+        return str(p.resolve().relative_to(REPO.resolve()))
+    except (ValueError, OSError):
+        return str(p)
+
+
+def map_folders():
+    """Where a bare map name is looked up, in order: the mapper's maps, the
+    examples, and Radiant's own maps folder where it could not be made a
+    link to mapping/maps (link_stage_maps)."""
+    folders = [MY_MAPS, SOURCE_MAPS]
+    if STAGE_MAPS.is_dir() and not is_link(STAGE_MAPS):
+        folders.append(STAGE_MAPS)
+    return folders
+
+
+def map_name(text):
+    """A map's file name from what the mapper typed: lower case letters,
+    digits and _ (spaces, dashes and dots become _), starting with a letter."""
+    s = re.sub(r"[\s\-.]+", "_", str(text).strip().lower())
+    s = re.sub(r"[^a-z0-9_]", "", s)
+    s = re.sub(r"_+", "_", s).strip("_")[:NAME_MAX].strip("_")
+    if s and not s[0].isalpha():
+        s = ("map_" + s)[:NAME_MAX]
+    return s
+
+
+def long_name(text):
+    """The name players see in the menu: as typed when it has capitals,
+    else each word capitalised (dust_yard -> Dust Yard)."""
+    text = str(text).replace('"', "'")
+    words = [w for w in re.split(r"[\s_]+", text) if w]
+    if text != text.lower():
+        return " ".join(words)
+    return " ".join(w[:1].upper() + w[1:] for w in words)
+
+
+def resolve_map(value):
+    """The map a command names: the path of a .map or .bsp (spaces and all),
+    or a bare name, looked up as NAME.map, then NAME.bsp, in map_folders()."""
+    raw = str(value).strip().strip('"')
+    if not raw:
+        raise EnvError("give the map's name, for example: peace play dust_yard")
+    p = Path(raw).expanduser()
+    if p.is_file():
+        return p.resolve()
+    if "/" in raw or "\\" in raw:
+        raise EnvError("there is no file %s - check the name and the folder" % p)
+    ext = p.suffix.lower() if p.suffix.lower() in (".map", ".bsp") else ""
+    stem = raw[:-len(ext)] if ext else raw
+    for name in dict.fromkeys([stem, map_name(stem)]):
+        for folder in map_folders():
+            for e in ([ext] if ext else [".map", ".bsp"]):
+                c = folder / (name + e)
+                if c.is_file():
+                    return c.resolve()
+    raise EnvError("there is no map called %s in mapping/maps (your maps) or mapping/src (the examples) - "
+                   "make one with: peace new %s" % (raw, map_name(stem) or "NAME"))
+
+
+def source_of(path, doing):
+    """The .map of a resolved map: itself, or the one beside a .bsp."""
+    if path.suffix.lower() in (".map", ".reg"):
+        return path
+    m = path.with_suffix(".map")
+    if m.is_file():
+        return m
+    raise EnvError("%s has no .map beside it, so there is nothing to %s - name the .map instead"
+                   % (path.name, doing))
+
+
+def is_example(path):
+    return same_folder(Path(path).parent, SOURCE_MAPS)
+
+
+def name_taken(name):
+    """The first file that already uses a map name (in the mapper's maps, the
+    examples, the menu entries and pictures, the game's own maps), or None."""
+    places = [MY_MAPS / (name + ".map"), MY_MAPS / (name + ".bsp"), SOURCE_MAPS / (name + ".map"),
+              SCRIPTS / (name + ".arena"), ASSETS / "maps" / (name + ".bsp"),
+              ASSETS / "scripts" / (name + ".arena"), STAGE_MAPS / (name + ".map")]
+    places += [d / (name + e) for d in (LEVELSHOTS, ASSETS / "levelshots") for e in LEVELSHOT_EXTS]
+    for p in places:
+        if p.exists():
+            return p
+    return None
+
+
+def free_name(base):
+    """base_2, base_3 ... the first that name_taken() does not find."""
+    n = 2
+    while True:
+        name = "%s_%d" % (base[:NAME_MAX - 1 - len(str(n))], n)
+        if not name_taken(name):
+            return name
+        n += 1
+
+
+def write_new(path, data):
+    """Writes a file that must not exist yet (never over anything)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(str(path), "xb") as f:
+            f.write(data)
+    except FileExistsError:
+        raise EnvError("%s already exists, and the tool never writes over a file - pick another name"
+                       % shown(path))
+
+
+def arena_text(name, longname, modes):
+    """A map's .arena block, in the format of mapping/scripts' (q3_ui
+    ui_gameinfo.c reads map, longname and type)."""
+    return ('{\n\tmap\t\t"%s"\n\tlongname\t"%s"\n\ttype\t\t"%s"\n}\n'
+            % (name, longname.replace('"', "'"), " ".join(ARENA_TYPE[g] for g in modes)))
+
+
+def parse_modes(text):
+    """--modes: sd, tdm and ffa (snd and team too), any order, at least one."""
+    alias = {"sd": "sd", "snd": "sd", "s&d": "sd", "tdm": "tdm", "team": "tdm", "ffa": "ffa"}
+    words = [w for w in re.split(r"[\s,;+/]+", (text or "").lower()) if w]
+    wrong = [w for w in words if w not in alias]
+    if wrong or not words:
+        raise EnvError("modes are sd (Search and Destroy), tdm (Team Deathmatch) and ffa (Free For All), "
+                       "separated by commas, for example --modes sd,tdm%s"
+                       % (" - not %s" % ", ".join(wrong) if wrong else ""))
+    return list(dict.fromkeys(alias[w] for w in words))
+
+
+def map_modes(path):
+    """The modes a map is set up for: its .arena's, in the .arena's order;
+    with no .arena, what its entities allow (sites and team starts: S&D;
+    deathmatch spots: TDM and FFA)."""
+    _, block = arena_block(path)
+    if block:
+        found = [ARENA_WORDS[w] for w in block.get("type", "").lower().split() if w in ARENA_WORDS]
+        if found:
+            return list(dict.fromkeys(found))
+    try:
+        ents = load_entities(path)[0]
+    except Exception:
+        return ["sd"]
+    classes = {e.classname for e in ents}
+    modes = []
+    if "peace_bombsite" in classes and classes & {"team_CTF_redplayer", "team_CTF_blueplayer"}:
+        modes.append("sd")
+    if classes & {"info_player_deathmatch", "info_player_start"}:
+        modes += ["tdm", "ffa"]
+    return modes or ["sd"]
+
+
+# --- setup ------------------------------------------------------------------
+
+def windows_build_line():
+    return ("in the x64 Native Tools Command Prompt for VS run  cd /d %s  and then  "
+            "cmake --build out\\build\\x64-Debug --clean-first" % REPO)
+
+
+def setup_items(get=True):
+    """What the tool needs, each {id, name, ready, detail, fix}: Python with
+    Tk, the editor, a game build that can show a map, and the map checker.
+    get: fetch the editor and build the checker when they are missing."""
+    items = []
+
+    def item(key, name, ready, detail, fix=None):
+        items.append({"id": key, "name": name, "ready": bool(ready), "detail": detail,
+                      "fix": None if ready else fix})
+
+    v = sys.version_info
+    try:
+        import tkinter
+        tk = str(tkinter.TkVersion)
+    except Exception:
+        tk = None
+    version = "%d.%d.%d" % (v[0], v[1], v[2])
+    if v < (3, 9):
+        item("python", "Python", False, "Python %s is too old" % version,
+             "get Python 3.9 or newer from https://www.python.org/downloads/ (tick \"Add python.exe to PATH\")")
+    elif not tk:
+        item("python", "Python", False, "Python %s, but without Tk, which the tool's window needs" % version,
+             "run the Python installer from python.org again, choose Modify and tick \"tcl/tk and IDLE\""
+             if WINDOWS else "install Tk for Python, for example: sudo apt install python3-tk")
+    else:
+        item("python", "Python", True, "Python %s with Tk %s" % (version, tk))
+
+    layout, _ = resolve_nrc(required=False)
+    problem = None
+    if not (layout and layout.get("q3map2")) and get:
+        try:
+            cmd_editor(argparse.Namespace(dir=None, build=False, force=False))
+            layout, _ = resolve_nrc(required=False)
+        except EnvError as e:
+            problem = str(e)
+    if layout and layout.get("q3map2"):
+        item("editor", "Editor", True, "NetRadiant-custom in %s" % shown(layout["folder"]))
+    else:
+        item("editor", "Editor", False,
+             "NetRadiant-custom (Radiant, the map editor) is not here yet" + (": %s" % problem if problem else ""),
+             "run setup again with an internet connection: it downloads the editor (about 40 MB) into "
+             "mapping/.nrc" if get or not problem else problem)
+
+    game, _ = resolve_game(required=False, report=False, binary="ioquake3")
+    build_fix = ("build the game once with your usual build: " + windows_build_line()) if WINDOWS else \
+        ("build the game once: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_GAME_QVMS=OFF && "
+         "cmake --build build -j4")
+    if not game or not (game / ("ioquake3" + EXE)).is_file():
+        item("game", "Game", False, "no build of the game found", build_fix)
+    else:
+        home, _, _ = resolve_homepath()
+        missing = missing_modules(game, home, CLIENT_MODULES)
+        if missing:
+            item("game", "Game", False, "the game in %s is missing parts (%s)" % (shown(game), ", ".join(missing)),
+                 build_fix)
+        elif not player_model(game, home):
+            item("game", "Game", False, "the game in %s has no player model, so it cannot show you in a map"
+                 % shown(game),
+                 "copy your own Quake 3 pak0.pk3 into %s (only there, never into the repo)" % (game / BASEGAME))
+        else:
+            item("game", "Game", True, "the game in %s" % shown(game))
+
+    problem = None
+    try:
+        exe = ensure_mapcheck() if get else mapcheck_exe()
+        ok = exe.is_file() and (get or not mapcheck_stale(exe))
+    except EnvError as e:
+        ok, problem, exe = False, str(e), mapcheck_exe()
+    if ok:
+        item("checker", "Checker", True, "the map checker, %s" % shown(exe))
+    else:
+        item("checker", "Checker", False,
+             "the map checker is not built" + (": %s" % problem if problem else ""),
+             "run setup again; it builds the checker (on Windows that needs Visual Studio with C++, which "
+             "building the game needs too)")
+    return items
+
+
+def cmd_setup(args):
+    if args.json:
+        import contextlib
+        with contextlib.redirect_stdout(sys.stderr):        # the JSON alone on stdout
+            items = setup_items(get=not args.no_get)
+        ready = all(i["ready"] for i in items)
+        print(json.dumps({"ready": ready, "items": items}, indent=2))
+        return 0 if ready else 1
+    items = setup_items(get=not args.no_get)
+    say("Peace map tool: what it needs")
+    for i in items:
+        say("  %-8s %s: %s" % (i["name"], "ready" if i["ready"] else "NOT READY", i["detail"]),
+            1 if i["ready"] else 2)
+        if i["fix"]:
+            say("           to fix it: %s" % i["fix"], 2)
+    if all(i["ready"] for i in items):
+        say("All ready. Make a map with: peace new NAME")
+        return 0
+    say("Not ready yet: fix what is marked NOT READY, then run setup again.", 3)
+    return 1
+
+
+# --- new and edit -------------------------------------------------------------
+
+def cmd_new(args):
+    mapgen, shots = generators()
+    typed = " ".join(args.name).strip()
+    name = map_name(typed)
+    if not name:
+        raise EnvError("give the new map a name, for example: peace new dust_yard")
+    modes = parse_modes(args.modes)
+    taken = name_taken(name)
+    if taken:
+        raise EnvError("there is already a map called %s (%s) - pick another name, for example: peace new %s"
+                       % (name, shown(taken), free_name(name)))
+    longname = long_name(typed)
+    try:
+        room = mapgen.build_room(longname, modes, args.size)
+        data = room.render(header=mapgen.ROOM_HEADER).encode("utf-8")
+    except (mapgen.MapError, ValueError) as e:
+        raise EnvError("the new room could not be made: %s" % e)
+    mapfile = MY_MAPS / (name + ".map")
+    arena = SCRIPTS / (name + ".arena")
+    shot = LEVELSHOTS / (name + ".tga")
+    write_new(mapfile, data)
+    write_new(arena, arena_text(name, longname, modes).encode("utf-8"))
+    shots.draw_map_levelshot(mapfile, longname, shot)
+    parts = ["8 attacker and 8 defender spawns", "bomb sites A and B"] if "sd" in modes else []
+    if set(modes) - {"sd"}:
+        parts.append("8 spawns for %s" % " and ".join(MENU[g] for g in modes if g != "sd"))
+    parts.append("a spectator view")
+    say("Made %s (\"%s\"), a %s room for %s: closed and lit, with %s and %s."
+        % (name, longname, args.size, " and ".join(MENU[g] for g in modes), ", ".join(parts[:-1]), parts[-1]))
+    say("  the map:          %s" % shown(mapfile))
+    say("  its menu entry:   %s and the picture %s" % (shown(arena), shown(shot)))
+    say("Next: peace edit %s to change it in Radiant, or peace play %s to walk around in it." % (name, name))
+    if args.edit:
+        return cmd_radiant(argparse.Namespace(map=str(mapfile)))
+    return 0
+
+
+def copy_map(src, as_name=None):
+    """A copy of the map src in mapping/maps, under as_name or the first free
+    <name>_copy, with its own menu entry and picture. Returns the copy."""
+    mapgen, shots = generators()
+    if as_name:
+        name = map_name(as_name)
+        if not name:
+            raise EnvError("give the copy a name, for example: --as my_starter")
+        taken = name_taken(name)
+        if taken:
+            raise EnvError("there is already a map called %s (%s) - pick another name" % (name, shown(taken)))
+        longname = long_name(as_name)
+    else:
+        name = map_name(src.stem + "_copy")
+        if name_taken(name):
+            name = free_name(name)
+        _, block = arena_block(src)
+        longname = "%s copy" % (block.get("longname") if block and block.get("longname") else long_name(src.stem))
+    modes = map_modes(src)
+    data = src.read_bytes()
+    first, sep, rest = data.partition(b"\n")
+    if first.rstrip(b"\r") == mapgen.HEADER.encode("ascii"):
+        # the example's "do not hand-edit" line: the copy is the mapper's
+        data = mapgen.ROOM_HEADER.encode("ascii") + sep + rest
+    dest = MY_MAPS / (name + ".map")
+    write_new(dest, data)
+    write_new(SCRIPTS / (name + ".arena"), arena_text(name, longname, modes).encode("utf-8"))
+    shot = LEVELSHOTS / (name + ".tga")
+    try:
+        if not shot.exists():
+            shots.draw_map_levelshot(dest, longname, shot)
+    except (ValueError, OSError):
+        pass                                # a map with nothing to draw: no picture yet
+    return dest
+
+
+def cmd_edit(args):
+    if not args.map:
+        return cmd_radiant(argparse.Namespace(map=None))
+    path = source_of(resolve_map(args.map), "edit")
+    if is_example(path) or args.as_name:
+        copy = copy_map(path, args.as_name)
+        if is_example(path):
+            say("%s is one of the examples, so you are editing your own copy of it: %s"
+                % (path.stem, shown(copy)))
+        else:
+            say("Editing a copy of %s: %s" % (path.stem, shown(copy)))
+        say("Next time open it with: peace edit %s" % copy.stem)
+        path = copy
+    return cmd_radiant(argparse.Namespace(map=str(path)))
+
+
+# --- build, check, balance ----------------------------------------------------
+
+def build_quietly(mapfile, mode, verbose=False):
+    """compile_map for the mapper's commands: one line, and the compiler's
+    own output only when it fails (or with --verbose). Returns the time."""
+    started = time.time()
+    if not verbose:
+        say("Building %s%s ..." % (mapfile.stem, " with full lighting" if mode == "final" else ""))
+    if compile_map(mapfile, mode, quiet=not verbose):
+        return None
+    return time.time() - started
+
+
+def cmd_build(args):
+    path = source_of(resolve_map(args.map), "build")
+    took = build_quietly(path, "final" if args.final else "quick", args.verbose)
+    if took is None:
+        say("%s did not build: fix what is said above, save, and build again." % path.stem, 3)
+        return 1
+    say("Built %s in %.1f s. Next: peace play %s" % (path.stem, took, path.stem))
+    return 0
+
+
+def cmd_check(args):
+    path = resolve_map(args.map)
+    return check(path, args.mode or args.gametype or "arena", args.verbose)
+
+
+def cmd_balance(args):
+    """The optional balance review: today's timings and audit, as they are."""
+    path = resolve_map(args.map)
+    a = cmd_timings(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
+    b = cmd_audit(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
+    return max(a, b)
+
+
+def cmd_window(args):
+    if not WINDOW.is_file():
+        say("The map tool's window is not there yet. Until it is, use the commands: peace setup, peace new "
+            "NAME, peace edit NAME, peace play NAME, peace add-to-game NAME (peace help lists them all).", 2)
+        return 1
+    return subprocess.call([sys.executable, str(WINDOW)])
+
+
+# --- play -----------------------------------------------------------------------
+
+def bsp_ready(mapfile):
+    """Whether the map's .bsp can be played as it is: built after the .map
+    was last saved, with vis and light, and not leaking."""
+    bsp = mapfile.with_suffix(".bsp")
+    if not bsp.is_file() or newer_source(bsp):
+        return False
+    vis, light = bsp_vis_light(bsp)
+    return vis and light and not bsp_leaked(bsp)
+
+
+def practice_settings():
+    """S&D's solo practice (assets/baseq3/peace-snd-practice.cfg) as
+    (name, value) pairs: its set lines; its devmap line is not run."""
+    pairs = []
+    try:
+        text = (ASSETS / "peace-snd-practice.cfg").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return pairs
+    for line in text.splitlines():
+        parts = line.split("//", 1)[0].strip().split(None, 2)
+        if len(parts) == 3 and parts[0].lower() in ("set", "seta", "sets", "setu"):
+            pairs.append((parts[1], parts[2].strip().strip('"')))
+    return pairs
+
+
+def choose_mode(name, modes):
+    """Asks which mode to play: a small window, else a question in the
+    console; the map's own modes first. None when nothing was chosen."""
+    order = list(modes) + [g for g in MODES if g not in modes]
+    try:
+        import tkinter
+        root = tkinter.Tk()
+    except Exception:
+        root = None
+    if root is not None:
+        chosen = []
+        root.title("Play %s" % name)
+        root.resizable(False, False)
+        tkinter.Label(root, text="Play %s in which mode?" % name, padx=16, pady=10).pack()
+        for g in order:
+            label = MENU[g] if g in modes else "%s (this map is not set up for it)" % MENU[g]
+
+            def pick(g=g):
+                chosen.append(g)
+                root.destroy()
+            tkinter.Button(root, text=label, width=44, command=pick).pack(padx=16, pady=3)
+        tkinter.Button(root, text="Cancel", command=root.destroy).pack(pady=(8, 12))
+        root.bind("<Escape>", lambda e: root.destroy())
+        root.after(1, root.focus_force)
+        root.mainloop()
+        return chosen[0] if chosen else None
+    if not sys.stdin or not sys.stdin.isatty():
+        say("No window to ask in: playing %s, the map's first mode." % MENU[order[0]])
+        return order[0]
+    for n, g in enumerate(order, 1):
+        print("  %d  %s%s" % (n, MENU[g], "" if g in modes else " (this map is not set up for it)"))
+    answer = input("Play %s in which mode (1-%d, Enter for %s)? " % (name, len(order), MENU[order[0]])).strip()
+    if not answer:
+        return order[0]
+    if answer.isdigit() and 1 <= int(answer) <= len(order):
+        return order[int(answer) - 1]
+    return None
+
+
+def in_the_map(line, dedicated):
+    """Whether a console line says the player (on a dedicated server: the
+    first client) has come into the map (ClientBegin, g_client.c:1077)."""
+    if dedicated:
+        return line.startswith("ClientBegin: ")
+    return line.endswith("entered the game") and not line.startswith(DUMMY_NAME)
+
+
+def cmd_play(args):
+    started = time.time()
+    path = resolve_map(args.map)
+    mapfile = path if path.suffix.lower() in (".map", ".reg") else \
+        path.with_suffix(".map") if path.with_suffix(".map").is_file() else None
+    modes = map_modes(path)
+    if args.choose_mode:
+        mode = choose_mode(path.stem, modes)
+        if not mode:
+            say("Nothing started.")
+            return 0
+    else:
+        mode = args.mode or modes[0]
+    dedicated = args.dedicated
+    setup = test_setup(argparse.Namespace(dedicated=dedicated))
+    parts = []
+    if mapfile:
+        if bsp_ready(mapfile):
+            say("%s is already built as it was last saved." % mapfile.stem)
+        else:
+            took = build_quietly(mapfile, "quick", args.verbose)
+            if took is None:
+                say("Not started: the map did not build (above).", 3)
+                return 1
+            parts.append(("build", took))
+    t = time.time()
+    if check(mapfile or path, mode):
+        say("Not started: fix the problems above first, then play again.", 3)
+        return 1
+    parts.append(("check", time.time() - t))
+    bsp = (mapfile or path).with_suffix(".bsp")
+    return run_game(bsp, mode, setup, dedicated, args.seconds, started, parts, args.verbose)
+
+
+def run_game(bsp, mode, setup, dedicated, seconds, started, parts, verbose=False):
+    """Starts the game in bsp in mode, as 'test' does (the map copied where
+    the game looks first, a temporary default.cfg for Peace-only data), with
+    a training dummy: S&D on its solo practice settings, the player on the
+    attackers and the dummy defending. Reports when the player is in the
+    map; the client runs until it is closed, a dedicated server for seconds."""
+    name = bsp.stem
+    gt = GAMETYPES[mode]
+    game, binary, home, explicit = setup
+    copies = [(bsp, home / BASEGAME / "maps" / bsp.name)]
+    arena = find_beside(bsp, "scripts", name, (".arena",))
+    if arena:
+        copies.append((arena, home / BASEGAME / "scripts" / arena.name))
+    shot = find_beside(bsp, "levelshots", name, LEVELSHOT_EXTS)
+    if shot:
+        copies.append((shot, home / BASEGAME / "levelshots" / shot.name))
+    if bsp.parent.resolve() == (game / BASEGAME / "maps").resolve():
+        copies = []
+    for s, d in copies:
+        d.parent.mkdir(parents=True, exist_ok=True)
+        if s.resolve() != d.resolve():
+            shutil.copy2(str(s), str(d))
+    basepath, tmp = game, None
+    if not has_default_cfg(game, home):
+        tmp = temp_basepath(game)
+        basepath = tmp
+    cmd = [str(binary), "+set", "fs_basepath", str(basepath)]
+    if explicit or dedicated:
+        cmd += ["+set", "fs_homepath" if WINDOWS or MACOS else "fs_homedatapath", str(home)]
+    cmd += ["+set", "bot_enable", "0"]
+    if dedicated:
+        cmd += ["+set", "net_enabled", "0"]
+    settings = practice_settings() if mode == "sd" else []
+    if mode in ("sd", "tdm") and "g_localTeamPref" not in dict(settings):
+        settings.append(("g_localTeamPref", "red"))          # the player attacks (g_session.c:112)
+    for k, v in settings:
+        cmd += ["+set", k, v]
+    cmd += ["+set", "sv_pure", "0", "+set", "vm_game", "0", "+set", "vm_cgame", "0", "+set", "vm_ui", "0",
+            "+set", "g_gametype", str(gt), "+devmap", name,
+            "+spawndummy"] + (["blue"] if gt >= GT_TEAM else [])
+    note("starting the game in %s (%s)%s" % (name, MENU[mode], ", with S&D's solo practice settings and a "
+                                             "defending dummy" if mode == "sd" else ""))
+    PLAY_LOG.parent.mkdir(parents=True, exist_ok=True)
+    # The game's console comes through its output; a Windows client (a
+    # window program) may print it nowhere, so the console's own log in the
+    # game's home folder (logfile 2, common.c) is followed as well
+    console_log = home / BASEGAME / "qconsole.log"
+    try:
+        console_start = console_log.stat().st_size
+    except OSError:
+        console_start = 0
+    lines, console = [], []
+    state = {"in": None, "done": False}
+    lock = threading.Lock()
+    launched = time.time()
+
+    def seen(line, into):
+        with lock:
+            into.append(line)
+            if state["in"] is not None or not in_the_map(COLOR.sub("", line).strip(), dedicated):
+                return
+            state["in"] = time.time()
+        times = parts + [("game start", state["in"] - launched)]
+        say("In %s (%s) %.1f s after play started: %s." % (
+            name, MENU[mode], state["in"] - started, ", ".join("%s %.1f s" % (what, s) for what, s in times)))
+
+    try:
+        p = start(cmd, "the game", cwd=str(game), stdin=subprocess.PIPE if dedicated else subprocess.DEVNULL,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        with open(str(PLAY_LOG), "w", encoding="utf-8") as log:
+            log.write(" ".join(cmd) + "\n")
+
+            def pump():
+                for raw in p.stdout:
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    try:
+                        log.write(line + "\n")
+                        log.flush()
+                    except (OSError, ValueError):
+                        pass
+                    if verbose:
+                        print(line, flush=True)
+                    seen(line, lines)
+
+            t = threading.Thread(target=pump, daemon=True)
+            t.start()
+            follower = threading.Thread(target=follow_file, daemon=True, args=(
+                console_log, console_start, lambda line: seen(line, console), lambda: state["done"]))
+            follower.start()
+            if dedicated:
+                deadline = time.time() + seconds
+                while time.time() < deadline and p.poll() is None:
+                    time.sleep(0.2)
+                if p.poll() is None:
+                    try:
+                        p.stdin.write(b"quit\n")
+                        p.stdin.flush()
+                    except OSError:
+                        pass
+                    try:
+                        p.wait(5)
+                    except subprocess.TimeoutExpired:
+                        p.terminate()
+            p.wait()
+            t.join(5)
+            state["done"] = True
+            follower.join(5)
+    finally:
+        if tmp:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+    if not lines:
+        lines = console
+    problems = scan_log(lines, name, gt, False)
+    if state["in"] is None:
+        problems.append(("ERROR", "the game %s before you were in the map" % (
+            "stopped" if dedicated else "closed")))
+    for level, msg in problems:
+        say("%s map: %s" % (level, msg), LEVELS[level])
+    if any(level == "ERROR" for level, _ in problems):
+        for line in lines[-15:]:
+            say("  | " + line)
+        say("The game's whole output is in %s" % shown(PLAY_LOG), 3)
+        return 1
+    say("Played %s; the game %s." % (name, "ran %d s" % seconds if dedicated else "is closed"))
+    return 0
+
+
+def follow_file(path, offset, handle, done):
+    """Calls handle(line) for each line added to path after offset (from
+    its start if it was emptied), until done() is true; then reads the rest."""
+    pos, buf = offset, b""
+    while True:
+        finished = done()
+        try:
+            with open(str(path), "rb") as f:
+                if os.fstat(f.fileno()).st_size < pos:
+                    pos = 0
+                f.seek(pos)
+                chunk = f.read()
+                pos += len(chunk)
+            buf += chunk
+        except OSError:
+            pass
+        *complete, buf = buf.split(b"\n")
+        for raw in complete:
+            handle(raw.decode("utf-8", "replace").rstrip("\r"))
+        if finished:
+            return
+        time.sleep(0.2)
+
+
+# --- add-to-game and remove-from-game --------------------------------------------
+
+def record_path(p):
+    p = Path(p).resolve()
+    try:
+        return "repo:" + p.relative_to(REPO.resolve()).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def from_record(s):
+    return REPO / s[len("repo:"):] if s.startswith("repo:") else Path(s)
+
+
+def sha256_file(p):
+    h = hashlib.sha256()
+    with open(str(p), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def own_file(mapfile, folder, exts):
+    """A map's own .arena or picture: beside it, or in ../<folder>/ (never
+    the copy add-to-game put among the game's files)."""
+    d = Path(mapfile).resolve().parent
+    for base in (d, d.parent / folder):
+        if same_folder(base, ASSETS / folder):
+            continue
+        for ext in exts:
+            p = base / (Path(mapfile).stem + ext)
+            if p.is_file():
+                return p
+    return None
+
+
+def game_folders():
+    """(baseq3 folder, how the mapper knows it) add-to-game copies into:
+    Peace's own files (assets/baseq3, which every game build copies into
+    the game) and the game in use now, so the map is in its menu at once."""
+    folders = [(ASSETS, "Peace's game files")]
+    game, _ = resolve_game(required=False, report=False)
+    if game and (game / BASEGAME).is_dir() and not same_folder(game / BASEGAME, ASSETS):
+        folders.append((game / BASEGAME, "the game"))
+    return folders
+
+
+def cmd_add_to_game(args):
+    mapgen, shots = generators()
+    mapfile = source_of(resolve_map(args.map), "add")
+    name = mapfile.stem
+    say("== final build of %s (full lighting)" % name)
+    if compile_map(mapfile, "final"):
+        say("Not added: the map did not build (above).", 3)
+        return 1
+    bsp = mapfile.with_suffix(".bsp")
+    arena = own_file(mapfile, "scripts", (".arena",))
+    if not arena:
+        # a map made in Radiant: its menu entry, from what it is set up for
+        arena = SCRIPTS / (name + ".arena")
+        write_new(arena, arena_text(name, long_name(name), map_modes(mapfile)).encode("utf-8"))
+        note("wrote its menu entry %s" % shown(arena))
+    if check(mapfile, "arena"):
+        say("Not added: fix the problems above first, then add it again.", 3)
+        return 1
+    # the picture: the tool's own drawing is drawn again from the map as it
+    # is now; one the mapper made is kept as it is
+    pictures = [p for p in (own_file(mapfile, "levelshots", (e,)) for e in LEVELSHOT_EXTS) if p]
+    mine = [p for p in pictures if not shots.levelshot_is_ours(p)]
+    if mine:
+        pictures = mine
+    else:
+        shot = pictures[0] if pictures else LEVELSHOTS / (name + ".tga")
+        _, block = arena_block(mapfile)
+        try:
+            shots.draw_map_levelshot(mapfile, block.get("longname", name) if block else name, shot)
+            pictures = [shot]
+        except (ValueError, OSError) as e:
+            warn("no picture for the menu: %s" % e)
+            pictures = []
+    record_file = ADDED / (name + ".json")
+    record = {"map": name, "files": [], "folders": []}
+    if record_file.is_file():
+        try:
+            record = json.loads(record_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise EnvError("%s cannot be read: remove-from-game needs it - delete it only if you have taken the "
+                           "map out by hand" % shown(record_file))
+    known = {f["path"]: f for f in record["files"]}
+    saved = ADDED / name
+    home, _, _ = resolve_homepath()
+
+    def keep(target, how):
+        """records target before it is written or removed (the state before
+        the first add-to-game is the one remove-from-game brings back)"""
+        key = record_path(target)
+        if key in known:
+            return known[key]
+        entry = {"path": key, "was": "missing", "backup": None, "sha256": None}
+        if target.exists():
+            saved.mkdir(parents=True, exist_ok=True)
+            copy = saved / ("%d-%s" % (len(record["files"]), target.name))
+            shutil.copy2(str(target), str(copy))
+            entry.update(was=how, backup=copy.name)
+        record["files"].append(entry)
+        known[key] = entry
+        return entry
+
+    written = []
+    for folder, label in game_folders():
+        for src, sub in [(bsp, "maps"), (arena, "scripts")] + [(p, "levelshots") for p in pictures]:
+            dest = folder / sub / src.name
+            missing = []
+            d = dest.parent
+            while not d.exists():
+                missing.append(d)
+                d = d.parent
+            entry = keep(dest, "replaced")
+            for d in reversed(missing):
+                d.mkdir()
+                record["folders"].append(record_path(d))
+            if not dest.exists() or not same_file_bytes(src, dest):
+                shutil.copy2(str(src), str(dest))
+            entry["sha256"] = sha256_file(dest)
+            written.append((label, dest))
+    # copies 'play' left where the game looks first would hide the added map
+    if home:
+        for sub, n in [("maps", bsp.name), ("scripts", name + ".arena")] + \
+                [("levelshots", name + e) for e in LEVELSHOT_EXTS]:
+            stale = home / BASEGAME / sub / n
+            if stale.is_file():
+                keep(stale, "test copy")
+                stale.unlink()
+    ADDED.mkdir(parents=True, exist_ok=True)
+    record["source"] = record_path(mapfile)
+    record["added"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    record_file.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    say("Added %s to the game:" % name)
+    for label, dest in written:
+        say("  %-18s %s" % (label + ":", shown(dest)))
+    say("It is in the game's Start Server menu under %s. To take it out again: peace remove-from-game %s"
+        % (" and ".join(MENU[g] for g in map_modes(mapfile)), name))
+    return 0
+
+
+def same_file_bytes(a, b):
+    try:
+        return a.stat().st_size == b.stat().st_size and sha256_file(a) == sha256_file(b)
+    except OSError:
+        return False
+
+
+def cmd_remove_from_game(args):
+    raw = str(args.map).strip().strip('"')
+    name = Path(raw).stem if Path(raw).suffix.lower() in (".map", ".bsp") else map_name(raw) or raw
+    record_file = ADDED / (name + ".json")
+    if not record_file.is_file():
+        say("%s is not in the game through add-to-game, so there is nothing to take out." % name, 2)
+        return 1
+    try:
+        record = json.loads(record_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise EnvError("%s cannot be read (%s)" % (shown(record_file), e))
+    saved = ADDED / name
+    for entry in reversed(record.get("files", [])):
+        target = from_record(entry["path"])
+        backup = saved / entry["backup"] if entry.get("backup") else None
+        if target.exists() and entry.get("sha256") and sha256_file(target) != entry["sha256"]:
+            # changed since add-to-game: kept before it is undone
+            note("%s changed after add-to-game: kept as %s" % (shown(target), shown(backup_copy(target))))
+        if backup is not None:
+            if not backup.is_file():
+                raise EnvError("the copy of %s that add-to-game kept is missing (%s): nothing more was undone"
+                               % (shown(target), shown(backup)))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(backup), str(target))
+        elif target.exists():
+            target.unlink()
+    for folder in sorted(record.get("folders", []), key=len, reverse=True):
+        d = from_record(folder)
+        try:
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+        except OSError:
+            pass
+    shutil.rmtree(str(saved), ignore_errors=True)
+    record_file.unlink()
+    try:
+        ADDED.rmdir()
+    except OSError:
+        pass
+    say("Took %s out of the game: everything add-to-game changed is as it was before." % name)
+    return 0
+
+
+def backup_copy(path):
+    """A copy of path in mapping/backups (mapgen.backup); returns it."""
+    mapgen, _ = generators()
+    return mapgen.backup(path, BACKUPS)
+
+
+# ---------------------------------------------------------------------------
 # command line
 # ---------------------------------------------------------------------------
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="peacemap.py", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="command", metavar="COMMAND")
+MAPPER_COMMANDS = ["setup", "new", "edit", "build", "play", "check", "add-to-game", "remove-from-game",
+                   "balance", "window", "help"]
 
-    def add(name, help_text, connect=False, gametype=None):
-        p = sub.add_parser(name, help=help_text, description=help_text)
-        if connect:
-            p.add_argument("--connect", metavar="ADDR",
-                           help="send the output to Radiant's build monitor ([MonitorAddress])")
+
+class Parser(argparse.ArgumentParser):
+    """argparse, with a plain line for a command that does not exist (its
+    own lists every command, the hidden older names too)."""
+
+    def error(self, message):
+        if "invalid choice" in message and self.prog == "peace":
+            m = re.search(r"invalid choice: '([^']*)'", message)
+            message = "there is no command %s - the commands are %s (peace help explains them)" % (
+                m.group(1) if m else "like that", ", ".join(MAPPER_COMMANDS))
+        self.print_usage(sys.stderr)
+        self.exit(2, "peace: %s\n" % message)
+
+
+def main(argv=None):
+    ap = Parser(prog="peace", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", metavar="COMMAND", parser_class=argparse.ArgumentParser)
+
+    def add(name, help_text, gametype=None, hidden=False):
+        """A command. Every one takes --connect (Radiant's Build menu passes
+        [MonitorAddress]). A hidden one (the older names) is not listed in
+        --help but works as it always did."""
+        p = sub.add_parser(name, description=help_text, **({} if hidden else {"help": help_text}))
+        p.add_argument("--connect", metavar="ADDR",
+                       help="send the output to Radiant's build window ([MonitorAddress])")
         if gametype:
             p.add_argument("--gametype", choices=gametype, default=gametype[0],
                            help="default %s%s" % (gametype[0], ": the game types the map's .arena lists (S&D "
                                                   "without one)" if gametype[0] == "arena" else ""))
         return p
 
-    p = add("config", "write or print mapping/peacemap.local.json")
+    # --- the mapper's commands (peace help lists these) ---
+    p = add("setup", "see whether the tool is ready to use, and get what is missing (the editor, the map "
+                     "checker)")
+    p.add_argument("--json", action="store_true", help="the answer as JSON (for the tool's window)")
+    p.add_argument("--no-get", action="store_true", help="only look: download and build nothing")
+    p.set_defaults(func=cmd_setup)
+
+    p = add("new", "make a new map: a closed, lit room with both teams' spawns, bomb sites, a spectator view, "
+                   "a menu entry and a picture")
+    p.add_argument("name", nargs="+", metavar="NAME", help="the map's name (spaces are fine)")
+    p.add_argument("--modes", default="sd", metavar="sd,tdm,ffa",
+                   help="the game modes it is for: sd (Search and Destroy), tdm (Team Deathmatch), ffa (Free "
+                        "For All); default sd")
+    p.add_argument("--size", choices=["small", "medium", "large"], default="medium",
+                   help="small: 8 s to run across, medium (default): 13 s, large: 19 s")
+    p.add_argument("--edit", action="store_true", help="open it in Radiant straight away")
+    p.set_defaults(func=cmd_new)
+
+    p = add("edit", "open a map in Radiant (one of the examples opens as your own copy)")
+    p.add_argument("map", nargs="?", metavar="MAP")
+    p.add_argument("--as", dest="as_name", metavar="NAME", help="edit a copy under this name")
+    p.set_defaults(func=cmd_edit)
+
+    p = add("build", "build a map so the game can load it")
+    p.add_argument("map", metavar="MAP")
+    p.add_argument("--final", action="store_true", help="full lighting: slower, for adding it to the game")
+    p.add_argument("--verbose", "-v", action="store_true", help="also show everything the compiler says")
+    p.set_defaults(func=cmd_build)
+
+    p = add("play", "build the map, check it and start the game in it (Search and Destroy alone: practice "
+                    "settings and a training dummy)")
+    p.add_argument("map", metavar="MAP")
+    p.add_argument("--mode", choices=list(MODES), help="the game mode (default: the map's first)")
+    p.add_argument("--choose-mode", action="store_true", help="ask which mode")
+    p.add_argument("--verbose", "-v", action="store_true",
+                   help="also show everything the compiler and the game say")
+    p.add_argument("--dedicated", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--seconds", type=int, default=15, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_play)
+
+    p = add("check", "look for problems in a map")
+    p.add_argument("map", metavar="MAP")
+    p.add_argument("--mode", choices=list(MODES) + ["all"],
+                   help="the game mode to check it for (default: every mode it is set up for)")
+    p.add_argument("--gametype", choices=["arena", "sd", "ffa", "tdm", "all"], help=argparse.SUPPRESS)
+    p.add_argument("--verbose", "-v", action="store_true", help="also list everything that is fine")
+    p.set_defaults(func=cmd_check)
+
+    p = add("add-to-game", "put a finished map in the game's menu, with its picture (undo: remove-from-game)")
+    p.add_argument("map", metavar="MAP")
+    p.set_defaults(func=cmd_add_to_game)
+
+    p = add("remove-from-game", "take a map that add-to-game put in the game out again, exactly as before")
+    p.add_argument("map", metavar="MAP")
+    p.set_defaults(func=cmd_remove_from_game)
+
+    p = add("balance", "optional balance review: how long each team takes to reach places, and sight lines")
+    p.add_argument("map", metavar="MAP")
+    p.set_defaults(func=cmd_balance)
+
+    p = add("window", "open the map tool's window")
+    p.set_defaults(func=cmd_window)
+
+    p = add("help", "explain the commands (peace help COMMAND: one of them)")
+    p.add_argument("topic", nargs="?", metavar="COMMAND")
+    p.set_defaults(func=None)
+
+    # --- the older names: not listed, still working as before ---
+    p = add("config", "write or print mapping/peacemap.local.json", hidden=True)
     p.add_argument("--nrc", metavar="DIR")
     p.add_argument("--game", metavar="DIR")
     p.add_argument("--homepath", metavar="DIR")
     p.set_defaults(func=cmd_config)
 
-    p = add("editor", "get NetRadiant-custom %s into mapping/.nrc and record it" % NRC_TAG)
+    p = add("editor", "get NetRadiant-custom %s into mapping/.nrc and record it" % NRC_TAG, hidden=True)
     p.add_argument("--dir", metavar="DIR", help="where to put it (default mapping/.nrc)")
     p.add_argument("--build", action="store_true", help="build it from source (Linux) instead of the release")
     p.add_argument("--force", action="store_true", help="get or build it again")
     p.set_defaults(func=cmd_editor)
 
-    p = add("stage", "refresh the Peace-only stage (mapping/.stage)")
+    p = add("stage", "refresh the Peace-only stage (mapping/.stage)", hidden=True)
     p.set_defaults(func=cmd_stage)
 
-    p = add("radiant", "install the gamepack and start Radiant")
+    p = add("radiant", "install the gamepack and start Radiant", hidden=True)
     p.add_argument("map", nargs="?", metavar="MAP")
     p.set_defaults(func=cmd_radiant)
 
-    p = add("compile", "compile a .map with q3map2 on the stage", connect=True)
+    p = add("compile", "compile a .map with q3map2 on the stage", hidden=True)
     p.add_argument("map", metavar="MAP")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--bsp-only", action="store_true", help="geometry and leaks only")
@@ -5078,27 +6104,22 @@ def main(argv=None):
     p.add_argument("--threads", type=int, metavar="N")
     p.set_defaults(func=cmd_compile)
 
-    p = add("lint", "every asset the map names must be Peace's", connect=True)
+    p = add("lint", "every asset the map names must be Peace's", hidden=True)
     p.add_argument("map", metavar="MAP|BSP")
     p.set_defaults(func=cmd_lint)
 
     gts = ["arena", "sd", "ffa", "tdm", "all"]
-    p = add("rules", "entity rules from the game code", connect=True, gametype=gts)
+    p = add("rules", "entity rules from the game code", gametype=gts, hidden=True)
     p.add_argument("map", metavar="MAP|BSP")
     p.set_defaults(func=cmd_rules)
 
-    p = add("physics", "run mapcheck (real Pmove) on a BSP", connect=True, gametype=gts)
+    p = add("physics", "run mapcheck (real Pmove) on a BSP", gametype=gts, hidden=True)
     p.add_argument("map", metavar="BSP")
     p.add_argument("--verbose", "-v", action="store_true", help="also print the OK lines")
     p.set_defaults(func=cmd_physics)
 
-    p = add("check", "lint + rules + physics", connect=True, gametype=gts)
-    p.add_argument("map", metavar="MAP|BSP")
-    p.add_argument("--verbose", "-v", action="store_true", help="also print physics' OK lines")
-    p.set_defaults(func=cmd_check)
-
     p = add("timings", "S&D timings and reachability from mapcheck's movement graph: a table and a picture",
-            connect=True, gametype=["arena", "sd", "ffa", "tdm"])
+            gametype=["arena", "sd", "ffa", "tdm"], hidden=True)
     p.add_argument("map", metavar="MAP|BSP")
     p.add_argument("--image", metavar="FILE.png",
                    help="where the overhead picture goes (default: <map>_timings.png beside the BSP)")
@@ -5107,8 +6128,8 @@ def main(argv=None):
                    help="the graph's cell in units (16 to 64, a multiple of 8; default 32)")
     p.set_defaults(func=cmd_timings)
 
-    p = add("audit", "S&D audit: sight lines, perches, shortcuts and escapes, with a picture", connect=True,
-            gametype=["arena", "sd", "ffa", "tdm"])
+    p = add("audit", "S&D audit: sight lines, perches, shortcuts and escapes, with a picture",
+            gametype=["arena", "sd", "ffa", "tdm"], hidden=True)
     p.add_argument("map", metavar="MAP|BSP")
     p.add_argument("--image", metavar="FILE.png",
                    help="where the overhead picture goes (default: <map>_audit.png beside the BSP)")
@@ -5117,30 +6138,39 @@ def main(argv=None):
                    help="the graph's cell in units (16 to 64, a multiple of 8; default 32)")
     p.set_defaults(func=cmd_audit)
 
-    p = add("test", "copy the map to the homepath and start the game on it", connect=True,
-            gametype=["sd", "ffa", "tdm"])
+    p = add("test", "copy the map to the homepath and start the game on it", gametype=["sd", "ffa", "tdm"],
+            hidden=True)
     p.add_argument("map", metavar="MAP|BSP")
     p.add_argument("--dedicated", action="store_true", help="a dedicated server load check instead")
     p.add_argument("--seconds", type=int, default=15, metavar="N", help="how long --dedicated runs (15)")
     p.set_defaults(func=cmd_test)
 
-    p = add("playtest", "compile --quick, check, then test (stops at the first failure)", connect=True,
-            gametype=["sd", "ffa", "tdm"])
+    p = add("playtest", "compile --quick, check, then test (stops at the first failure)",
+            gametype=["sd", "ffa", "tdm"], hidden=True)
     p.add_argument("map", metavar="MAP")
     p.add_argument("--dedicated", action="store_true", help="test on a dedicated server instead")
     p.add_argument("--seconds", type=int, default=15, metavar="N", help="how long --dedicated runs (15)")
     p.set_defaults(func=cmd_playtest)
 
-    p = add("install", "check a finished map, then copy it into assets/baseq3")
+    p = add("install", "check a finished map, then copy it into assets/baseq3", hidden=True)
     p.add_argument("map", metavar="MAP|BSP")
     p.add_argument("--into", metavar="DIR", help="another baseq3 folder to install into")
     p.set_defaults(func=cmd_install)
 
-    p = add("ci", "compile and check every mapping/src/*.map")
+    p = add("ci", "compile and check every mapping/src/*.map", hidden=True)
     p.add_argument("--threads", type=int, metavar="N")
     p.set_defaults(func=cmd_ci)
 
     args = ap.parse_args(argv)
+    if args.command == "help":
+        if args.topic:
+            topic = sub.choices.get(args.topic)
+            if topic is None:
+                ap.error("invalid choice: '%s'" % args.topic)
+            topic.print_help()
+        else:
+            ap.print_help()
+        return 0
     if not getattr(args, "func", None):
         ap.print_help()
         return 2
@@ -5164,8 +6194,31 @@ def main(argv=None):
     except KeyboardInterrupt:
         status = 2
         return status
+    except Exception:
+        # a fault in the tool itself: the details go to a file, never to the screen
+        OUT.error("peacemap: the map tool hit a problem of its own (a fault in the tool, not in your map): %s"
+                  % log_fault(argv))
+        status = 2
+        return status
     finally:
         OUT.close(status, args.command)
+
+
+ERROR_LOG = MAPPING / "peacemap-error.log"
+
+
+def log_fault(argv):
+    """Appends the current exception's details to mapping/peacemap-error.log;
+    says where they went."""
+    import traceback
+    try:
+        with open(str(ERROR_LOG), "a", encoding="utf-8") as f:
+            f.write("==== %s: peace %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                            " ".join(sys.argv[1:] if argv is None else argv)))
+            traceback.print_exc(file=f)
+        return "the details are in %s" % shown(ERROR_LOG)
+    except OSError:
+        return "and its details could not be saved"
 
 
 if __name__ == "__main__":

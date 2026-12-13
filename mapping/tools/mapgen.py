@@ -639,16 +639,17 @@ class Q3Map(object):
                     hidden.setdefault(n, set()).add((axis, sign))
         return hidden
 
-    def render(self, validate=True, caulk=True):
+    def render(self, validate=True, caulk=True, header=None):
         """The map as text. validate=True raises MapError instead of
-        returning a map with problems."""
+        returning a map with problems. header: the first line (mapgen's own
+        HEADER unless given: a map someone else owns must not carry it)."""
         g = game() if (validate or caulk) else None
         if validate:
             errors = self.validate(g)
             if errors:
                 raise MapError(errors)
         hidden = self.hidden_faces(g) if caulk else {}
-        out = [HEADER, "// entity 0", "{"]
+        out = [HEADER if header is None else header, "// entity 0", "{"]
         for k, v in self.world_keys.items():
             out.append('"%s" "%s"' % (k, v))
 
@@ -1357,12 +1358,144 @@ def build_sd_kilnyard():
     return m
 
 
+# ---------------------------------------------------------------------------
+# A new map's first room (peacemap.py new). Built from the same helpers, but
+# not in MAPS: it is the mapper's own map from the start, never a bundled
+# example, and nothing here writes over it once it exists.
+#
+# A sealed room under an open sky (textures/peace_dev/sky lights it), with
+# what each game mode needs and nothing else: north is +y; in S&D the
+# attackers start in the south on team_CTF_redplayer and the defenders in
+# the north on team_CTF_blueplayer (G_SNDSpawnTeam, g_snd.c:259-262), eight a
+# side, with site A (peace_bombsite "site" 0) west and site B ("site" 1) east
+# on the defenders' half; FFA and TDM spawn on eight info_player_deathmatch
+# round the walls (g_client.c:1133-1147); spectators and the end of the game
+# look north over the room from an info_player_intermission.
+# ---------------------------------------------------------------------------
+ROOM_MODES = ("sd", "tdm", "ffa")
+ROOM_SIZES = {
+    # interior width (x), length (y) and height; where the sites are (x either
+    # side, y). A player runs 190 units a second and sprints 285 (x1.5), so
+    # end to end takes about:
+    "small": ((1024, 1536, 256), (320, 448)),     # 8 s running, 5.4 s sprinting
+    "medium": ((1792, 2560, 384), (576, 832)),    # 13.5 s, 9 s: a little more than the S&D starter
+    "large": ((2560, 3584, 512), (832, 1216)),    # 19 s, 12.6 s: room for a three-lane map
+}
+# The first line of a map the room is written into: not mapgen's HEADER, so
+# nothing ever takes it for one of the generated examples
+ROOM_HEADER = "// A Peace map made by the map tool. It is yours: change anything in Radiant."
+
+
+def room_shell(m, mins, maxs, thickness, floor=FLOOR, wall=WALL, ceiling=SKY, tile=2016):
+    """shell() for a room of any size, lit at the worldspawn's sample size
+    everywhere. Pieces are no longer than tile (one face's lightmap at 16
+    units a luxel, shell's note), and as Kilnyard's note says q3map2 still
+    lights touching pieces of one plane as one lightmap: so touching floor
+    tiles, and touching pieces of one wall, get different "_samplesize" (16,
+    the worldspawn's, then 15, 14 and 13 in func_groups) and never share one."""
+    (x0, y0, z0), (x1, y1, z1), t = mins, maxs, thickness
+    xs, ys = _cuts(x0, x1, tile), _cuts(y0, y1, tile)
+    sizes = (16, 15, 14, 13)
+    groups = {}
+
+    def put(colour, lo, hi, shader):
+        size = sizes[colour]
+        if size == sizes[0]:
+            return m.box(lo, hi, shader)
+        if size not in groups:
+            groups[size] = m.group(_samplesize=size)
+        return groups[size].box(lo, hi, shader)
+
+    def span(cuts, i):
+        # the outer pieces reach under (or over) the walls, as shell()'s do
+        lo, hi = cuts[i], cuts[i + 1]
+        return (lo - t if i == 0 else lo), (hi + t if i == len(cuts) - 2 else hi)
+
+    for i in range(len(xs) - 1):
+        xa, xb = span(xs, i)
+        for j in range(len(ys) - 1):
+            ya, yb = span(ys, j)
+            # neighbours across, along and diagonally all differ
+            put(i % 2 + 2 * (j % 2), (xa, ya, z0 - t), (xb, yb, z0), floor)
+            m.box((xa, ya, z1), (xb, yb, z1 + t), ceiling)
+    for j in range(len(ys) - 1):
+        ya, yb = span(ys, j)
+        put(j % 2, (x0 - t, ya, z0), (x0, yb, z1), wall)                # west wall
+        put(j % 2, (x1, ya, z0), (x1 + t, yb, z1), wall)                # east wall
+    for i in range(len(xs) - 1):
+        xa, xb = xs[i], xs[i + 1]
+        put(i % 2, (xa, y0 - t, z0), (xb, y0, z1), wall)                # south wall
+        put(i % 2, (xa, y1, z0), (xb, y1 + t, z1), wall)                # north wall
+
+
+def build_room(title="New map", modes=("sd",), size="medium"):
+    """A new map's first room (above). title: the map's name as players see
+    it (the worldspawn's "message"); modes: any of ROOM_MODES; size: a key
+    of ROOM_SIZES. Raises ValueError for anything else."""
+    modes = list(modes)
+    if not modes or any(g not in ROOM_MODES for g in modes):
+        raise ValueError("modes must be some of %s, not %s" % (", ".join(ROOM_MODES), ", ".join(modes) or "none"))
+    if size not in ROOM_SIZES:
+        raise ValueError("size must be one of %s, not %s" % (", ".join(ROOM_SIZES), size))
+    (W, L, H), (sx, sy) = ROOM_SIZES[size]
+    X, Y, T = W // 2, L // 2, 16
+    # a value with a double quote would end the .map's string early
+    title = "".join(c for c in str(title).replace('"', "'") if c >= " ").strip() or "New map"
+    m = Q3Map(message=title, _minlight="16")
+    room_shell(m, (-X, -Y, 0), (X, Y, H), T)
+
+    if "sd" in modes:
+        # the pads: one site tile (128 px at scale 1.0) on a 128-aligned square,
+        # 2 high (a step, not cover); the site's origin 30 above the pad, where
+        # the bomb comes down onto it (SND_ShowBomb, g_snd.c:166-177)
+        for index, x, shader in ((0, -sx, SITE_A), (1, sx, SITE_B)):
+            m.box((x - 64, sy - 64, 0), (x + 64, sy + 64, 2), TRIM, faces={"top": (shader, 1.0)}, detail=True)
+            m.entity("peace_bombsite", (x, sy, 32), site=index)
+        for y in (-Y + 64, -Y + 160):
+            for x in (-192, -64, 64, 192):
+                m.entity("team_CTF_redplayer", (x, y, 24), angle=90)
+        for y in (Y - 64, Y - 160):
+            for x in (-192, -64, 64, 192):
+                m.entity("team_CTF_blueplayer", (x, y, 24), angle=270)
+    if "tdm" in modes or "ffa" in modes:
+        third = int(round(Y / 3.0 / 16)) * 16
+        cx, cy = X - 96, Y - 96
+        for origin, angle in (((-cx, -cy, 24), 45), ((cx, -cy, 24), 135),
+                              ((-cx, cy, 24), 315), ((cx, cy, 24), 225),
+                              ((-cx, -third, 24), 0), ((-cx, third, 24), 0),
+                              ((cx, -third, 24), 180), ((cx, third, 24), 180)):
+            m.entity("info_player_deathmatch", origin, angle=angle)
+    # spectators and the end of the game look north over the room
+    m.entity("info_player_intermission", (0, -Y + 96, H - 48), angles="25 90 0")
+    return m
+
+
 MAPS = {
     "dm_outpost": build_outpost,
     "box2guns": build_box,
     "peace_sd_starter": build_sd_starter,
     "peace_sd_kilnyard": build_sd_kilnyard,
 }
+
+
+def backup(path, folder=None):
+    """Copies path into folder (mapping/backups by default) as
+    <name>-<YYYYmmdd-HHMMSS><ext>, never over another backup; returns where
+    the copy went. Whatever replaces a file someone may have edited calls
+    this first."""
+    import shutil
+    import time
+    path = Path(path)
+    folder = Path(folder) if folder else Path(__file__).resolve().parent.parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = folder / ("%s-%s%s" % (path.stem, stamp, path.suffix))
+    n = 2
+    while dest.exists():
+        dest = folder / ("%s-%s-%d%s" % (path.stem, stamp, n, path.suffix))
+        n += 1
+    shutil.copy2(str(path), str(dest))
+    return dest
 
 
 def main(argv):
@@ -1377,7 +1510,8 @@ def main(argv):
     ap.add_argument("--root", default=str(ROOT),
                     help="the Peace repo (for bg_public.h and assets/baseq3)")
     ap.add_argument("--force", action="store_true",
-                    help="overwrite maps that were edited outside mapgen.py (their edits are lost)")
+                    help="replace maps that were edited outside mapgen.py (a copy of each edited one is "
+                         "kept in mapping/backups first)")
     args = ap.parse_args(argv[1:])
 
     global _GAME
@@ -1404,9 +1538,9 @@ def main(argv):
     status = 0
     if not args.check:
         out_dir.mkdir(parents=True, exist_ok=True)
-    edited_hint = ("save your version under a new name in mapping/src (Radiant: File, Save as) and give it "
-                   "mapping/scripts/<name>.arena, then restore this one with git checkout -- %s; to throw the "
-                   "edits away, run mapgen.py --force")
+    edited_hint = ("save your version under a new name in mapping/maps (Radiant: File, Save as) and give it "
+                   "mapping/scripts/<name>.arena, then restore this one with git checkout -- %s; or run "
+                   "mapgen.py --force, which keeps a copy of your version in mapping/backups first")
     for name, text in texts.items():
         path = out_dir / (name + ".map")
         data = text.encode("ascii")
@@ -1433,6 +1567,10 @@ def main(argv):
             status = 1
             continue
         unchanged = old == data
+        if edited:
+            # never lose an edit: the version being replaced is kept
+            print("mapgen: %s was edited outside mapgen.py: your version is kept as %s"
+                  % (path, backup(path)))
         if not unchanged:
             # binary mode: the same bytes (LF line ends) on every platform
             path.write_bytes(data)

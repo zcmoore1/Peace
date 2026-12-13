@@ -926,7 +926,7 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 		cmd->buttons |= BUTTON_ADS;
 	}
 
-	if ( Key_GetCatcher( ) ) {
+	if ( Key_GetCatcher( ) && Key_GetCatcher( ) != KEYCATCH_LIVE_UI ) {
 		cmd->buttons |= BUTTON_TALK;
 	}
 

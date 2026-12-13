@@ -595,7 +595,7 @@ read it in a session, never commit it.
   leaving waits under the lock. A gun's drop already running at the grab is
   not begun again: MW2's `PM_BeginWeaponChange` returns for any drop state
   (0x575F96-0x575FB1), so a swap's drop keeps its own time
-  (`PM_LadderKeepsDrop`: nothing is marked or restamped). While the ladder is
+  (`PM_LadderWeapon` preserves the existing drop). While the ladder is
   held it is the ladder's all the same: nothing cancels it there, a Y back
   included (MW2's ladder branch returns before its cancel), the lock asks it
   like any drop, and its end is `WEAPON_LADDER` (MW2's `FinishWeaponChange`
@@ -760,7 +760,7 @@ read it in a session, never commit it.
   Friction 5.5, walk accel 9 standing, 12 crouched and 19 prone, 1.0 on slick
   ground or under knockback; noclip keeps Quake 3's 10 and 9 under their own names. The
   class speed is MW2's script (`updateMoveSpeedScale`): `ps.moveClass` is set
-  once, at spawn, by `BG_ApplyClass` from the class's primary through the
+  on each class grant (spawn or Deadweight) from the class's primary through the
   catalog's move-class column, and a swap or a pickup never changes it. Guns
   with no MW2 twin take the script's default 1.0 (owner's choice). Lightweight
   (MW2's perk; Peace's Expeditious slot, same ID) multiplies the class speed by
@@ -780,7 +780,7 @@ read it in a session, never commit it.
   over the gun's aim-out time; Peace for one command). The
   sprint check runs before the aim check (MW2's runs after; its
   `PM_IsAdsAllowed` has no sprint test and `BG_CanAimDownSights` has, so this
-  order gives MW2's flags). GAME_VERSION -26, protocol 95 unchanged: modules
+  order gives MW2's flags). Game -26 introduced this order under protocol 95. Modules
   of different builds would predict different moves. Tests read every number
   from the code (`BG_PLAYER_SPEED` and the scale constants), never a literal.
 - **The body is MW2's.** 70 tall standing with the eye at 60, 50 crouched with
@@ -1558,14 +1558,19 @@ read it in a session, never commit it.
 
 ## Capacity limits
 
+Current wire and module versions are **protocol 96 / GAME_VERSION -27**.
+Rebuild client, server, game and cgame together. Protocol 96 carries 25 ammo
+entries per array, a six-bit perk mask and ten weapon flag bits.
+
 - `pm_flags` — **full.** All 19 networked bits used: protocol 88 widened the
   field from 16 for MW2's `PMF_PRONE` (bit 16) and `PMF_PRONEMOVE_OVERRIDDEN`
   (bit 17), protocol 91 to 19 for MW2's `PMF_FROZEN` (bit 18). A 20th needs
   `msg.c` widened again (MW2's is 23 bits).
 - `STAT_WEAPONS` — full 32-bit wire mask at `PS_STAT_WEAPONS`. `MAX_WEAPONS`
-  is 24; the M300 is 15, the throwing knife 16 and the Tactical Insertion 17
+  is 25. The M300 is 15, the throwing knife 16 and the Tactical Insertion 17
   in baseq3 (18, 19 and 20 in missionpack). M16/Masterkey append 18/19
-  (21/22 in missionpack; `WP_NUM_WEAPONS` 20 / 23). The
+  (21/22 in missionpack). The G19 and Deadweight are 20/21 (23/24 in
+  missionpack). `WP_NUM_WEAPONS` is 22 / 25. The
   networked `ps.weapon` is 5 bits, so no weapon may pass 31. Other
   stats remain signed int16: their bit 15 must stay unused.
 - `weaponAnimSeq` uses 3 bits for three reload segments, fire and the two G19 selector directions.
@@ -1573,8 +1578,8 @@ read it in a session, never commit it.
   SF is `WEAPON_BOLTING`). GAME_VERSION -24 (protocol 94 then unchanged): the SF
   left its own state, `WEAPON_SELECTING`, for `WEAPON_BOLTING` on its own
   segment, so a weaponstate value's meaning changed and a game module and a
-  cgame from different builds would disagree. GAME_VERSION -26 (protocol 95
-  unchanged) is MW2's order: the sprint and the aim decided before the move,
+  cgame from different builds would disagree. Game -26 introduced MW2's
+  order under protocol 95. Sprint and aim are decided before the move,
   so a game module and a cgame from different builds would predict different
   moves for the same commands.
 - `weaponAction` — a separate 11-bit predicted/networked field: action type (2),
@@ -1605,8 +1610,11 @@ read it in a session, never commit it.
   `PM_BeginReload`, cleared when the reload's first segment ends and at the
   top of every command that finds the gun not reloading, so the state of the
   command a swap takes the gun out of the reload on still carries it; nothing
-  reads it there). None is a clock, and none is rebased. A seventh
-  needs `msg.c` widened. Beside it protocol 95 adds `reloadSettleClock` (16
+  reads it there). Protocol 96 / game -27 widens this field to ten bits.
+  The four upper bits independently disable weapons, weapon selection,
+  offhands and usability. The class-change deadline and menu reply ticket
+  belong to the server. The progress bar travels in `STAT_USE_PROGRESS`.
+  Beside it protocol 95 adds `reloadSettleClock` (16
   bits, MW2's `weaponDelay` width): the reload clock on the command an owed
   reload's delayed action paid the action, from which MW2 re-arms the delay
   for the first round; written only by step 4, cleared where the bit is. It
@@ -1633,8 +1641,8 @@ read it in a session, never commit it.
   (MW2's 0x5d) is appended to `entity_event_t`.
   Protocol 87 (GAME_VERSION -16) adds `moveClass` (`PS_MOVECLASS_BITS` 4,
   beside `perks`): MW2's class speed (`moveClass_t`, nine classes, the riot
-  shield's included, guarded by the static assert in `bg_loadout.c`). Spawn
-  owned and predicted; not a clock, so the replay never rebases it.
+  shield's included, guarded by the static assert in `bg_loadout.c`). The
+  class grant owns the value. Prediction and replay retain it through swaps.
   Protocol 88 (GAME_VERSION -17) is MW2's stance and prone. `viewheight` is a
   float (MW2's eye curve passes through fractions; same offset and size).
   Beside it: `viewHeightTarget` (8, `BG_EYE_*` in MW2 units above the feet,
@@ -1694,7 +1702,7 @@ read it in a session, never commit it.
   bits as before (a weapon, a direction byte, a sound index). Client-side bullets add no field: the server simply stops sending
   hitscan impact, tracer, blast and beam temp entities, so a client older
   than protocol 86 would draw none.
-- `perks` is a five-bit spawn-owned playerstate field. All three class perk
+- `perks` is a six-bit playerstate field set on each class grant. All three class perk
   slots share the roster in `bg_loadout.c`; duplicate nonzero IDs are invalid.
   Muscle Memory (`PERK_MUSCLE_MEMORY`, ID 1, the ID Quick Reload was saved
   under, so saved classes keep it) is MW2's Sleight of Hand and its Pro. Its
@@ -2604,6 +2612,55 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   score-limit and time-limit ends through the real server.
 
 ## Adding a weapon — touches TWO lists
+
+- Deadweight (`WP_DEADWEIGHT`, 21 base / 24 missionpack) occupies the
+  secondary slot. MW2 writes the bag into slot 1 when the perk is selected
+  (`ui_mp/popup_cac_perk1.menu:1567–1572`). Its loadout script removes an
+  ineligible bag and grants the secondary (`maps/mp/gametypes/_class.gsc:429–449`).
+  Peace retains the saved secondary choice for classes that remove the perk.
+  The bag's source is `weapons/mp/onemanarmy_mp`. Start ammo, reserve cap and
+  clip size are all 0. Aim is off. Drop, raise, first raise, empty drop and
+  empty raise are 829 ms. Quick drop/raise are 250/750 ms, and sprint
+  in/loop/out are 300/699/300 ms. The bag model is original placeholder art.
+  Its file sets `cancelAutoHolsterWhenEmpty` (0x5A0835, before the automatic
+  selection lockout), clears `disableSwitchToWhenEmpty` and sets
+  `suppressAmmoReserveDisplay`. Manual cycling accepts this empty slot.
+  The automatic cycle skips empty destinations (0x59EEBF–0x59EECF).
+- The MW2 tracker starts in `maps/mp/perks/_perkfunctions.gsc:514–517` and
+  waits for the equipped **ID** to change to the bag (526–544).
+  `iw4x.exe` calls the notification pass at 0x415F39 once per active client
+  in the server frame. 0x5E49B0–0x5E49F2 compares the equipped ID with the
+  last observed ID, notifies script and records the ID. The raise can still
+  be running. The picker blocks player selection, offhands and use (563–581).
+  Back requests the last weapon and keeps those restrictions through the
+  next equipped-ID change (583–596). `common_scripts/utility.gsc:2570–2574`
+  reads the saved last weapon. `maps/mp/gametypes/_weapons.gsc:2455–2491`
+  tracks the preceding primary or alternate mode through empty hands and
+  the bag. The death handler closes the menu
+  (602–615). `switchToWeapon` (0x5D9830, helper 0x5D97B0) sends the owned
+  weapon to the client at 0x5D9806. Pmove owns the return drop and raise.
+- Selecting a kit disables weapons, offhands and use for the base six-second
+  wait (617–652). The bar's loop waits 50 ms (664–678). Death, disconnect
+  and game end terminate the wait. The script wrappers are in
+  `common_scripts/utility.gsc:2632,2657,2679,2701`. The builtin entries and
+  flag writes for usability, weapons, offhands and selection are respectively
+  0x5DAE20/0x5DAE60, 0x5DAF00/0x5DAF40, 0x5DAFE0/0x5DB020 and
+  0x5DB0C0/0x5DB100. Player selection tests both weapon restrictions
+  (0x59D59C and 0x59D719). Disabled use still reads the release edge of
+  use/reload, clears its hold and marks the action done (0x4D78FC–0x4D794F).
+  At 0x578C54–0x578C96 the ladder and
+  disabled weapons both request weapon zero. The ladder requests a quick
+  drop and the disabled path requests an ordinary drop.
+- The kit is a mid-life grant. `_class.gsc:297–299,449,501,510` removes the
+  inventory, grants the weapons and calls `setSpawnWeapon` for the primary.
+  `takeAllWeapons` clears the equipped weapon and removes inventory entries
+  (0x5D9190, 0x5D91E3, 0x5D9216). `giveWeapon` grants the instance and its
+  ammo (0x5D8F00, 0x5D9079, 0x5D90D0). `setSpawnWeapon` sets the primary
+  and both hands to READY, marks that instance used and requests client
+  selection (0x5DD870, 0x5DD8F9–0x5DD905, 0x5DD945–0x5DD948). A mid-life
+  class grant preserves the player's health and the shared trigger rules.
+  The new primary sets the movement class (`_class.gsc:535–542`).
+  Run `dev/tests/run-deadweight.sh` with both weapon numberings.
 
 - M16 / Masterkey (`WP_M16` / `WP_MASTERKEY`, 18/19 base or 21/22 missionpack)
   are one inventory instance with two firing modes. `weapalt` is MW2's alt

@@ -67,6 +67,7 @@ jobs:
               SNIPER_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-sniper.sh
               python3 dev/tools/build_m16.py --check
               python3 dev/tests/m16_asset_test.py
+              python3 dev/tests/throwingknife_asset_test.py
               python3 dev/tools/build_g19.py --check
               sh dev/tests/run-masterkey.sh
               MASTERKEY_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-masterkey.sh
@@ -81,6 +82,12 @@ jobs:
               out/tests/weapon-test-mp
               cc -std=c99 -O0 -ffunction-sections -fdata-sections dev/tests/sights_test.c code/game/bg_pmove.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c code/qcommon/q_math.c code/qcommon/q_shared.c -Wl,--gc-sections -lm -o out/tests/sights-test
               out/tests/sights-test
+              cc -std=c99 -O0 -DMISSIONPACK -ffunction-sections -fdata-sections dev/tests/sights_test.c code/game/bg_pmove.c code/game/bg_loadout.c code/game/bg_misc.c code/game/bg_slidemove.c code/qcommon/q_math.c code/qcommon/q_shared.c -Wl,--gc-sections -lm -o out/tests/sights-test-mp
+              out/tests/sights-test-mp
+          - name: Deadweight class changes and prediction
+            run: |
+              sh dev/tests/run-deadweight.sh
+              DEADWEIGHT_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-deadweight.sh
           - name: perks, classes, YY, quick actions, poses and network deltas
             run: |
               sh dev/tests/run-perks.sh
@@ -117,8 +124,11 @@ jobs:
               sh dev/tests/run-stanceflow.sh
               STANCEFLOW_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-stanceflow.sh
               sh dev/tests/run-view.sh
+              VIEW_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-view.sh
               sh dev/tests/run-gamepad-aim.sh
+              GAMEPADAIM_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-gamepad-aim.sh
               sh dev/tests/run-iqmpose.sh
+              IQMPOSE_TEST_FLAGS=-DMISSIONPACK sh dev/tests/run-iqmpose.sh
           - name: native and QVM game modules
             run: |
               cmake -S . -B out/ci -DBUILD_CLIENT=OFF -DBUILD_SERVER=OFF -DBUILD_RENDERER_GL1=OFF -DBUILD_RENDERER_GL2=OFF -DBUILD_GAME_LIBRARIES=ON -DBUILD_GAME_QVMS=ON
@@ -133,13 +143,11 @@ jobs:
   # preprocessor or its linker, so this is where a Windows-only break shows
   # before anyone pulls. SDL's import libraries are not in the repository (the
   # owner's tree has them), so they come from SDL's own release, the version of
-  # the headers in code/thirdparty. It reports without failing the run until it
-  # has been seen green once.
+  # the headers in code/thirdparty.
   windows:
     name: Windows build with MSVC
     runs-on: windows-2022
     timeout-minutes: 60
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Fetch SDL2's Visual C++ libraries

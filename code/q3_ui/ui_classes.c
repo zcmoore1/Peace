@@ -325,7 +325,10 @@ static void UI_ClassSelectEvent( void *ptr, int event ) {
 	classSelect.choice = item->id;
 	if ( !BG_SerializeClass(&classSelect.classes[item->id], text, sizeof(text)) ) return;
 	if (classSelect.deadweightTicket) {
-		trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i \"%s\"\n", classSelect.deadweightTicket, text));
+		if (item->id < BG_ClassCount())
+			trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i %i\n", classSelect.deadweightTicket, item->id));
+		else
+			trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i \"%s\"\n", classSelect.deadweightTicket, text));
 		UI_ForceMenuOff();
 		return;
 	}
@@ -364,6 +367,7 @@ static void UI_OpenClassList(int ticket) {
 	classSelect.choice = UI_ClassSelected();
 	// A live picker must keep cgame consuming snapshots and death/round-end commands.
 	classSelect.menu.fullscreen = ticket == 0;
+	classSelect.menu.liveInput = ticket != 0;
 	classSelect.menu.wrapAround = qtrue;
 	classSelect.menu.draw = UI_ClassSelectDraw;
 	classSelect.menu.key = UI_ClassSelectKey;

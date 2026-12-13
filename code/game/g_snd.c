@@ -81,7 +81,8 @@ static int SND_Count( team_t team, qboolean living ) {
 static void SND_ClearUse( int n ) {
     snd.holdTarget[n] = -1;
     snd.holdStart[n] = snd.holdSeen[n] = 0;
-    if ( level.clients[n].ps.stats[STAT_USE_TARGET] <= SND_USE_PLANT ) {
+    if ( level.clients[n].ps.stats[STAT_USE_TARGET] == SND_USE_PLANT ||
+         level.clients[n].ps.stats[STAT_USE_TARGET] == SND_USE_DEFUSE ) {
         level.clients[n].ps.stats[STAT_USE_TARGET] = -1;
         level.clients[n].ps.stats[STAT_USE_PROGRESS] = 0;
     }
@@ -362,8 +363,10 @@ qboolean G_SNDClientEndFrame( gentity_t *ent ) {
         ps->stats[STAT_HEALTH] = 0;
         ps->weapon = WP_NONE;
     }
-    ps->stats[STAT_USE_TARGET] = -1;
-    ps->stats[STAT_USE_PROGRESS] = 0;
+    if ( target < 0 || ps->stats[STAT_USE_TARGET] != BG_USE_CHANGE_KIT ) {
+        ps->stats[STAT_USE_TARGET] = -1;
+        ps->stats[STAT_USE_PROGRESS] = 0;
+    }
     return qtrue;
 }
 
@@ -477,6 +480,7 @@ static qboolean SND_Eliminated( team_t *winner, team_t *losing ) {
 static int SND_UseTarget( gentity_t *ent, int *duration ) {
     int n = ent-g_entities, i;
     if ( g_gametype.integer != GT_SND || !SND_Alive(n) || snd.result != SND_NONE ||
+         (ent->client->ps.weapFlags & PWF_DISABLE_USABILITY) ||
          (snd.phase != SND_LIVE && snd.phase != SND_PLANTED) || level.time >= snd.deadline ) return -1;
     if ( snd.phase == SND_LIVE && snd.carrier == n ) {
         for ( i = 0; i < SND_MAX_SITES; i++ ) if ( snd.sites[i] &&

@@ -1083,23 +1083,35 @@ void ClientBegin( int clientNum ) {
 	CalculateRanks();
 }
 
-void G_EquipClass(gentity_t *ent, const bg_class_t *loadout) {
+static void G_ApplyClassSettings(gentity_t *ent, const bg_class_t *loadout) {
 	gclient_t *client = ent->client;
 	char userinfo[MAX_INFO_STRING];
 	int slot, legacySight;
 
 	trap_GetUserinfo(ent - g_entities, userinfo, sizeof(userinfo));
 	legacySight = atoi(Info_ValueForKey(userinfo, "cg_sight")) == 1 ? BG_ATTACHMENT_REDDOT : 0;
-	BG_ApplyClass(&client->ps, loadout);
-	client->knifeMax = client->ps.ammo[WP_THROWING_KNIFE];
+	client->knifeMax = client->ps.ammo[WP_THROWING_KNIFE] > 0 ? BG_ClassEquipmentCount(WP_THROWING_KNIFE) : 0;
 	client->useHold = ENTITYNUM_NONE;
-	memset(&client->activate, 0, sizeof(client->activate));
 	for (slot = 0; slot < SLOT_COUNT; slot++) {
 		if (loadout->attachments[slot] < 0)
 			client->ps.slotAttachments[slot] = legacySight &
 				BG_WeaponAttachmentMask(client->ps.stats[STAT_SLOT_PRIMARY + slot]);
-		client->ps.slotFlags[slot] = BG_GUN_FIRST_DRAW;
 	}
+}
+
+void G_EquipClass(gentity_t *ent, const bg_class_t *loadout) {
+	int slot;
+	BG_ApplyClass(&ent->client->ps, loadout);
+	G_ApplyClassSettings(ent, loadout);
+	for (slot = 0; slot < SLOT_COUNT; slot++)
+		ent->client->ps.slotFlags[slot] = BG_GUN_FIRST_DRAW;
+}
+
+void G_ChangeClass(gentity_t *ent, const bg_class_t *loadout) {
+	BG_ChangeClass(&ent->client->ps, loadout);
+	G_ApplyClassSettings(ent, loadout);
+	// setSpawnWeapon selects the primary in the client as well (0x5DD948).
+	trap_SendServerCommand(ent->s.number, va("dwweapon %i 0", SLOT_PRIMARY));
 }
 
 /*
@@ -1131,9 +1143,8 @@ void ClientSpawn(gentity_t *ent) {
 
 	index = ent - g_entities;
 	client = ent->client;
+	G_StopDeadweight(ent);
 	if ( G_SNDWaitForRound( ent ) ) return;
-	if (client->ps.deadweightEnd < 0 && !(client->ps.pm_flags & PMF_FOLLOW))
-		trap_SendServerCommand(index, "dwclose");
 
 	VectorClear(spawn_origin);
 
@@ -1370,6 +1381,7 @@ void ClientDisconnect( int clientNum ) {
 		return;
 	}
 	G_SNDClientDied( ent );
+	G_StopDeadweight(ent);
 	G_FreeInsertion( ent );	// MW2's clearPreviousTISpawnpoint on disconnect
 
 	// stop any following clients

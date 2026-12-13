@@ -1044,6 +1044,7 @@ typedef struct {
 #define	KEYCATCH_UI					0x0002
 #define	KEYCATCH_MESSAGE		0x0004
 #define	KEYCATCH_CGAME			0x0008
+#define KEYCATCH_LIVE_UI		(KEYCATCH_UI | 0x0010) // menu navigation while gameplay buttons remain live
 
 
 // sound channels
@@ -1149,6 +1150,7 @@ typedef struct {
 // so if a playerState_t is transmitted, the entityState_t can be fully derived
 // from it.
 #define PS_PERK_BITS 6
+#define PS_WEAPFLAGS_BITS 10
 #define PS_MOVECLASS_BITS 4	// moveClass_t (bg_public.h): MW2's nine weapon classes
 #define PS_CURSOR_HINT_BITS 3	// cursorHint_t (bg_public.h): six types
 #define PS_EYE_LEG_BITS 10	// viewHeightLerpTime: ms into a running eye leg, always below BG_PRONE_LERP_MS (400)
@@ -1200,11 +1202,11 @@ typedef struct playerState_s {
 	int			weaponAction;	// action, button history, cancel acknowledgement, recovery, the trigger's last step (11 bits)
 	int			weaponAnimSeq;	// which reload segment is playing (reloadSeq_t)
 	int             weaponDraw;     // WDRAW_*: the kind of raise, and of the drop before a mode change
-	int             weapFlags;      // PWF_* (MW2's name, six bits): PWF_USE_RELOAD is the server's use/reload request
+	int             weapFlags;      // PWF_* including script disables. PWF_USE_RELOAD is the server's use/reload request
 	int             weaponShotCount;	// MW2's weapState[hand].weaponShotCount (ps+0x200): shots of this pull of the trigger, 0..BG_SHOT_COUNT_MAX
 	int             reloadSettleClock;	// the reload clock on the command its delayed action paid an owed action, 0 none: MW2 re-arms weaponDelay from there; on the reload's clock, never rebased
-	int             perks;          // spawn-owned perk mask, predicted and replayed
-	int             moveClass;      // spawn-owned: MW2's class speed, from the class's primary (moveClass_t); never rebased
+	int             perks;          // class grant's perk mask, predicted and replayed
+	int             moveClass;      // MW2's class speed, from the class's primary (moveClass_t); never rebased
 	int             jumpLand;       // MW2's jump state: 0 none, -1 jumped and not landed, >0 ms of landing slowdown left
 	int             jumpWait;       // ms before the next jump (MW2: 500 after a jump)
 	float           jumpOriginZ;    // take-off height, for the landing slowdown's step test
@@ -1213,7 +1215,6 @@ typedef struct playerState_s {
 	// notes; stowed variants of the same base gun keep independent magazines.
 	int             slotAmmo[2], slotReserve[2], slotAttachments[2], slotFlags[2];
 	int             slotAltAmmo[2], slotAltReserve[2]; // integral underbarrel's independent ammunition
-	int             deadweightEnd; // zero when inactive, negative picker token or positive server deadline
 	int             pickupTarget, pickupSerial, pickupTime, pickupSlot, pickupHeld;
 	int             cursorHintEntIndex;	// MW2's sticky use hint, written only by the server
 	int             cursorHint;	// MW2's cursorHint: what that hint is usable as now (cursorHint_t), rewritten every end-frame

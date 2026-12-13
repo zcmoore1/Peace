@@ -704,7 +704,7 @@ void CG_RegisterWeapon( int weaponNum ) {
 
 	weaponInfo->weaponIcon = trap_R_RegisterShader( item->icon );
 	weaponInfo->ammoIcon = trap_R_RegisterShader( item->icon );
-	if (weaponNum == WP_DEADWEIGHT) return;
+	if (item->viewOffset) return;
 
 	for ( ammo = bg_itemlist + 1 ; ammo->classname ; ammo++ ) {
 		if ( ammo->giType == IT_AMMO && ammo->giTag == weaponNum ) {
@@ -1621,16 +1621,6 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	VectorMA( hand.origin, cg_gun_y.value, cg.refdef.viewaxis[1], hand.origin );
 	VectorMA( hand.origin, cg_gun_z.value, cg.refdef.viewaxis[2], hand.origin );
 
-	if (ps->weapon == WP_DEADWEIGHT) {
-		AnglesToAxis(angles, hand.axis);
-		VectorMA(hand.origin, 18, hand.axis[0], hand.origin);
-		VectorMA(hand.origin, -3, hand.axis[1], hand.origin);
-		VectorMA(hand.origin, -7, hand.axis[2], hand.origin);
-		hand.hModel = weapon->weaponModel;
-		hand.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT;
-		trap_R_AddRefEntityToScene(&hand);
-		return;
-	}
 	if ( weapon->viewModel ) {
 		refEntity_t flash;
 		qboolean knifeFitted = qfalse;
@@ -1777,6 +1767,16 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		return;
 	}
 
+	if ( weapon->item && weapon->item->viewOffset ) {
+		int axis;
+		for ( axis = 0; axis < 3; axis++ )
+			VectorMA( hand.origin, weapon->item->viewOffset[axis], hand.axis[axis], hand.origin );
+		hand.hModel = weapon->weaponModel;
+		hand.frame = hand.oldframe = 0;
+		trap_R_AddRefEntityToScene( &hand );
+		return;
+	}
+
 	hand.hModel = weapon->handsModel;
 
 	// add everything onto the hand
@@ -1846,7 +1846,7 @@ void CG_DrawWeaponSelect( void ) {
 		}
 
 		// no ammo cross on top
-		if ( !cg.snap->ps.ammo[ i ] ) {
+		if ( !cg.snap->ps.ammo[ i ] && !BG_SuppressAmmoReserveDisplay( i ) ) {
 			CG_DrawPic( x, y, 32, 32, cgs.media.noammoShader );
 		}
 
@@ -1886,7 +1886,7 @@ static qboolean CG_WeaponSelectable( int i ) {
 // Select a slot's gun in one of its firing modes. The selection is local
 // intent, as MW2's cg.weaponSelect is: a press counts at once, so two presses
 // before the next snapshot are still two presses.
-static void CG_SelectWeaponSlotMode( const playerState_t *ps, int slot, qboolean alternate ) {
+void CG_SelectWeaponSlotMode( const playerState_t *ps, int slot, qboolean alternate ) {
 	if (slot < 0 || slot >= SLOT_COUNT) slot = SLOT_PRIMARY;
 	cg.weaponSelectSlot = slot;
 	cg.weaponSelectAlternate = alternate &&
@@ -1903,8 +1903,12 @@ static void CG_SelectWeaponSlot( const playerState_t *ps, int slot ) {
 	CG_SelectWeaponSlotMode( ps, slot, (ps->slotFlags[slot] & BG_GUN_ALTERNATE) != 0 );
 }
 
-void CG_DeadweightPrimary(void) {
-	if (cg.snap) CG_SelectWeaponSlot(&cg.snap->ps, SLOT_PRIMARY);
+// WeaponCycleAllowed and ActionSlotUsageAllowed both test the two weapon
+// disables (0x59D59C and 0x59D719). A server selection bypasses the input gate.
+static qboolean CG_WeaponSelectionDisabled( void ) {
+	return !cg.snap || (cg.snap->ps.pm_flags & PMF_FOLLOW) ||
+		(cg.predictedPlayerState.pm_flags & PMF_FROZEN) ||
+		(cg.predictedPlayerState.weapFlags & (PWF_DISABLE_WEAPON_SWITCH | PWF_DISABLE_WEAPONS));
 }
 
 // MW2's CycleWeapPrimary (59ed40), which weapnext and weapprev both run. From
@@ -1952,15 +1956,7 @@ void CG_NextWeapon_f( void ) {
 	playerState_t	*ps;
 	int				want;
 
-	if ( !cg.snap ) {
-		return;
-	}
-	if ( cg.snap->ps.pm_flags & PMF_FOLLOW ) {
-		return;
-	}
-	// MW2's WeaponCycleAllowed (59d590) and ActionSlotUsageAllowed (59d6f0)
-	// refuse a frozen player: a Y in the countdown is not kept for after it.
-	if ( cg.predictedPlayerState.pm_flags & PMF_FROZEN ) {
+	if ( CG_WeaponSelectionDisabled() ) {
 		return;
 	}
 	// WeaponCycleAllowed also refuses Y and weapprev, not the alt toggle,
@@ -2024,10 +2020,7 @@ void CG_PrevWeapon_f( void ) {
 void CG_AltWeapon_f( void ) {
 	playerState_t *ps;
 	int slot, i;
-	if (!cg.snap || (cg.snap->ps.pm_flags & PMF_FOLLOW)) return;
-	// MW2's WeaponCycleAllowed (59d590) and ActionSlotUsageAllowed (59d6f0)
-	// refuse a frozen player: a Y in the countdown is not kept for after it.
-	if ( cg.predictedPlayerState.pm_flags & PMF_FROZEN ) {
+	if ( CG_WeaponSelectionDisabled() ) {
 		return;
 	}
 	CG_ValidateWeaponSelect();
@@ -2059,15 +2052,7 @@ CG_Weapon_f
 void CG_Weapon_f( void ) {
 	int		num;
 
-	if ( !cg.snap ) {
-		return;
-	}
-	if ( cg.snap->ps.pm_flags & PMF_FOLLOW ) {
-		return;
-	}
-	// MW2's WeaponCycleAllowed (59d590) and ActionSlotUsageAllowed (59d6f0)
-	// refuse a frozen player: a Y in the countdown is not kept for after it.
-	if ( cg.predictedPlayerState.pm_flags & PMF_FROZEN ) {
+	if ( CG_WeaponSelectionDisabled() ) {
 		return;
 	}
 	// MW2 has no number select: every selection but the alt toggle goes
@@ -2132,6 +2117,8 @@ void CG_OutOfAmmoChange( void ) {
 	// The gun the event is about is the slot's, in the mode it was raised in:
 	// MW2's ps.weapon, which an offhand pulled meanwhile never replaces.
 	gun = BG_ActiveSlotWeapon( ps );
+	// WeaponDef.cancelAutoHolsterWhenEmpty returns before the lockout (0x5A0835).
+	if ( BG_CancelAutoHolsterWhenEmpty( gun ) ) return;
 	// From a gun that is not an underbarrel MW2 holds Y and weapprev off for
 	// a while (5a0847-5a0865, CG_NextWeapon_f), before it looks for anything
 	// to select: also when nothing is then selected. The alt toggle is not

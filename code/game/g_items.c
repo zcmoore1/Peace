@@ -768,7 +768,8 @@ Whether a use press now is held for something - a throwing knife or Tactical
 Insertion the hint names, else a floor gun in reach - for BG_UpdateActivate.
 */
 qboolean G_HoldUsable(gentity_t *player) {
-	return G_HoldHinted(player) || G_FindWeaponPickup(player) != NULL;
+	return !(player->client->ps.weapFlags & PWF_DISABLE_USABILITY) &&
+		(G_HoldHinted(player) || G_FindWeaponPickup(player) != NULL);
 }
 
 /*
@@ -789,6 +790,10 @@ qboolean G_UseThink(gentity_t *player, usercmd_t *cmd) {
 	qboolean sndUsable = G_SNDUsable(player);
 	qboolean held = qfalse, used = qfalse;
 	G_SNDUse(player, cmd);
+	if (client->ps.weapFlags & PWF_DISABLE_USABILITY) {
+		client->useHold = ENTITYNUM_NONE;
+		return qfalse; // BG_UpdateActivate still reads the raw release edge
+	}
 	if (!sndUsable) used = G_UseHeld(player, cmd, &held);
 	if (sndUsable) client->activate.hold = qfalse;
 	if (client->ps.pickupHeld == 3 &&
@@ -803,7 +808,8 @@ void G_CommitWeaponPickup(gentity_t *player, int buttons) {
 	bg_weaponInstance_t gun;
 	gentity_t *item;
 	int slot;
-	if ((ps->pickupHeld != 1 && ps->pickupHeld != 3) || ps->pickupTime < BG_UseHoldTime(buttons) ||
+	if ((ps->weapFlags & PWF_DISABLE_USABILITY) ||
+		(ps->pickupHeld != 1 && ps->pickupHeld != 3) || ps->pickupTime < BG_UseHoldTime(buttons) ||
 		G_UseSpawnDelayed(player)) return;	// the hold runs on until the gate opens
 	ps->pickupHeld = 2;
 	player->client->activate.hold = qfalse; // the hold was used: its release is not a reload
@@ -872,6 +878,7 @@ void G_UpdateCursorHint(gentity_t *player) {
 	vec3_t origin;
 	int type = CURSOR_HINT_WEAPON;
 	ps->cursorHint = CURSOR_HINT_NONE;
+	if (ps->weapFlags & PWF_DISABLE_USABILITY) return;
 	if (ps->stats[STAT_HEALTH] <= 0 || ps->pm_type != PM_NORMAL ||
 		(ps->pm_flags & PMF_SPRINTING) || BG_OffhandOut(ps)) return;
 	if (G_SNDUsable(player)) {
@@ -996,7 +1003,7 @@ gentity_t *G_DropWeapon(gentity_t *owner, int slot) {
 	vec3_t angles, velocity;
 	gentity_t *item;
 	BG_GetSlot(&owner->client->ps, slot, &gun);
-	if (BG_WeaponMagSize(gun.weapon) <= 0 || !G_EntitiesFree()) return NULL;
+	if (!BG_WeaponCanDrop(gun.weapon) || !G_EntitiesFree()) return NULL;
 	VectorSet(angles, 0, owner->client->ps.viewangles[YAW], 0);
 	AngleVectors(angles, velocity, NULL, NULL);
 	VectorScale(velocity, 110, velocity);

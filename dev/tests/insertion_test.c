@@ -135,6 +135,7 @@ gentity_t *SelectCTFSpawnPoint(team_t team,int state,vec3_t origin,vec3_t angles
 void MoveClientToIntermission(gentity_t *e) { (void)e; }
 void FindIntermissionPoint(void) { }
 void ClientThink(int n) { (void)n; }
+void G_StopDeadweight(gentity_t *e) { (void)e; }
 /* ClientEndFrame's two server-side steps this file is about, in its order (the
  * real one is wired in cursor_hint_wiring_test.c) */
 void ClientEndFrame(gentity_t *e) {

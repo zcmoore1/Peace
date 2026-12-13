@@ -1239,6 +1239,21 @@ static qboolean CL_BindUICommand( const char *cmd ) {
 	return qfalse;
 }
 
+// A live menu owns navigation and confirmation. Other button bindings still
+// feed the command, so a sprint can begin or end and held actions stay held.
+static qboolean CL_LiveMenuButton( int key ) {
+	if ( Key_GetCatcher() != KEYCATCH_LIVE_UI || keys[key].repeats > 1 ) return qfalse;
+	switch ( key ) {
+	case K_ENTER: case K_KP_ENTER: case K_TAB:
+	case K_UPARROW: case K_KP_UPARROW: case K_DOWNARROW: case K_KP_DOWNARROW:
+	case K_MOUSE1: case K_MOUSE2: case K_MOUSE3:
+	case K_PAD0_A: case K_PAD0_B: case K_PAD0_START:
+	case K_PAD0_DPAD_UP: case K_PAD0_DPAD_DOWN:
+		return qfalse;
+	}
+	return !( (key >= K_JOY1 && key <= K_JOY4) || (key >= K_AUX1 && key <= K_AUX16) );
+}
+
 /*
 ===================
 CL_ParseBinding
@@ -1275,7 +1290,7 @@ void CL_ParseBinding( int key, qboolean down, unsigned time )
 			// button commands add keynum and time as parameters
 			// so that multiple sources can be discriminated and
 			// subframe corrected
-			if ( allCommands || ( allowUpCmds && !down ) ) {
+			if ( allCommands || ( allowUpCmds && !down ) || (down && CL_LiveMenuButton(key)) ) {
 				char cmd[1024];
 				Com_sprintf( cmd, sizeof( cmd ), "%c%s %d %d\n",
 					( down ) ? '+' : '-', p + 1, key, time );
@@ -1518,8 +1533,9 @@ Key_SetCatcher
 ====================
 */
 void Key_SetCatcher( int catcher ) {
-	// If the catcher state is changing, clear all key states
-	if( catcher != keyCatchers )
+	// Only transitions between gameplay and a live menu retain held buttons.
+	if( catcher != keyCatchers && !(catcher == KEYCATCH_LIVE_UI && !keyCatchers) &&
+		!(keyCatchers == KEYCATCH_LIVE_UI && !catcher) )
 		Key_ClearStates( );
 
 	keyCatchers = catcher;

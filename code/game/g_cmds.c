@@ -606,6 +606,7 @@ void SetTeam( gentity_t *ent, const char *s ) {
 	//
 	// execute the team change
 	//
+	G_StopDeadweight(ent);
 
 	// if the player was dead leave the body, but only if they're actually in game
 	if ( client->ps.stats[STAT_HEALTH] <= 0 && client->pers.connected == CON_CONNECTED ) {
@@ -1723,6 +1724,19 @@ void Cmd_Stats_f( gentity_t *ent ) {
 */
 }
 
+// Both class commands require a complete, in-range decimal preset index.
+int G_ClassPresetIndex(const char *text) {
+	int n = 0;
+	const char *p;
+	if (!text[0] || strlen(text) >= BG_CLASS_STRING_SIZE) return -1;
+	for (p = text; *p; p++) {
+		if (*p < '0' || *p > '9') return -1;
+		n = n * 10 + (*p - '0');
+		if (n >= BG_ClassCount()) return -1;
+	}
+	return n;
+}
+
 /*
 =================
 Cmd_Class_f
@@ -1748,10 +1762,10 @@ void Cmd_Class_f( gentity_t *ent ) {
 	}
 
 	trap_Argv( 1, arg, sizeof( arg ) );
-	n = atoi( arg );
-	if ( n < 0 || n >= BG_ClassCount() ) {
+	n = G_ClassPresetIndex(arg);
+	if (n < 0) {
 		trap_SendServerCommand( ent - g_entities,
-			va( "print \"No such class %i\n\"", n ) );
+			"print \"No such class.\n\"" );
 		return;
 	}
 

@@ -161,6 +161,7 @@ typedef struct _tag_menuframework
 	qboolean	wrapAround;
 	qboolean	fullscreen;
 	qboolean	showlogo;
+	qboolean	liveInput;
 } menuframework_s;
 
 typedef struct

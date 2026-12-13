@@ -109,7 +109,7 @@ void UI_PushMenu( menuframework_s *menu )
 
 	m_entersound = qtrue;
 
-	trap_Key_SetCatcher( KEYCATCH_UI );
+	trap_Key_SetCatcher( menu->liveInput ? KEYCATCH_LIVE_UI : KEYCATCH_UI );
 
 	// force first available item to have focus
 	for (i=0; i<menu->nitems; i++)
@@ -142,6 +142,7 @@ void UI_PopMenu (void)
 
 	if (uis.menusp) {
 		uis.activemenu = uis.stack[uis.menusp-1];
+		trap_Key_SetCatcher( uis.activemenu->liveInput ? KEYCATCH_LIVE_UI : KEYCATCH_UI );
 		uis.firstdraw = qtrue;
 	}
 	else {
@@ -151,11 +152,12 @@ void UI_PopMenu (void)
 
 void UI_ForceMenuOff (void)
 {
+	int catcher = trap_Key_GetCatcher();
 	uis.menusp     = 0;
 	uis.activemenu = NULL;
 
-	trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
-	trap_Key_ClearStates();
+	trap_Key_SetCatcher( catcher & ~KEYCATCH_LIVE_UI );
+	if ( catcher != KEYCATCH_LIVE_UI ) trap_Key_ClearStates();
 	trap_Cvar_Set( "cl_paused", "0" );
 }
 

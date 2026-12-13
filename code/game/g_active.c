@@ -1007,11 +1007,6 @@ void ClientThink_real( gentity_t *ent ) {
 	}
 
 	// Bomb use, the knife and reload-to-pickup have independent clocks and buttons.
-	if (client->ps.weapon == WP_DEADWEIGHT) {
-		// Release any prior interaction, including planting or defusing.
-		pm.cmd.buttons = 0;
-		ucmd = &pm.cmd;
-	}
 	usedAtOnce = G_UseThink(ent, ucmd);
 
 	// NOTE: now copy the exact origin over otherwise clients can be snapped into solid
@@ -1147,64 +1142,101 @@ void SpectatorClientEndFrame( gentity_t *ent ) {
 	}
 }
 
+// The server runs the tracker once per frame, where MW2 compares the last
+// weapon it notified against ps.weapon (0x5e49b0), including during a raise.
+#define DW_MENU_FLAGS (PWF_DISABLE_WEAPON_SWITCH | PWF_DISABLE_OFFHANDS | PWF_DISABLE_USABILITY)
+#define DW_CHANGE_FLAGS (PWF_DISABLE_WEAPONS | PWF_DISABLE_OFFHANDS | PWF_DISABLE_USABILITY)
+
 static qboolean G_DeadweightAvailable(gentity_t *ent) {
-	playerState_t *ps = &ent->client->ps;
-	return ent->health > 0 && ps->pm_type == PM_NORMAL && !(ps->pm_flags & PMF_FOLLOW) &&
-		ent->client->sess.sessionTeam != TEAM_SPECTATOR && !level.intermissiontime &&
-		!level.intermissionQueued && !ClientFrozen(ent) &&
-		(g_gametype.integer != GT_SND || G_SNDCanDamage(ent)) &&
-		ps->weapon == WP_DEADWEIGHT && BG_HasPerk(ps, PERK_DEADWEIGHT);
+	gclient_t *client = ent->client;
+	return client->pers.connected == CON_CONNECTED && ent->health > 0 &&
+		client->ps.pm_type == PM_NORMAL && client->sess.sessionTeam != TEAM_SPECTATOR &&
+		!(client->ps.pm_flags & (PMF_FOLLOW | PMF_FROZEN)) && !ClientFrozen(ent) &&
+		!level.intermissiontime && !level.intermissionQueued &&
+		(g_gametype.integer != GT_SND || G_SNDCanDamage(ent));
 }
 
-static void G_DeadweightReturn(gentity_t *ent) {
-	playerState_t *ps = &ent->client->ps;
-	ps->deadweightEnd = 0;
-	BG_SelectSlot(ps, SLOT_PRIMARY);
-	ps->weapon = BG_ActiveSlotWeapon(ps);
-	BG_BeginWeaponDraw(ps);
-	trap_SendServerCommand(ent->s.number, "dwclose");
+// IW4 keeps the equipped gun under a melee or offhand action.
+static int G_EquippedWeapon(const playerState_t *ps) {
+	return BG_IsActionWeapon(ps->weapon) ? BG_ActiveSlotWeapon(ps) : ps->weapon;
+}
+
+void G_StopDeadweight(gentity_t *ent) {
+	gclient_t *client = ent->client;
+	if (!client->deadweightTicket && !client->deadweightReturning && !client->deadweightDeadline) return;
+	if (client->deadweightTicket) trap_SendServerCommand(ent->s.number, "dwclose");
+	client->ps.weapFlags &= ~(client->deadweightDeadline ? DW_CHANGE_FLAGS : DW_MENU_FLAGS);
+	client->deadweightTicket = client->deadweightDeadline = 0;
+	client->deadweightReturning = qfalse;
+	if (client->ps.stats[STAT_USE_TARGET] == BG_USE_CHANGE_KIT) {
+		client->ps.stats[STAT_USE_TARGET] = -1;
+		client->ps.stats[STAT_USE_PROGRESS] = 0;
+	}
 }
 
 void G_DeadweightChoice(gentity_t *ent) {
 	gclient_t *client = ent->client;
-	char arg[BG_CLASS_STRING_SIZE];
-	if (client->ps.deadweightEnd >= 0 || trap_Argc() != 3 || !G_DeadweightAvailable(ent)) return;
+	char arg[MAX_TOKEN_CHARS];
+	int preset;
+	if (!client->deadweightTicket || trap_Argc() != 3 ||
+		!BG_HasPerk(&client->ps, PERK_DEADWEIGHT) || !G_DeadweightAvailable(ent)) return;
 	trap_Argv(1, arg, sizeof(arg));
-	if (strcmp(arg, va("%i", -client->ps.deadweightEnd))) return;
+	if (strcmp(arg, va("%i", client->deadweightTicket))) return;
 	trap_Argv(2, arg, sizeof(arg));
 	if (!strcmp(arg, "back")) {
-		client->ps.slotFlags[SLOT_SECONDARY] ^= BG_GUN_GENERATION;
-		G_DeadweightReturn(ent);
-		return;
-	}
-	if (!BG_ParseClass(arg, &client->deadweightLoadout)) return;
-	client->ps.deadweightEnd = level.time + DEADWEIGHT_SWAP_MSEC;
-}
-
-static void G_DeadweightThink(gentity_t *ent) {
-	gclient_t *client = ent->client;
-	playerState_t *ps = &client->ps;
-	int slot, generation[SLOT_COUNT];
-
-	// Spectators inherit the followed player's entire state every frame.
-	if (ps->pm_flags & PMF_FOLLOW) return;
-	if (!ps->deadweightEnd && ps->weapon != WP_DEADWEIGHT) return;
-	if (!G_DeadweightAvailable(ent)) {
-		if (ps->deadweightEnd) {
-			ps->deadweightEnd = 0;
-			trap_SendServerCommand(ent->s.number, "dwclose");
+		G_StopDeadweight(ent);
+		if (G_EquippedWeapon(&client->ps) == WP_DEADWEIGHT) {
+			client->deadweightReturning = qtrue;
+			client->ps.weapFlags |= DW_MENU_FLAGS;
+			trap_SendServerCommand(ent->s.number, va("dwweapon %i %i",
+				client->lastSlot, client->lastAlternate));
 		}
 		return;
 	}
-	if (!ps->deadweightEnd && ps->weaponstate == WEAPON_READY) {
-		ps->deadweightEnd = -MAX(1, level.time);
-		trap_SendServerCommand(ent->s.number, va("dwmenu %i", -ps->deadweightEnd));
-	} else if (ps->deadweightEnd > 0 && level.time >= ps->deadweightEnd) {
-		for (slot = 0; slot < SLOT_COUNT; slot++)
-			generation[slot] = (ps->slotFlags[slot] ^ BG_GUN_GENERATION) & BG_GUN_GENERATION;
-		G_EquipClass(ent, &client->deadweightLoadout);
-		for (slot = 0; slot < SLOT_COUNT; slot++) ps->slotFlags[slot] |= generation[slot];
-		G_DeadweightReturn(ent);
+	// The two spawn sources: Cmd_Class_f's preset or ClientUserinfoChanged's
+	// saved kit. A rejected response leaves the pending menu intact.
+	preset = G_ClassPresetIndex(arg);
+	if (preset >= 0) client->deadweightLoadout = *BG_Class(preset);
+	else if (!BG_ParseClass(arg, &client->deadweightLoadout)) return;
+	G_StopDeadweight(ent);
+	client->deadweightDeadline = level.time + DEADWEIGHT_SWAP_MSEC;
+	client->ps.weapFlags |= DW_CHANGE_FLAGS;
+	client->ps.stats[STAT_USE_TARGET] = BG_USE_CHANGE_KIT;
+	client->ps.stats[STAT_USE_PROGRESS] = 0;
+}
+
+static void G_DeadweightFrame(gentity_t *ent) {
+	gclient_t *client = ent->client;
+	playerState_t *ps = &client->ps;
+	int weapon = G_EquippedWeapon(ps);
+	qboolean changed = client->notifiedWeapon != weapon;
+	client->notifiedWeapon = weapon;
+	if (!BG_HasPerk(ps, PERK_DEADWEIGHT) || !G_DeadweightAvailable(ent)) {
+		G_StopDeadweight(ent);
+		return;
+	}
+	if (client->deadweightDeadline) {
+		int remaining = client->deadweightDeadline - level.time;
+		if (remaining > 0) {
+			ps->stats[STAT_USE_TARGET] = BG_USE_CHANGE_KIT;
+			ps->stats[STAT_USE_PROGRESS] = (DEADWEIGHT_SWAP_MSEC - remaining) * 1000 / DEADWEIGHT_SWAP_MSEC;
+		} else {
+			G_StopDeadweight(ent);
+			G_ChangeClass(ent, &client->deadweightLoadout);
+		}
+		return;
+	}
+	if (!changed) return;
+	if (client->deadweightReturning) G_StopDeadweight(ent);
+	if (weapon == WP_DEADWEIGHT && !client->deadweightTicket) {
+		client->deadweightTicket = MAX(1, level.time);
+		ps->weapFlags |= DW_MENU_FLAGS;
+		trap_SendServerCommand(ent->s.number, va("dwmenu %i", client->deadweightTicket));
+	} else if (weapon != WP_NONE && weapon != WP_DEADWEIGHT) {
+		// _weapons.gsc:2455-2491 keeps the last primary or altmode
+		// through weapon zero and the bag itself.
+		client->lastSlot = ps->stats[STAT_ACTIVE_SLOT];
+		client->lastAlternate = weapon != BG_BaseWeapon(weapon);
 	}
 }
 
@@ -1219,7 +1251,7 @@ while a slow client may have multiple ClientEndFrame between ClientThink.
 */
 void ClientEndFrame( gentity_t *ent ) {
 	int			i;
-	G_DeadweightThink(ent);
+	G_DeadweightFrame(ent);
 	if ( G_SNDClientEndFrame( ent ) ) return;
 
 	if ( ent->client->sess.sessionTeam == TEAM_SPECTATOR ) {

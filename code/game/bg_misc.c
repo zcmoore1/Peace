@@ -41,7 +41,9 @@ An item fires all of its targets when it is picked up.  If the toucher can't car
 "count" override quantity or duration on most items.
 */
 
-gitem_t	bg_itemlist[] = 
+static const vec3_t bagViewOffset = {18, -3, -7};
+
+gitem_t	bg_itemlist[] =
 {
 	{
 		NULL,
@@ -1013,7 +1015,7 @@ Only in One Flag CTF games
 	  "icons/peace_g19", "G19", 15, IT_WEAPON, WP_G19, "", "" },
 	{ "weapon_deadweight", NULL,
 	  { "models/weapons2/deadweight/bag.md3", NULL, NULL, NULL },
-	  "icons/peace_deadweight", "Deadweight Bag", 0, IT_WEAPON, WP_DEADWEIGHT, "", "" },
+	  "icons/peace_deadweight", "Deadweight Bag", 0, IT_WEAPON, WP_DEADWEIGHT, "", "", bagViewOffset },
 	{NULL}
 };
 

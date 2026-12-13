@@ -35,12 +35,21 @@ Each of the three perk slots can select **None**, **Muscle Memory**, **9 Lives**
 **Inaudible**, **Second Nature**, **Lightweight**, or **Deadweight**. Choose up to
 three distinct perks.
 
-- Deadweight replaces the secondary with a kit bag. Use the normal weapon swap
-  to draw it, then choose any saved class or preset. Back puts the bag away.
-  The swap takes six seconds. You can move during that time. On completion you
-  receive the selected weapons, full starting ammo, equipment and perks. Pick
-  the same class for a refill. A class with Deadweight can use the bag again.
-  The change lasts for this life. Your next spawn uses your equipped class.
+- Deadweight replaces the secondary with a kit bag for this life. Use the
+  normal weapon swap to draw it. From the Masterkey, the first press returns
+  to the rifle and the second selects the bag. The picker opens as the bag
+  comes up. You can move and sprint. Weapon selection, equipment and use are
+  locked. Back holsters the bag and raises the last gun in its previous mode.
+  In missionpack the picker is a console prompt. Enter `class <index>` to
+  choose a kit or `class back` to cancel.
+- Choose a preset or saved class to start a six-second change. The bag goes
+  down on its ordinary 829 ms drop while the bar advances. The server grants
+  the kit on the first frame the wait has elapsed. The primary is ready.
+  Starting ammo, equipment, perks and class speed come from the new class.
+  Health and score carry over. Select the same class to refill it, or another
+  Deadweight class to keep the bag. Your equipped spawn class stays saved.
+  Death, disconnect, changing teams, freeze and the end of the round or
+  match cancel a pending grant.
 
 - Muscle Memory is MW2's Sleight of Hand with its Pro. It was Quick Reload,
   and keeps that perk's saved ID, so existing classes keep it.
@@ -80,7 +89,7 @@ Each class also moves at its **primary's class speed**, MW2's
 twin's weapon class (Machinegun rifle 0.95, SPAS-12 spread 0.95, M300 sniper 1,
 Rocket launcher rocketlauncher 0.80; railgun, grenade launcher, lightning,
 plasma and BFG have no MW2 twin and take the script's default 1). It is set
-once at spawn (`ps.moveClass`) and multiplied last into the walk only; holding
+at each class grant (`ps.moveClass`) and multiplied last into the walk. Holding
 the secondary or a picked-up gun never changes it. At `g_speed` 190 the presets
 run at Assault 180.5, Sniper 190, Demolition 152 and Support 190. Aiming also
 takes the gun in hand's MW2 `adsMoveSpeedScale` (SPAS-12 2, the rest 1).
@@ -94,17 +103,15 @@ perks/attachments are rejected rather than stacked.
 Class serialization version 2 adds the two attachment masks; version 1 classes
 still load and inherit the old `cg_sight` preference at spawn. New editor saves
 store explicit choices, so changing `cg_sight` will not overwrite them. The active
-perk mask is a predicted/replayed playerstate field. The current build (MW2's
-event rings: four playerstate events and every entity's own ring, with the
-view kick's cgame import and client-side bullets, MW2's spawn class speed and
-stance, the M16's per-instance underbarrel ammunition, MW2's mode switch, its
-frozen flag, its held trigger, the G19's select fire, MW2's burst fire and the
-G19's select-fire switch (SF) worked as a bolt, MW2's reload that takes its
-gun's action delay, and MW2's order of the sprint and the aim) uses protocol
-**95**, game **-26**. Game -26 is MW2's order: the sprint and the aim are
-decided before the move, so a game module and a cgame from different builds
-would predict different moves; the wire is unchanged, so the protocol stays
-95. Protocol 95 / game -25 added `PWF_RELOAD_TOOK_DELAY` in `weapFlags` (now 6 bits: MW2 nets
+perk mask is a predicted/replayed playerstate field. The current build uses **protocol 96 / game -27**. The two ammo arrays
+have 25 entries each. The perk mask has six bits and `weapFlags` has ten,
+including independent disables for weapons, selection, offhands and use.
+Only the server holds the reply ticket, chosen kit and deadline. Snapshots
+and killcams carry the restrictions and the bar in the existing use stats.
+
+Game -26 moved sprint and aim before movement under protocol 95.
+Protocol 95 / game -25 added `PWF_RELOAD_TOOK_DELAY` to `weapFlags`
+(six bits then, MW2 nets
 the delay itself, `weaponDelay`, netfield 0x7422F0), so prediction replays a
 reload that took its pump's or bolt's delay as the server ran it (the owner's
 M NAC and C NAC), and `reloadSettleClock` (16 bits), the reload clock on the

@@ -170,6 +170,7 @@ typedef enum { SND_NONE, SND_ELIMINATION, SND_TIME, SND_DEFUSED, SND_EXPLODED, S
 #define SND_MAX_SITES 2
 #define SND_USE_PLANT (-2)
 #define SND_USE_DEFUSE (-3)
+#define BG_USE_CHANGE_KIT (-4)
 
 typedef enum { GENDER_MALE, GENDER_FEMALE, GENDER_NEUTER } gender_t;
 
@@ -484,6 +485,9 @@ void PM_UpdateViewAngles( playerState_t *ps, const usercmd_t *cmd );
 void Pmove (pmove_t *pmove);
 
 int  BG_WeaponMagSize( int weapon );
+qboolean BG_WeaponCanDrop( int weapon );
+qboolean BG_CancelAutoHolsterWhenEmpty( int weapon );
+qboolean BG_SuppressAmmoReserveDisplay( int weapon );
 int  BG_WeaponMaxReserve( int weapon );
 int  BG_WeaponStartReserve( int weapon );	// the reserve a gun is given with: MW2's startAmmo less a magazine
 int  BG_WeaponReloadTime( int weapon );		// nominal single-pass length (start+loop+end)
@@ -550,8 +554,8 @@ typedef enum {
 									// equipment do not change it - they return here)
 									// equipment counts live in ammo[WP_FRAG] /
 									// ammo[WP_FLASH] - no stat needed
-	STAT_USE_TARGET,				// entity being picked up, or -1
-	STAT_USE_PROGRESS,				// ms of hold accumulated toward the pickup
+	STAT_USE_TARGET,				// entity, scripted use target or -1
+	STAT_USE_PROGRESS,				// server bar, 0 to 1000
 	STAT_UNCHAMBERED = PS_STAT_UNCHAMBERED, // full-width per-weapon chamber debt
 									// action has NOT been worked since. Per weapon
 									// because you carry two and only one of them
@@ -824,6 +828,12 @@ void BG_BeginWeaponDraw(playerState_t *ps);
 // its owed action later re-arms the same delay from that command:
 // playerState_t.reloadSettleClock keeps its reload clock.
 #define PWF_RELOAD_TOOK_DELAY 32
+// Independent script restrictions. Player selection is gated in cgame so a
+// server-requested selection can still take the ordinary change path.
+#define PWF_DISABLE_WEAPONS       64
+#define PWF_DISABLE_WEAPON_SWITCH 128
+#define PWF_DISABLE_OFFHANDS      256
+#define PWF_DISABLE_USABILITY     512
 // MW2's sprint time (player_sprintTime 4s; a start needs player_sprintMinTime
 // 1s left). Used while sprinting, refilled 1:1 while not (playerState_t.sprintUsed).
 #define BG_SPRINT_TIME        4000
@@ -954,6 +964,7 @@ int					BG_ClassCount( void );
 const bg_class_t	*BG_Class( int index );
 void				BG_ApplyLoadout( playerState_t *ps, int classIndex );
 void                BG_ApplyClass( playerState_t *ps, const bg_class_t *loadout );
+void                BG_ChangeClass( playerState_t *ps, const bg_class_t *loadout );
 int                 BG_ClassEquipmentCount( int weapon );
 qboolean            BG_ValidateClass( const bg_class_t *loadout );
 qboolean            BG_ParseClass( const char *text, bg_class_t *loadout );
@@ -1318,6 +1329,7 @@ typedef struct gitem_s {
 
 	char		*precaches;		// string of all models and images this item will use
 	char		*sounds;		// string of all sounds this item will use
+	const float	*viewOffset;	// carry the world model directly at this local offset
 } gitem_t;
 
 // included in both the game dll and the client

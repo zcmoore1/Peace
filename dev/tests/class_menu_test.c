@@ -300,13 +300,19 @@ int main(void) {
  Click(&classSelect.rows[1]); CHECK(!uis.activemenu && UI_ClassSelected()==1);
  cl=ReadClass("peace_loadout"); CHECK(!strcmp(cl.name,"Sniper"));
  CHECK(commands==0);
+ before=clearKeys;
  UI_DeadweightMenu(1200); Screen(&classSelect.menu,1); CHECK(!classSelect.menu.fullscreen);
+ CHECK(keyCatcher==KEYCATCH_LIVE_UI);
  Click(&classSelect.rows[BG_ClassCount()]); CHECK(!uis.activemenu && commands==1);
  CHECK(!strcmp(lastCommand,va("dwselect 1200 \"%s\"\n",vars[Find("peace_class_0")].value)));
  CHECK(UI_ClassSelected()==1 && !strcmp(ReadClass("peace_loadout").name,"Sniper"));
  UI_DeadweightMenu(1400); Key(K_PAD0_B);
  CHECK(!uis.activemenu && !strcmp(lastCommand,"dwselect 1400 back\n"));
  UI_DeadweightMenu(1600); UI_DeadweightMenu(0); CHECK(!uis.activemenu && commands==2);
+ UI_DeadweightMenu(1800); Click(&classSelect.rows[0]);
+ CHECK(!uis.activemenu && commands==3 && !strcmp(lastCommand,"dwselect 1800 0\n"));
+ CHECK(!keyCatcher && clearKeys==before);
+ CHECK(UI_ClassSelected()==1 && !strcmp(ReadClass("peace_loadout").name,"Sniper"));
  printf("PASS: %d class UI checks (real input, navigation, pause entry, drafts and persistence)\n",checks);
  return 0;
 }

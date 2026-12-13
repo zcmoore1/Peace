@@ -443,6 +443,14 @@ static void CG_AddToTeamChat( const char *str ) {
 		cgs.teamLastChatPos = cgs.teamChatPos - chatHeight;
 }
 
+static void CG_CloseClassPicker( void ) {
+	if (!cg.deadweightTicket) return;
+	cg.deadweightTicket = 0;
+#ifndef MISSIONPACK
+	trap_SendConsoleCommand("ui_enddeadweight\n");
+#endif
+}
+
 /*
 ===============
 CG_MapRestart
@@ -455,6 +463,7 @@ require a reload of all the media
 ===============
 */
 static void CG_MapRestart( void ) {
+	CG_CloseClassPicker();
 	if ( cg_showmiss.integer ) {
 		CG_Printf( "CG_MapRestart\n" );
 	}
@@ -984,6 +993,31 @@ static void CG_RemoveChatEscapeChar( char *text ) {
 	text[l] = '\0';
 }
 
+static void CG_ClassCommand( const char *cmd ) {
+	// CG_TransitionSnapshot runs commands just before installing nextSnap.
+	const snapshot_t *snap = cg.nextSnap ? cg.nextSnap : cg.snap;
+	if (!strcmp(cmd, "dwclose")) {
+		CG_CloseClassPicker();
+		return;
+	}
+	if (!snap || cg.demoPlayback || (snap->snapFlags & SNAPFLAG_REPLAY) ||
+		(snap->ps.pm_flags & PMF_FOLLOW) || snap->ps.clientNum != cg.clientNum) return;
+	if (!strcmp(cmd, "dwweapon")) {
+		int slot = atoi(CG_Argv(1));
+		if (slot >= 0 && slot < SLOT_COUNT)
+			CG_SelectWeaponSlotMode(&snap->ps, slot, atoi(CG_Argv(2)) != 0);
+		return;
+	}
+	cg.deadweightTicket = atoi(CG_Argv(1));
+	if (cg.deadweightTicket <= 0) return;
+#ifdef MISSIONPACK
+	CG_CenterPrint(va("Deadweight\nUse class 0-%i to choose a kit or class back to cancel.",
+		BG_ClassCount() + BG_CUSTOM_CLASS_COUNT - 1), SCREEN_HEIGHT / 3, SMALLCHAR_WIDTH);
+#else
+	trap_SendConsoleCommand(va("ui_deadweight %i\n", cg.deadweightTicket));
+#endif
+}
+
 /*
 =================
 CG_ServerCommand
@@ -1003,20 +1037,8 @@ static void CG_ServerCommand( void ) {
 		return;
 	}
 
-	if (!strcmp(cmd, "dwmenu")) {
-		if (cg.demoPlayback) return;
-#ifdef MISSIONPACK
-		CG_CenterPrint("Deadweight\nUse class 0-8 to choose a kit or class back to cancel.", SCREEN_HEIGHT / 3, SMALLCHAR_WIDTH);
-#else
-		trap_SendConsoleCommand(va("ui_deadweight %i\n", atoi(CG_Argv(1))));
-#endif
-		return;
-	}
-	if (!strcmp(cmd, "dwclose")) {
-#ifndef MISSIONPACK
-		trap_SendConsoleCommand("ui_enddeadweight\n");
-#endif
-		CG_DeadweightPrimary();
+	if (!strcmp(cmd, "dwmenu") || !strcmp(cmd, "dwclose") || !strcmp(cmd, "dwweapon")) {
+		CG_ClassCommand(cmd);
 		return;
 	}
 	if ( !strcmp( cmd, "cp" ) ) {

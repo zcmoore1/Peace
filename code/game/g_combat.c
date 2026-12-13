@@ -635,6 +635,7 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 #endif
 	// MW2 fires a held offhand before anything marks its holder dead.
 	G_DropOffhand( self, self->client->ps.weapon );
+	G_StopDeadweight(self);
 	self->client->ps.pm_type = PM_DEAD;
 	G_SNDClientDied( self );
 	G_SNDRecordKill( self, attacker );

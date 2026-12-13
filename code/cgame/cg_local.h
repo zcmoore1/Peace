@@ -566,6 +566,7 @@ typedef struct {
 	int             weaponSelectSlot; // intent is a slot; weaponSelect is its HUD label
 	qboolean        weaponSelectAlternate; // requested mode; never overwritten by an older snapshot
 	int             weaponSelectGeneration; // replacing the selected instance resets its mode intent
+	int             deadweightTicket; // the owner's current menu reply, from the reliable command
 	int			equippedOffhand;	// MW2's cg equippedOffHand: the offhand EV_SWITCH_OFFHAND last named
 
 	// MW2's invalid-command hint (cg+0x72FD0..0x72FD8): its type
@@ -1442,7 +1443,7 @@ void CG_PositionRotatedEntityOnTag( refEntity_t *entity, const refEntity_t *pare
 //
 // cg_weapons.c
 //
-void CG_DeadweightPrimary(void);
+void CG_SelectWeaponSlotMode( const playerState_t *ps, int slot, qboolean alternate );
 void CG_NextWeapon_f( void );
 void CG_PrevWeapon_f( void );
 void CG_Weapon_f( void );

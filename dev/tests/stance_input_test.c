@@ -431,6 +431,38 @@ static void TestConsoleMidHold( void ) {
 	}
 }
 
+/* The live class picker captures navigation while movement and held buttons
+ * continue through the same input path used in game. A normal menu still
+ * releases the buttons and sends TALK, which freezes gameplay in Pmove. */
+static void TestLiveMenu( void ) {
+	static const int frames[] = { 8, 16, 33 };
+	int i;
+	for ( i = 0; i < ARRAY_LEN(frames); i++ ) {
+		Reset( frames[i] );
+		Key_SetBinding( 'w', "+forward" );
+		Key_SetBinding( 'g', "+lethal" );
+		Key_SetBinding( K_SHIFT, "+sprint" );
+		Key_SetBinding( K_MOUSE1, "+attack" );
+		Key_SetBinding( K_PAD0_B, "+melee" );
+		Begin(); Press( 'w' ); Press( 'g' ); End();
+		Key_SetCatcher( KEYCATCH_LIVE_UI );
+		Begin(); Press( K_SHIFT ); Press( K_MOUSE1 ); Press( K_PAD0_B ); End();
+		CHECK( lastCmd.forwardmove > 0 );
+		CHECK( (lastCmd.buttons & (BUTTON_SPRINT | BUTTON_LETHAL)) == (BUTTON_SPRINT | BUTTON_LETHAL) );
+		CHECK( !(lastCmd.buttons & (BUTTON_TALK | BUTTON_ATTACK | BUTTON_MELEE)) );
+		Begin(); Release( K_MOUSE1 ); Release( K_PAD0_B ); Release( 'w' ); End();
+		Frame(); CHECK( !lastCmd.forwardmove );
+		Begin(); Press( 'w' ); End();
+		Key_SetCatcher( 0 ); Frame();
+		CHECK( lastCmd.forwardmove > 0 );
+		CHECK( (lastCmd.buttons & (BUTTON_SPRINT | BUTTON_LETHAL)) == (BUTTON_SPRINT | BUTTON_LETHAL) );
+		Key_SetCatcher( KEYCATCH_UI ); Frame(); Frame();
+		CHECK( !lastCmd.forwardmove && !(lastCmd.buttons & (BUTTON_SPRINT | BUTTON_LETHAL)) );
+		CHECK( lastCmd.buttons & BUTTON_TALK );
+		Key_SetCatcher( 0 );
+	}
+}
+
 /* MW2 takes no look input for a frozen player (CL_MouseMove 5a626b, the
  * keyboard turn 5a5d92): the view stays put, and through a killcam too, whose
  * replayed state is the killer's and says nothing of the viewer's freeze. */
@@ -473,6 +505,7 @@ int main( void ) {
 	TestSetStance();
 	TestKeyPath();
 	TestConsoleMidHold();
+	TestLiveMenu();
 	TestFrozenLook();
 	printf( "PASS: MW2's stance input through the real client (%d checks)\n", checks );
 	return 0;

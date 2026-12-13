@@ -575,7 +575,7 @@ static void CG_DrawStatusBar( void ) {
 	//
 	// ammo
 	//
-	if ( cent->currentState.weapon ) {
+	if ( cent->currentState.weapon && !BG_SuppressAmmoReserveDisplay(cent->currentState.weapon) ) {
 		value = ps->ammo[cent->currentState.weapon];
 		if ( value > -1 ) {
 			if ( cg.predictedPlayerState.weaponstate == WEAPON_FIRING
@@ -2323,7 +2323,7 @@ static void CG_DrawAmmoWarning( void ) {
 	const char	*s;
 	int			w;
 
-	if ( cg_drawAmmoWarning.integer == 0 || cg.predictedPlayerState.weapon == WP_DEADWEIGHT ) {
+	if ( cg_drawAmmoWarning.integer == 0 || BG_SuppressAmmoReserveDisplay(cg.predictedPlayerState.weapon) ) {
 		return;
 	}
 
@@ -2424,6 +2424,7 @@ static void CG_DrawWeaponPickup(void) {
 	bg_weaponInstance_t gun;
 	char prompt[128];
 	vec4_t back = {0, 0, 0, .65f}, fill = {.9f, .8f, .45f, 1};
+	if (ps->weapFlags & PWF_DISABLE_USABILITY) return;
 	// MW2 shows one use hint (G_UpdateCursorHint ranks a knife over any gun, and
 	// a TI or a gun by its score): a use or use/reload press there is the knife's
 	// or the TI's, so its prompt takes this place.
@@ -2497,8 +2498,8 @@ static void CG_DrawLoadoutHud( void ) {
 				( i == SLOT_PRIMARY ) ? "1" : "2",
 				(gun.attachments & BG_ATTACHMENT_SWITCH) ? ((gun.flags & BG_GUN_AUTO) ? " AUTO" : " SEMI") : (alternate ? " MK" : ""),
 				alternate ? gun.altAmmo : gun.ammo, alternate ? gun.altReserve : gun.reserve );
-		} else if (slotWpn == WP_DEADWEIGHT) {
-			Q_strncpyz(line, "2  KIT BAG", sizeof(line));
+		} else if (BG_SuppressAmmoReserveDisplay(slotWpn)) {
+			Com_sprintf(line, sizeof(line), "%i  %s", i + 1, BG_ClassWeaponName(slotWpn));
 		} else {
 			Com_sprintf( line, sizeof( line ), "%s  --",
 				( i == SLOT_PRIMARY ) ? "1" : "2" );
@@ -2963,7 +2964,8 @@ static void CG_DrawSND( void ) {
 		if ( phase == SND_PLANTED && ownTeam != TEAM_SPECTATOR && ownTeam != attack && VectorLengthSquared(delta) <= 72*72 )
 			prompt = "Hold USE to defuse - stay still";
 	}
-	if ( ownTeam == TEAM_SPECTATOR || (ps->pm_flags & PMF_FOLLOW) || ps->stats[STAT_HEALTH] <= 0 ) return;
+	if ( ownTeam == TEAM_SPECTATOR || (ps->pm_flags & PMF_FOLLOW) ||
+		(ps->weapFlags & PWF_DISABLE_USABILITY) || ps->stats[STAT_HEALTH] <= 0 ) return;
 	if ( ps->stats[STAT_USE_TARGET] == SND_USE_PLANT || ps->stats[STAT_USE_TARGET] == SND_USE_DEFUSE ) {
 		prompt = ps->stats[STAT_USE_TARGET] == SND_USE_PLANT ? "PLANTING" : "DEFUSING";
 		CG_FillRect(218,332,204,10,back);
@@ -3076,9 +3078,8 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 			CG_DrawAmmoCount();
 			CG_DrawLoadoutHud();
 			CG_DrawWeaponPickup();
-			if (cg.snap->ps.deadweightEnd > 0) {
-				float progress = 1.0f - (cg.snap->ps.deadweightEnd - cg.time) / (float)DEADWEIGHT_SWAP_MSEC;
-				progress = Com_Clamp(0, 1, progress);
+			if (cg.snap->ps.stats[STAT_USE_TARGET] == BG_USE_CHANGE_KIT) {
+				float progress = Com_Clamp(0, 1, cg.snap->ps.stats[STAT_USE_PROGRESS] / 1000.0f);
 				CG_DrawSmallString(248, 309, "Changing loadout", 1);
 				CG_FillRect(248, 327, 144, 6, colorBlack);
 				CG_FillRect(249, 328, 142 * progress, 4, colorWhite);

@@ -3132,6 +3132,7 @@ static const int bg_weaponMagSize[MAX_WEAPONS] = {
 	M16_MAG_SIZE,
 	MASTERKEY_MAG_SIZE,
 	G19_MAG_SIZE, // WP_G19
+	0, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 // ---------------------------------------------------------------------------
@@ -3318,6 +3319,7 @@ static const bg_weaponAnimSeg_t bg_weaponFire[MAX_WEAPONS] = {
 	/* WP_M16             */ { 0, bgnotes_none },
 	/* WP_MASTERKEY       */ { MASTERKEY_FIRE_MS, bgnotes_masterkey_fire },
 	{ 0, bgnotes_none }, // WP_G19
+	{ 0, bgnotes_none }, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 int BG_WeaponFireLength( int weapon ) {
@@ -3360,7 +3362,8 @@ static const int bg_weaponFireType[MAX_WEAPONS] = {
 	/* WP_TACTICAL_INSERTION */ BG_FIRE_FULLAUTO,
 	/* WP_M16             */ M16_FIRE_TYPE,
 	/* WP_MASTERKEY       */ MASTERKEY_FIRE_TYPE,	/* m16_shotgun_attach_mp: Single Shot */
-	/* WP_G19             */ BG_FIRE_SINGLESHOT
+	/* WP_G19             */ BG_FIRE_SINGLESHOT,
+	/* WP_DEADWEIGHT      */ BG_FIRE_FULLAUTO
 };
 
 int BG_WeaponFireType( int weapon ) {
@@ -3493,6 +3496,7 @@ static const bg_weaponAnimSeg_t bg_weaponSelect[MAX_WEAPONS] = {
 	/* WP_M16             */ { 0, bgnotes_none },
 	/* WP_MASTERKEY       */ { 0, bgnotes_none },
 	{ G19_SWITCH_MS, bgnotes_g19_switch }, // WP_G19
+	{ 0, bgnotes_none }, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 /* The segment a WEAPON_BOLTING gun plays: the fire clip, whose action is the
@@ -3536,6 +3540,7 @@ static const bg_weaponReload_t bg_weaponReloads[MAX_WEAPONS] = {
 	                             { MASTERKEY_RELOAD_LOOP_MS, bgnotes_masterkey_loop },
 	                             { MASTERKEY_RELOAD_END_MS, bgnotes_none } }, qtrue },
 	{ { SEG_NONE, { G19_RELOAD_MS, bgnotes_g19_mag }, SEG_NONE } }, // WP_G19
+	{ { SEG_NONE, SEG_NONE, SEG_NONE } }, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 // Holster / deploy lengths. Always stamped on a weapon change - never 0, so a
@@ -3568,6 +3573,7 @@ static const int bg_weaponDropTime[MAX_WEAPONS] = {
 	BG_RAPID_DROP_TIME,	// WP_TACTICAL_INSERTION
 	M16_DROP_MS, MASTERKEY_DROP_MS,	// MW2's m16_shotgun_mp 449, m16_shotgun_attach_mp 829
 	G19_DROP_MS, // WP_G19
+	829, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 static const int bg_weaponRaiseTime[MAX_WEAPONS] = {
@@ -3596,6 +3602,7 @@ static const int bg_weaponRaiseTime[MAX_WEAPONS] = {
 	BG_INSERTION_IGNITE_MS,	// WP_TACTICAL_INSERTION: flare_mp's holdFireTime, the ignite
 	M16_RAISE_MS, MASTERKEY_RAISE_MS,	// MW2's m16_shotgun_mp 750, m16_shotgun_attach_mp 829
 	G19_RAISE_MS, // WP_G19
+	829, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 // MW2's quickDropTime and quickRaiseTime (its weapon files): the gun going
@@ -3615,6 +3622,7 @@ static const int bg_weaponQuickDropTime[MAX_WEAPONS] = {
 	250,	// WP_TACTICAL_INSERTION
 	250, 250, // M16 / Masterkey (MW2's m16_shotgun_mp, m16_shotgun_attach_mp)
 	250, // WP_G19
+	250, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 static const int bg_weaponQuickRaiseTime[MAX_WEAPONS] = {
 	250,	// WP_NONE
@@ -3637,6 +3645,7 @@ static const int bg_weaponQuickRaiseTime[MAX_WEAPONS] = {
 	250,	// WP_TACTICAL_INSERTION
 	750, 750, // M16 / Masterkey (MW2's m16_shotgun_mp, m16_shotgun_attach_mp)
 	G19_QUICK_RAISE_MS, // WP_G19
+	750, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 // MW2's altDropTime and altRaiseTime (its weapon files): one gun changing firing
@@ -3666,6 +3675,40 @@ static const int bg_weaponAltRaiseTime[MAX_WEAPONS] = {
 	0,	// WP_TACTICAL_INSERTION
 	M16_ALT_RAISE_MS, MASTERKEY_ALT_RAISE_MS,
 };
+
+// A carried item can have a zero-sized magazine without being a melee
+// weapon or an infinite-ammo gun. MW2's onemanarmy_mp has no rounds, no ADS
+// and cancelAutoHolsterWhenEmpty set (AutoChange, 0x5A0835).
+enum {
+	WEAP_NO_FIRE = 1,
+	WEAP_NO_AIM = 2,
+	WEAP_NO_DROP = 4,
+	WEAP_KEEP_EMPTY = 8,
+	WEAP_HIDE_RESERVE = 16
+};
+static const struct { int weapon, flags; } bg_weaponRestrictions[] = {
+	{ WP_DEADWEIGHT, WEAP_NO_FIRE | WEAP_NO_AIM | WEAP_NO_DROP | WEAP_KEEP_EMPTY | WEAP_HIDE_RESERVE }
+};
+
+static int BG_WeaponRestrictions( int weapon ) {
+	int i;
+	for ( i = 0; i < ARRAY_LEN(bg_weaponRestrictions); i++ )
+		if ( bg_weaponRestrictions[i].weapon == weapon ) return bg_weaponRestrictions[i].flags;
+	return 0;
+}
+
+qboolean BG_CancelAutoHolsterWhenEmpty( int weapon ) {
+	return ( BG_WeaponRestrictions( weapon ) & WEAP_KEEP_EMPTY ) != 0;
+}
+
+qboolean BG_SuppressAmmoReserveDisplay( int weapon ) {
+	return ( BG_WeaponRestrictions( weapon ) & WEAP_HIDE_RESERVE ) != 0;
+}
+
+qboolean BG_WeaponCanDrop( int weapon ) {
+	return !( BG_WeaponRestrictions( weapon ) & WEAP_NO_DROP ) &&
+		BG_WeaponMagSize( weapon ) > 0 && !BG_IsActionWeapon( weapon ) && BG_BaseWeapon( weapon ) == weapon;
+}
 
 int BG_WeaponMagSize( int weapon ) {
 	if ( weapon < 0 || weapon >= MAX_WEAPONS ) return 0;
@@ -3708,6 +3751,7 @@ static const int bg_weaponSprintInTime[MAX_WEAPONS] = {
 	150, 150, 150, 150, M40_SPRINT_IN_MS, 150, 150,
 	M16_SPRINT_IN_MS, MASTERKEY_SPRINT_IN_MS,
 	G19_SPRINT_IN_MS, // WP_G19
+	300, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 static const int bg_weaponSprintOutTime[MAX_WEAPONS] = {
 	180, 180, 250, 300, 300, 300, 250, 300, 250, 350, 150,
@@ -3717,6 +3761,7 @@ static const int bg_weaponSprintOutTime[MAX_WEAPONS] = {
 	180, 180, 180, 180, M40_SPRINT_OUT_MS, 180, 180,
 	M16_SPRINT_OUT_MS, MASTERKEY_SPRINT_OUT_MS,
 	G19_SPRINT_OUT_MS, // WP_G19
+	300, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 int BG_WeaponSprintInTime( int weapon ) {
@@ -3799,7 +3844,7 @@ BG_LadderHolsterDown
 The ladder's drop has run its time and only the held trigger's lock keeps
 it a drop (PM_WeaponTimeAdjust re-arms weaponTime 1 on every command, for as
 long as the trigger stays down): the ladder's own holster, or a gun's drop it
-found running and left its time (PM_LadderKeepsDrop), which reads the same
+found running and left its time (PM_LadderWeapon), which reads the same
 with the ladder held. MW2 starts its quick-drop animation once,
 when the drop begins (PM_BeginWeaponChange, 576149), and a finished one-shot
 holds its last frame (WeaponRunXModelAnims, 59b5e0), so the gun went down in
@@ -3822,7 +3867,8 @@ a holster in its last millisecond, still drawn.
 */
 qboolean BG_LadderHolsterDown( const playerState_t *ps ) {
 	int gun = ps->weapon;
-	if ( !( ps->stats[STAT_LADDER] & ( LADDER_HOLSTER | LADDER_ATTACHED ) ) || ps->weaponstate != WEAPON_DROPPING ||
+	if ( ( !( ps->stats[STAT_LADDER] & ( LADDER_HOLSTER | LADDER_ATTACHED ) ) &&
+	       !( ps->weapFlags & PWF_DISABLE_WEAPONS ) ) || ps->weaponstate != WEAPON_DROPPING ||
 	     ( ps->weaponAction & WA_TYPE_MASK ) || ps->weaponTime > 1 || gun <= WP_NONE || gun >= MAX_WEAPONS ) {
 		return qfalse;
 	}
@@ -3912,7 +3958,8 @@ static const struct {
 } bg_weaponFirstRaise[] = {
 	{ WP_M16, M16_FIRST_RAISE_MS },
 	{ WP_SHOTGUN, SPAS_FIRST_RAISE },
-	{ WP_M40A3, M40_FIRST_RAISE_MS }
+	{ WP_M40A3, M40_FIRST_RAISE_MS },
+	{ WP_DEADWEIGHT, 829 }
 };
 
 int BG_WeaponFirstRaiseTime(int weapon) {
@@ -4064,8 +4111,7 @@ qboolean BG_WeaponItem(const entityState_t *item, bg_weaponInstance_t *gun) {
 	if (!item || item->eType != ET_ITEM || (item->eFlags & EF_NODRAW) ||
 		item->modelindex < 1 || item->modelindex >= bg_numItems) return qfalse;
 	def = &bg_itemlist[item->modelindex];
-	if (def->giType != IT_WEAPON || BG_IsActionWeapon(def->giTag) ||
-		BG_WeaponMagSize(def->giTag) <= 0 || BG_BaseWeapon(def->giTag) != def->giTag) return qfalse;
+	if (def->giType != IT_WEAPON || !BG_WeaponCanDrop(def->giTag)) return qfalse;
 	gun->weapon = def->giTag;
 	alternate = BG_AlternateWeapon(gun->weapon);
 	gun->attachments = item->generic1 & BG_WeaponAttachmentMask(gun->weapon);
@@ -4102,7 +4148,7 @@ float BG_WeaponPickupDistance(const playerState_t *ps, const entityState_t *item
 	vec3_t origin, delta;
 	float distance;
 	if (ps->stats[STAT_HEALTH] <= 0 || ps->pm_type != PM_NORMAL ||
-		BG_ActiveSlotWeapon(ps) == WP_DEADWEIGHT ||
+		(ps->weapFlags & PWF_DISABLE_USABILITY) ||
 		!BG_WeaponItem(item, &gun) || BG_MatchingWeaponSlot(ps, &gun) >= 0) return -1;
 	if (item->modelindex2 && item->clientNum == ps->clientNum && time < item->time + BG_PICKUP_OWNER_DELAY) return -1;
 	// MW2's player_useRadius, from the eye to the item's centre
@@ -4204,6 +4250,7 @@ static const int bg_weaponMaxReserve[MAX_WEAPONS] = {
 	0,		// WP_TACTICAL_INSERTION
 	M16_RESERVE, MASTERKEY_RESERVE,
 	G19_RESERVE, // WP_G19
+	0, // WP_DEADWEIGHT (onemanarmy_mp)
 };
 
 int BG_WeaponMaxReserve( int weapon ) {
@@ -4615,7 +4662,7 @@ void BG_ApplyLoadout( playerState_t *ps, int classIndex ) {
 	BG_ApplyClass( ps, BG_Class(classIndex) );
 }
 
-void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
+static void BG_GiveClassInventory( playerState_t *ps, const bg_class_t *cl, qboolean replacing ) {
 	int					i, w;
 	if ( !BG_ValidateClass(cl) ) cl = BG_Class(0);
 	ps->perks = 0;
@@ -4645,13 +4692,13 @@ void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
 			ps->ammo[BG_AlternateWeapon(w)] = ps->slotAltAmmo[i];
 			ps->ammoReserve[BG_AlternateWeapon(w)] = ps->slotAltReserve[i];
 		}
-		ps->slotFlags[i] = 0;
-		ps->slotAttachments[i] = w == WP_DEADWEIGHT || cl->attachments[i] < 0 ? 0 : cl->attachments[i];
+		// As with a pickup, commands sent for the old instance are stale.
+		ps->slotFlags[i] = replacing ? (ps->slotFlags[i] ^ BG_GUN_GENERATION) & BG_GUN_GENERATION : 0;
+		ps->slotAttachments[i] = w != cl->slot[i] || cl->attachments[i] < 0 ? 0 : cl->attachments[i];
 	}
 	ps->stats[STAT_ACTIVE_SLOT] = SLOT_PRIMARY;
-	// MW2's class speed is the primary's at spawn (_class.gsc sets
-	// self.primaryWeapon once; updateMoveSpeedScale always reads it): a swap
-	// to the secondary or a pickup never changes it.
+	// _class.gsc updates self.primaryWeapon on each grant. Ordinary swaps
+	// and pickups leave the class speed alone.
 	ps->moveClass = BG_WeaponMoveClass( ps->stats[STAT_SLOT_PRIMARY] );
 
 	// Melee is never a slot - you always have it.
@@ -4671,20 +4718,31 @@ void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
 	ps->stats[STAT_USE_TARGET]   = -1;
 	ps->stats[STAT_USE_PROGRESS] = 0;
 
-	ps->deadweightEnd = 0;
-	ps->weaponShotCount = ps->grenadeTimeLeft = 0;
-	ps->pm_flags &= ~(PMF_PENDING_MAG | PMF_ADS);
-	ps->weapon      = cl->slot[SLOT_PRIMARY];
+	ps->weapon      = ps->stats[STAT_SLOT_PRIMARY];
 	ps->weaponstate = WEAPON_READY;
 	ps->weaponTime = 0;
 	ps->weaponAnimTime = -1;
-	ps->weaponAction = 0;
-	ps->weaponDraw = 0;
-	ps->weapFlags = 0;
+	ps->weaponDraw = WDRAW_NORMAL;
 	ps->reloadSettleClock = 0;
 	ps->stats[STAT_UNCHAMBERED] = 0;
 	ps->pickupTarget = ENTITYNUM_NONE;
 	ps->pickupSerial = ps->pickupTime = ps->pickupHeld = ps->pickupSlot = 0;
+}
+
+void BG_ApplyClass( playerState_t *ps, const bg_class_t *cl ) {
+	BG_GiveClassInventory( ps, cl, qfalse );
+	ps->weaponAction = 0;
+	ps->weapFlags = 0;
+}
+
+// setSpawnWeapon (0x5DD8F9-0x5DD948) sets the primary READY and used.
+// A kit replaces inventory, while held inputs and the current pull belong
+// to the player. The secondary still has its first draw.
+void BG_ChangeClass( playerState_t *ps, const bg_class_t *cl ) {
+	BG_GiveClassInventory( ps, cl, qtrue );
+	ps->slotFlags[SLOT_SECONDARY] |= BG_GUN_FIRST_DRAW;
+	ps->weaponAction &= WA_HELD_MASK | WA_SWAP_HELD | WA_ATTACK_HELD;
+	ps->weapFlags &= ~( PWF_RELOAD_INTERRUPT | PWF_RELOAD_TOOK_DELAY );
 }
 
 /*
@@ -5523,6 +5581,9 @@ static void PM_UpdateWeaponAction( void ) {
 	// that has the hands drops the return and recovery latches.
 	qboolean ladder = (pm->ps->stats[STAT_LADDER] & (LADDER_ATTACHED | LADDER_HOLSTER)) ||
 		pm->ps->weaponstate == WEAPON_LADDER;
+	// Only gate new actions. Old buttons below always come from the command.
+	if ( pm->ps->weapFlags & PWF_DISABLE_OFFHANDS ) pressed &= 1;
+	if ( pm->ps->weapFlags & PWF_DISABLE_WEAPONS ) pressed &= ~1;
 	if (BG_RequestedSlot(pm->ps, pm->cmd.weapon) == pm->ps->stats[STAT_ACTIVE_SLOT]) returning = 0;
 	// A requested slot change waits for the ORIGINAL gun to finish recovery.
 	// Clear on the ready boundary; its normal holster starts on the command after
@@ -5728,10 +5789,20 @@ void BG_UpdateActivate( playerState_t *ps, bg_activate_t *use, int buttons,
 	qboolean holdUsable, qboolean usedAtOnce ) {
 	const int useButtons = BUTTON_USE | BUTTON_USE_RELOAD;
 	int old = use->buttons, latched;
+	ps->weapFlags &= ~PWF_USE_RELOAD;
+	// Player_UpdateActivate (0x4D78FC-0x4D794F) still reads the release
+	// edge while usability is disabled, even without a held entity.
+	if ( ps->weapFlags & PWF_DISABLE_USABILITY ) {
+		if ( (old & BUTTON_USE_RELOAD) && !(buttons & BUTTON_USE_RELOAD) )
+			ps->weapFlags |= PWF_USE_RELOAD;
+		use->hold = qfalse;
+		use->done = qtrue;
+		use->buttons = buttons;
+		return;
+	}
 	if ( !use->done ) old &= ~useButtons;
 	if ( !(buttons & useButtons) ) use->done = qfalse;
 	latched = buttons & ~old;
-	ps->weapFlags &= ~PWF_USE_RELOAD;
 	if ( use->hold && (old & BUTTON_USE_RELOAD) && !(buttons & BUTTON_USE_RELOAD) ) {
 		ps->weapFlags |= PWF_USE_RELOAD;
 	} else {
@@ -5841,7 +5912,7 @@ static void PM_BeginWeaponChange( int weapon ) {
 	if ( pm->ps->weaponstate == WEAPON_DROPPING ) {
 		// Already going down. If where we are going now has a quicker holster,
 		// finish as that one (a ladder is no such place: it leaves a running
-		// drop its time, PM_LadderKeepsDrop). Shortened only, never
+		// drop its time, PM_LadderWeapon). Shortened only, never
 		// lengthened. A drop a pickup's take
 		// emptied keeps running to its end (MW2's BeginWeaponChange returns
 		// for any drop before it looks at the weapon); only a quick action
@@ -5984,35 +6055,31 @@ static void PM_FinishWeaponChange( void ) {
 // names is raised when the ladder is left, on its ordinary raise. The lock
 // asks it like any drop (the command names another gun unless it came back).
 // Left before it ends it is the swap's drop again, with the time it has left
-// (PM_LadderKeepsDrop reads the ladder each command; nothing is marked).
+// (PM_LadderWeapon reads the ladder each command; nothing is marked).
 // Equipment's drop is none of this: MW2's offhand states are refused by the
 // change check, the ladder's branch included (578bcf-578c04), and the grenade
 // comes out on the ladder.
-static qboolean PM_LadderKeepsDrop( void ) {
-	return ( pm->ps->stats[STAT_LADDER] & LADDER_ATTACHED ) && !( pm->ps->stats[STAT_LADDER] & LADDER_HOLSTER ) &&
-		pm->ps->weaponstate == WEAPON_DROPPING && !( pm->ps->weaponAction & WA_TYPE_MASK );
-}
-
 static qboolean PM_LadderWeapon( void ) {
 	int state = pm->ps->stats[STAT_LADDER];
-	if ( PM_LadderKeepsDrop() ) {
+	qboolean attached = (state & LADDER_ATTACHED) != 0;
+	qboolean holster = attached || (pm->ps->weapFlags & PWF_DISABLE_WEAPONS);
+
+	// CheckForChangeWeapon (0x578C54-0x578C96) asks for weapon zero in
+	// both cases. Only the ladder asks for a quick drop. A drop already
+	// running keeps its time and the trigger still owns the crossing.
+	if ( pm->ps->weaponstate == WEAPON_LADDER ) {
+		if ( !holster ) PM_FinishWeaponChange();
 		return qtrue;
 	}
-	if ( (state & LADDER_ATTACHED) &&
-		!( pm->ps->weaponAction & WA_TYPE_MASK ) && !pml.recoveryEnds && !pml.burstPending &&
-		!(state & LADDER_HOLSTER) && pm->ps->weaponstate != WEAPON_LADDER && PM_WeaponChangeOpen() ) {
-		pm->ps->stats[STAT_LADDER] |= LADDER_HOLSTER;
-		pm->ps->weaponstate = WEAPON_DROPPING;
-		pm->ps->weaponTime = BG_LADDER_DROP_TIME;
-		pm->ps->pm_flags &= ~PMF_ADS;
-		PM_StartTorsoAnim( TORSO_DROP );
-	}
-	if ( pm->ps->weaponstate == WEAPON_LADDER && !(state & LADDER_ATTACHED) ) {
-		PM_FinishWeaponChange();
-		return qtrue;
-	}
-	return (pm->ps->stats[STAT_LADDER] & LADDER_HOLSTER) ||
-		pm->ps->weaponstate == WEAPON_LADDER;
+	if ( !holster || (pm->ps->weaponAction & WA_TYPE_MASK) ) return qfalse;
+	if ( pm->ps->weaponstate == WEAPON_DROPPING ) return qtrue;
+	if ( pml.recoveryEnds || pml.burstPending || !PM_WeaponChangeOpen() ) return qfalse;
+	if ( attached ) pm->ps->stats[STAT_LADDER] |= LADDER_HOLSTER;
+	pm->ps->weaponstate = WEAPON_DROPPING;
+	pm->ps->weaponTime = attached ? BG_LADDER_DROP_TIME : BG_WeaponDropTime( pm->ps->weapon );
+	pm->ps->pm_flags &= ~PMF_ADS;
+	PM_StartTorsoAnim( TORSO_DROP );
+	return qtrue;
 }
 
 /*
@@ -6425,6 +6492,8 @@ static void PM_CheckSprint( void ) {
 // still holds the trigger.
 qboolean BG_CanAimDownSights( const playerState_t *ps ) {
 	return ps->weapon != WP_NONE &&	// an empty hand has nothing to aim
+		!(BG_WeaponRestrictions(ps->weapon) & WEAP_NO_AIM) &&
+		!(ps->weapFlags & PWF_DISABLE_WEAPONS) &&
 		!(ps->weaponAction & WA_TYPE_MASK) &&
 		!BG_IsActionWeapon(ps->weapon) &&
 		!(ps->stats[STAT_LADDER] & LADDER_ATTACHED) &&
@@ -6565,7 +6634,7 @@ static void PM_Weapon( void ) {
 	}
 
 	// check for item using
-	if ( (pm->cmd.buttons & BUTTON_USE_HOLDABLE) &&
+	if ( (pm->cmd.buttons & BUTTON_USE_HOLDABLE) && !(pm->ps->weapFlags & PWF_DISABLE_USABILITY) &&
 		!(pm->ps->stats[STAT_LADDER] & (LADDER_ATTACHED | LADDER_HOLSTER)) &&
 		pm->ps->weaponstate != WEAPON_LADDER ) {
 		if ( ! ( pm->ps->pm_flags & PMF_USE_ITEM_HELD ) ) {
@@ -6808,7 +6877,7 @@ static void PM_Weapon( void ) {
 	// timing: the shared note runner above is the only thing that can clear the
 	// freshly stamped positive lock on the grab's command.
 	if ( ladderWeapon ) {
-		// the ladder's own holster, or a drop it found running (PM_LadderKeepsDrop)
+		// the ladder's own holster, or a drop it found running (PM_LadderWeapon)
 		if ( pm->ps->weaponstate == WEAPON_DROPPING && pm->ps->weaponTime <= 0 ) {
 			pm->ps->stats[STAT_LADDER] &= ~LADDER_HOLSTER;
 			pm->ps->weaponstate = WEAPON_LADDER;
@@ -7155,6 +7224,8 @@ static void PM_Weapon( void ) {
 		}
 		return;
 	}
+
+	if ( BG_WeaponRestrictions( pm->ps->weapon ) & WEAP_NO_FIRE ) return;
 
 	// MW2's PM_Weapon_CheckFiringAmmo (576fe0), asked before anything of the
 	// shot starts (FireWeapon, 57725b): a gun with nothing in its magazine and
@@ -7511,15 +7582,6 @@ void PmoveSingle (pmove_t *pmove) {
 	float	oldViewYaw;
 
 	pm = pmove;
-
-	// Keep walking, jumping and changing stance while handling the bag. A
-	// confirmed selection holds this slot until the server delivers the kit.
-	if (pm->ps->weapon == WP_DEADWEIGHT) {
-		pm->cmd.buttons &= BUTTON_STANCE_MASK | BUTTON_TALK | BUTTON_WALKING;
-		pm->ps->weapFlags &= ~PWF_USE_RELOAD;
-		if (pm->ps->deadweightEnd)
-			pm->cmd.weapon = BG_SlotCommand(pm->ps, SLOT_SECONDARY);
-	}
 
 	// this counter lets us debug movement problems with a journal
 	// by setting a conditional breakpoint fot the previous frame

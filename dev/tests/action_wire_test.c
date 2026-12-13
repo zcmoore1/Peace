@@ -323,10 +323,12 @@ int main(void) {
     MSG_ReadDeltaPlayerstate(&msg,&from,&decoded);
     CHECK(decoded.grenadeTimeLeft==fuses[j]);
    } }
- { const int timers[]={0,-170000,176000};
+ { const int flags[]={0,PWF_DISABLE_WEAPON_SWITCH|PWF_DISABLE_OFFHANDS|PWF_DISABLE_USABILITY,
+    PWF_DISABLE_WEAPONS|PWF_DISABLE_WEAPON_SWITCH|PWF_DISABLE_OFFHANDS|PWF_DISABLE_USABILITY};
    for(i=0;i<3;i++) for(j=0;j<3;j++) {
     memset(&from,0,sizeof(from)); to=from;
-    from.deadweightEnd=timers[i]; to.deadweightEnd=timers[j];
+    from.weapFlags=flags[i]; to.weapFlags=flags[j];
+    from.stats[STAT_USE_PROGRESS]=i*250; to.stats[STAT_USE_PROGRESS]=j*250;
     to.perks=1<<(PERK_DEADWEIGHT-1); to.ammo[MAX_WEAPONS-1]=1;
     to.stats[STAT_WEAPONS]=1<<WP_DEADWEIGHT;
     decoded=RoundTrip(&from,&to); CHECK(!memcmp(&decoded,&to,sizeof(to)));

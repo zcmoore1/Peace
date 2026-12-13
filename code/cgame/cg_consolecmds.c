@@ -513,8 +513,9 @@ static void CG_PeaceDump_f( void ) {
 	rl = BG_WeaponReload( w );
 
 	CG_Printf( "---------------- peacedump ----------------\n" );
-	if (ps->deadweightEnd) CG_Printf("deadweight %s %i\n",
-		ps->deadweightEnd < 0 ? "picker" : "equipping", ps->deadweightEnd);
+	if (cg.deadweightTicket) CG_Printf("deadweight picker\n");
+	if (ps->stats[STAT_USE_TARGET] == BG_USE_CHANGE_KIT)
+		CG_Printf("deadweight progress %i/1000\n", ps->stats[STAT_USE_PROGRESS]);
 	CG_Printf( "perks    mask %i", ps->perks );
 	for ( i = 1; i < BG_PERK_COUNT; i++ )
 		if ( BG_HasPerk(ps, i) ) CG_Printf( "   %s", BG_Perk(i)->name );
@@ -666,13 +667,14 @@ static void CG_Class_f( void ) {
 	char text[BG_CLASS_STRING_SIZE], arg[32];
 	int selected, i;
 	int ticket = 0;
-	if (cg.snap && cg.snap->ps.deadweightEnd < 0 && !(cg.snap->ps.pm_flags & PMF_FOLLOW) &&
+	if (cg.snap && !(cg.snap->ps.pm_flags & PMF_FOLLOW) &&
 		!cg.demoPlayback && !(cg.snap->snapFlags & SNAPFLAG_REPLAY))
-		ticket = -cg.snap->ps.deadweightEnd;
+		ticket = cg.deadweightTicket;
 	if ( trap_Argc() < 2 ) {
 		if (ticket) {
 #ifdef MISSIONPACK
-			CG_Printf("Use class 0-8 to choose a kit or class back to cancel.\n");
+			CG_Printf("Use class 0-%i to choose a kit or class back to cancel.\n",
+				BG_ClassCount() + BG_CUSTOM_CLASS_COUNT - 1);
 #else
 			trap_SendConsoleCommand(va("ui_deadweight %i\n", ticket));
 #endif
@@ -704,10 +706,8 @@ static void CG_Class_f( void ) {
 	}
 	if ( !BG_SerializeClass(&loadout, text, sizeof(text)) ) return;
 	if (ticket) {
-		trap_SendClientCommand(va("dwselect %i \"%s\"", ticket, text));
-#ifndef MISSIONPACK
-		trap_SendConsoleCommand("ui_enddeadweight\n");
-#endif
+		if (selected < BG_ClassCount()) trap_SendClientCommand(va("dwselect %i %i", ticket, selected));
+		else trap_SendClientCommand(va("dwselect %i \"%s\"", ticket, text));
 		return;
 	}
 	trap_Cvar_Set("peace_loadout", text);

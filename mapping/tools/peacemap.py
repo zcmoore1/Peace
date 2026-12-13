@@ -358,6 +358,7 @@ class Report:
         self.command = None
         self.items = []
         self.modes = []
+        self.summary = ""
 
     def begin(self, mapfile, command):
         """Starts the report for mapfile (a .map or .bsp); a command about
@@ -366,6 +367,7 @@ class Report:
         self.command = command
         self.items = []
         self.modes = []
+        self.summary = ""
 
     def defaults(self):
         """Fields every message may use: the map's name."""
@@ -391,7 +393,7 @@ class Report:
             result = "could not"
         data = {"version": messages.PROBLEMS_VERSION, "map": str(self.map), "name": self.map.stem,
                 "command": self.command, "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "result": result, "summary": summary or "", "modes": self.modes, "problems": problems}
+                "result": result, "summary": summary or self.summary, "modes": self.modes, "problems": problems}
         path = messages.problems_path(self.map, ASSETS, SOURCE_MAPS)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -404,6 +406,13 @@ class Report:
 
 
 REPORT = Report()
+
+
+def conclude(text, level=1):
+    """A command's last line about the map: said, and kept as the problems
+    file's summary (what the tool's window shows first)."""
+    REPORT.summary = text
+    say(text, level)
 
 
 # ---------------------------------------------------------------------------
@@ -879,7 +888,7 @@ def link_stage_maps(maps_dir, staged):
             note("moved %s from Radiant's maps folder into %s, where your maps live" % (p.name, MY_MAPS))
         maps_dir.rmdir()
     elif maps_dir.exists():
-        return "%s is a file, not a folder: delete it" % maps_dir
+        return "%s should be a folder but is a file: delete it, and run the command again" % maps_dir
     MY_MAPS.mkdir(parents=True, exist_ok=True)
     # relative, so the repo can move: mapping/.stage/baseq3/maps -> ../../maps
     if not make_folder_link(maps_dir, MY_MAPS):
@@ -951,8 +960,8 @@ def stage(quiet=False):
                 continue
             rel = rel_root / name
             if name.lower().endswith(".pk3"):
-                warn("not staging %s: the stage holds no .pk3 (Peace ships none; a retail pak "
-                     "must never reach the editor)" % (ASSETS / rel))
+                warn("%s is left out of the editor's copy of Peace's files: no .pk3 goes there (Peace ships "
+                     "none, and a retail one must never reach the editor)" % (ASSETS / rel))
                 continue
             wanted.add(rel.as_posix())
             src = ASSETS / rel
@@ -994,13 +1003,15 @@ def stage(quiet=False):
     if problem:
         warn(problem)
     if foreign:
-        warn("%d file%s in the stage did not come from assets/baseq3 and %s kept: %s%s - maps belong in "
-             "mapping/maps, assets in assets/baseq3; delete stale ones by hand"
-             % (len(foreign), "" if len(foreign) == 1 else "s", "is" if len(foreign) == 1 else "are",
+        warn("%d file%s in the editor's copy of Peace's files (%s) did not come from assets/baseq3 and %s kept: "
+             "%s%s - maps belong in mapping/maps and textures, models and sounds in assets/baseq3; delete the "
+             "ones you do not need by hand"
+             % (len(foreign), "" if len(foreign) == 1 else "s", shown(dst_root), "is" if len(foreign) == 1 else "are",
                 ", ".join(foreign[:5]), " ..." if len(foreign) > 5 else ""))
     if not quiet:
-        note("stage %s: %d files, %d copied, %d removed; baseq3/maps -> %s"
-             % (STAGE, len(wanted), copied, removed, MY_MAPS if is_link(maps_dir) else "(a plain folder)"))
+        note("Gathered Peace's files for the editor in %s: %d files (%d copied, %d removed); its maps folder is "
+             "%s" % (shown(STAGE), len(wanted), copied, removed,
+                     shown(MY_MAPS) if is_link(maps_dir) else "a plain folder"))
     return STAGE
 
 
@@ -1076,7 +1087,7 @@ def cmd_editor(args):
             raise EnvError("--build is Linux only: on Windows the release zip is used")
         target = dirpath / ("netradiant-custom-" + NRC_TAG)
         if nrc_layout(target) and not args.force:
-            note("NetRadiant-custom %s is already in %s (--force gets it again)" % (NRC_TAG, target))
+            note("The editor, NetRadiant-custom %s, is already in %s." % (NRC_TAG, shown(target)))
         else:
             try:
                 archive = fetch_release(dirpath, "windows")
@@ -1096,7 +1107,7 @@ def cmd_editor(args):
         return finish_editor(build_nrc(dirpath, args.force))
     target = dirpath / ("netradiant-custom-" + NRC_TAG)
     if nrc_layout(target) and not args.force:
-        note("NetRadiant-custom %s is already in %s (--force gets it again)" % (NRC_TAG, target))
+        note("The editor, NetRadiant-custom %s, is already in %s." % (NRC_TAG, shown(target)))
         return finish_editor(target)
     check_glibc()
     name = NRC_DOWNLOADS["linux"][0]
@@ -1789,7 +1800,7 @@ def xml_unescape(s):
 
 def cmd_radiant(args):
     layout, _ = resolve_nrc()
-    stage()
+    stage(quiet=True)
     install_gamepack(layout)
     cmd = [str(layout["launcher"]),
            # radiant/preferences.cpp Preferences_Load: "-global-<pref> <value>" sets a
@@ -1801,12 +1812,12 @@ def cmd_radiant(args):
     if args.map:
         mp = Path(args.map).expanduser().resolve()
         if not mp.is_file():
-            raise EnvError("%s does not exist" % mp)
+            raise EnvError("there is no map %s - check the name and the folder" % mp)
         if mp.suffix.lower() != ".map":
-            raise EnvError("Radiant opens a .map given on its command line (environment.cpp cmdMap); "
-                           "%s is not one" % mp)
+            # Radiant opens only a .map given on its command line (environment.cpp cmdMap)
+            raise EnvError("%s is not a map Radiant can open - give the map's file (NAME.map)" % mp)
         cmd.append(str(mp))
-    note("starting %s" % " ".join('"%s"' % c if " " in c else c for c in cmd))
+    note("Opening %s in Radiant ..." % (Path(args.map).name if args.map else "Radiant"))
     # what Radiant prints goes to a file, not over the tool's own lines
     log_path = STAGE / "radiant.log"
     kw = {"cwd": str(layout["app"]), "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
@@ -1819,16 +1830,17 @@ def cmd_radiant(args):
     try:
         code = p.wait(3)
     except subprocess.TimeoutExpired:
-        note("Radiant is running (pid %d); its Build menu has Peace's entries" % p.pid)
+        note("Radiant is open. Its Build menu plays, checks and builds the map (save first).")
         return 0
     try:
         for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]:
             say("  | " + line)
     except OSError:
         pass
-    raise EnvError("Radiant stopped at once (exit %d): its last lines are above, all of them in %s%s" % (
-        code, shown(log_path), "" if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        else " (no screen here: open it from your desktop)"))
+    raise EnvError("Radiant closed as soon as it started (exit code %d; its last lines are above, all of them in "
+                   "%s) - %s" % (code, shown(log_path), "run peace setup, which gets the editor again"
+                                 if WINDOWS or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+                                 else "there is no screen here: open it from your own desktop"))
 
 
 # ---------------------------------------------------------------------------
@@ -1945,7 +1957,7 @@ def read_map(path):
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError as e:
-        raise EnvError("cannot read %s: %s" % (path, e))
+        raise EnvError("the map %s cannot be read (%s) - close what has it open, or check the name" % (path, e))
     toks = list(tokens(text))
     pos = [0]
 
@@ -2075,14 +2087,15 @@ def bsp_lumps(path):
     try:
         data = Path(path).read_bytes()
     except OSError as e:
-        raise EnvError("cannot read %s: %s" % (path, e))
+        raise EnvError("the built map %s cannot be read (%s) - build the map again" % (path, e))
     if len(data) < 8 + 17 * 8 or data[:4] != b"IBSP" or struct.unpack_from("<i", data, 4)[0] != 46:
-        raise EnvError("%s is not a Quake 3 BSP (IBSP version 46)" % path)
+        raise EnvError("%s is not a built map the game can load (or it is damaged) - build the map again" % path)
     lumps = []
     for i in range(17):
         ofs, ln = struct.unpack_from("<ii", data, 8 + i * 8)
         if ofs < 0 or ln < 0 or ofs + ln > len(data):
-            raise EnvError("%s is cut short (lump %d runs past its end)" % (path, i))
+            raise EnvError("the built map %s is cut short (part %d runs past its end) - build the map again"
+                           % (path, i))
         lumps.append(data[ofs:ofs + ln])
     return lumps
 
@@ -2402,11 +2415,13 @@ def read_bsp(path):
     try:
         toks = list(tokens(text))
     except ValueError as e:
-        raise EnvError("%s: the entity lump cannot be read: %s" % (path, e))
+        raise EnvError("the list of entities in the built map %s cannot be read (%s) - build the map again"
+                       % (path, e))
     i = 0
     while i < len(toks):
         if toks[i][0] != "{":
-            raise EnvError("%s: the entity lump has %r where { belongs" % (path, toks[i][0]))
+            raise EnvError("the list of entities in the built map %s is damaged (%r where an entity should "
+                           "start) - build the map again" % (path, toks[i][0]))
         ent = Entity(len(ents))
         i += 1
         while i < len(toks) and not (toks[i][0] == "}" and not toks[i][1]):
@@ -2507,7 +2522,7 @@ def load_entities(path):
         try:
             return read_map(path), None, True
         except (MapReadError, ValueError) as e:
-            raise EnvError("%s cannot be read as a .map: %s" % (path, e))
+            raise EnvError("%s cannot be read as a map (%s) - open it in Radiant and save it again" % (path, e))
     if ext == ".bsp":
         bsp = read_bsp(path)
         ents = bsp["entities"]
@@ -2521,7 +2536,7 @@ def load_entities(path):
             except (MapReadError, ValueError, EnvError):
                 matched = False
         return ents, bsp, matched
-    raise EnvError("%s: give a .map (or .reg) or a .bsp" % path)
+    raise EnvError("%s is not a map - give the map's file (NAME.map) or its name" % path)
 
 
 # ---------------------------------------------------------------------------
@@ -2582,7 +2597,8 @@ def game_facts():
         for m in re.finditer(r'\{\s*"(\w+)"\s*,\s*(?:"[^"]*"|NULL)\s*,\s*\{\s*(?:"([^"]*)"|NULL)', items):
             facts["items"][m.group(1)] = m.group(2)
     except (OSError, ValueError) as e:
-        facts["note"] = "the game code cannot be read (%s)" % e
+        facts["note"] = ("the game's code cannot be read (%s), so the entities were checked against less than "
+                         "usual" % e)
     try:
         r = subprocess.run([sys.executable, "-I", str(MAPPING / "radiant" / "make_entities.py"), "--json"],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
@@ -2591,7 +2607,8 @@ def game_facts():
         facts["missionpack"] = set(data.get("missionpack_only", []))
         facts["status"] = data.get("documented", {})
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        facts["note"] = "mapping/radiant/make_entities.py --json failed (%s): dead classnames not checked" % e
+        facts["note"] = ("the list of the editor's entities could not be read (%s), so entities the game no longer "
+                         "uses were not looked for" % e)
     _GAME_FACTS = facts
     return facts
 
@@ -2969,9 +2986,9 @@ def finish_step(name, f, extra_errors=0, extra_warnings=0, summary=True):
     warnings = f.count("WARN") + extra_warnings
     if summary:
         if errors:
-            say("Checked %s: %s." % (name, counted(errors, warnings)), 3)
+            conclude("Checked %s: %s." % (name, counted(errors, warnings)), 3)
         else:
-            say("Checked %s: %s." % (name, counted(0, warnings)))
+            conclude("Checked %s: %s." % (name, counted(0, warnings)))
     return 1 if errors else 0
 
 
@@ -3972,7 +3989,8 @@ def physics(bsp, gametypes, mapfile=None, verbose=False, note=True, extra_errors
         report("numbers-not-radiants", reason="There is no map file beside the built map")
     problems, notes = say_checker(out, radiant, verbose)
     if rc not in (0, 1):
-        raise EnvError("the map checker stopped (exit code %d)%s" % (rc, ": " + err if err else ""))
+        raise EnvError("the map checker stopped part way (exit code %d%s) - run peace setup, which builds it "
+                       "again, then try once more" % (rc, ": " + err if err else ""))
     fine = sum(1 for f in checker_findings(out) if f[0] == "OK")
     return problems, notes, fine
 
@@ -4017,7 +4035,7 @@ def cmd_physics(args):
         OUT.problem(p)
     e, w, _ = physics(bsp, gts, mapfile if mapfile.is_file() else None, args.verbose)
     e += sum(1 for p in found if p.severity == "problem")
-    say("Checked %s: %s." % (bsp.stem, counted(e, w)), 3 if e else 1)
+    conclude("Checked %s: %s." % (bsp.stem, counted(e, w)), 3 if e else 1)
     return 1 if e else 0
 
 
@@ -4061,7 +4079,7 @@ class CheckRun:
         elif self.ext == ".bsp":
             self.bsp, self.mapfile = self.path, self.path.with_suffix(".map")
         else:
-            raise EnvError("%s is not a map: check takes a .map file (or a built .bsp)" % shown(self.path))
+            raise EnvError("%s is not a map - give the map's file (NAME.map) or its name" % shown(self.path))
         self.source = self.mapfile if self.mapfile.suffix.lower() == ".map" and self.mapfile.is_file() else None
         self.gametypes = gametypes
         self.verbose = verbose
@@ -4178,7 +4196,7 @@ def check(path, gametype, verbose=False):
     if run.unfinished:
         report("check-not-finished", Where(text=shown(path)), reason=run.unfinished, fix=run.fix)
     problems, notes = OUT.counted(before)
-    say("Checked %s: %s." % (path.stem, counted(problems, notes)), 3 if problems else 1)
+    conclude("Checked %s: %s." % (path.stem, counted(problems, notes)), 3 if problems else 1)
     return 1 if problems else 0
 
 
@@ -4555,16 +4573,16 @@ def timings_findings(out, radiant):
 def cmd_timings(args):
     path = Path(args.map)
     if not path.is_file() and path.suffix.lower() == ".bsp":
-        raise EnvError("%s does not exist: compile the map first" % path)
+        raise EnvError("%s is not built yet - build it first (peace build %s)" % (shown(path), path.stem))
     if not path.is_file():
-        raise EnvError("%s does not exist" % path)
+        raise EnvError("there is no map %s - check the name and the folder" % shown(path))
     ext = path.suffix.lower()
     if ext in (".map", ".reg"):
         mapfile, bsp = path, path.with_suffix(".bsp")
     elif ext == ".bsp":
         bsp, mapfile = path, path.with_suffix(".map")
     else:
-        raise EnvError("%s: give a .map or a .bsp" % path)
+        raise EnvError("%s is not a map - give the map's file (NAME.map) or its name" % shown(path))
     if args.gametype == "arena":
         gts, how = gametype_list("arena", path)
         gt = "sd" if "sd" in gts else gts[0]
@@ -5160,16 +5178,16 @@ def bsp_has_pvs(bsp):
 def cmd_audit(args):
     path = Path(args.map)
     if not path.is_file() and path.suffix.lower() == ".bsp":
-        raise EnvError("%s does not exist: compile the map first" % path)
+        raise EnvError("%s is not built yet - build it first (peace build %s)" % (shown(path), path.stem))
     if not path.is_file():
-        raise EnvError("%s does not exist" % path)
+        raise EnvError("there is no map %s - check the name and the folder" % shown(path))
     ext = path.suffix.lower()
     if ext in (".map", ".reg"):
         mapfile, bsp = path, path.with_suffix(".bsp")
     elif ext == ".bsp":
         bsp, mapfile = path, path.with_suffix(".map")
     else:
-        raise EnvError("%s: give a .map or a .bsp" % path)
+        raise EnvError("%s is not a map - give the map's file (NAME.map) or its name" % shown(path))
     if args.gametype == "arena":
         gts, how = gametype_list("arena", path)
         gt = "sd" if "sd" in gts else gts[0]
@@ -5641,7 +5659,7 @@ def cmd_test(args, setup=None):
     target = Path(args.map).resolve()
     bsp = target if target.suffix.lower() == ".bsp" else target.with_suffix(".bsp")
     if not bsp.is_file():
-        raise EnvError("%s does not exist: compile the map first" % bsp)
+        raise EnvError("%s is not built yet - build it first (peace build %s)" % (shown(bsp), bsp.stem))
     if REPORT.map is None:
         REPORT.begin(bsp, "test")
     # about the built map, not the run: said first, counted with the game's
@@ -5818,7 +5836,7 @@ def cmd_playtest(args):
     if compile_map(mapfile, "quick"):
         return 1
     if check(mapfile, args.gametype):
-        say("playtest: stopped: the check failed (above) - the game was not started", 3)
+        say("Not played: the check found problems (above), so the game was not started.", 3)
         return 1
     args.map = str(mapfile.with_suffix(".bsp"))
     return cmd_test(args, setup)
@@ -5837,30 +5855,39 @@ def cmd_ci(args):
     resolve_q3map2()
     maps = sorted(m for m in SOURCE_MAPS.glob("*.map") if not is_autosave(m))
     if not maps:
-        raise EnvError("no maps in %s" % SOURCE_MAPS)
+        raise EnvError("there are no example maps in %s - get a fresh copy of Peace (git pull)" % shown(SOURCE_MAPS))
     results = []
     for m in maps:
+        # each example's problems go to its own problems file
+        REPORT.begin(m, "ci")
         arena, block = arena_block(m)
         if not block:
-            say("==== %s" % m.name)
-            say("ERROR map: no mapping/scripts/%s.arena with a block for map \"%s\": ci checks a map in the game "
-                "types its .arena lists - add one (map, longname, type)" % (m.stem, m.stem), 2)
-            results.append((m.name, "-", "FAILED (no .arena)"))
+            # an example is checked in the modes its menu entry offers, so it needs one
+            say("")
+            say("The example %s:" % m.stem)
+            report("no-menu-entry", Where(text="the map %s" % m.name), name=m.stem)
+            results.append((m.stem, "-", "has no menu entry"))
+            REPORT.finish(1)
             continue
         gts, _ = gametype_list("arena", m)
         label = ",".join(gts)
-        say("==== %s (%s, from %s)" % (m.name, label, arena.name))
+        say("")
+        say("The example %s, in %s (as its menu entry %s offers):" % (m.stem, messages.modes_text(gts), arena.name))
         rc = compile_map(m, "quick", args.threads)
         if rc:
-            results.append((m.name, label, "compile FAILED"))
+            results.append((m.stem, label, "did not build"))
+            REPORT.finish(1)
             continue
         rc = check(m, "arena")
-        results.append((m.name, label, "FAILED" if rc else "passed"))
-    say("==== ci summary")
+        results.append((m.stem, label, "has problems" if rc else "fine"))
+        REPORT.finish(rc)
+    say("")
+    say("The examples:")
     for name, gt, result in results:
-        say("  %-28s %-11s %s" % (name, gt, result), 2 if "FAIL" in result else 1)
-    failed = sum(1 for r in results if "FAIL" in r[2])
-    say("ci: %s (%d of %d maps failed)" % ("FAIL" if failed else "PASS", failed, len(results)))
+        say("  %-28s %-11s %s" % (name, gt, result), 1 if result == "fine" else 2)
+    failed = sum(1 for r in results if r[2] != "fine")
+    say("ci: %s (%d of %d maps failed)" % ("FAIL" if failed else "PASS", failed, len(results)),
+        3 if failed else 1)
     return 1 if failed else 0
 
 
@@ -6305,9 +6332,9 @@ def cmd_build(args):
     REPORT.begin(path, "build")
     took = build_quietly(path, "final" if args.final else "quick", args.verbose)
     if took is None:
-        say("%s did not build: fix what is said above, save, and build again." % path.stem, 3)
+        conclude("%s did not build: fix what is said above, save, and build again." % path.stem, 3)
         return 1
-    say("Built %s in %.1f s. Next: peace play %s" % (path.stem, took, path.stem))
+    conclude("Built %s in %.1f s. Next: peace play %s" % (path.stem, took, path.stem))
     return 0
 
 
@@ -6327,7 +6354,7 @@ def cmd_balance(args):
     a = cmd_timings(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
     b = cmd_audit(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
     problems, notes = OUT.counted(before)
-    say("Balance review of %s: %s." % (path.stem, counted(problems, notes)), 3 if max(a, b) else 1)
+    conclude("Balance review of %s: %s." % (path.stem, counted(problems, notes)), 3 if max(a, b) else 1)
     return max(a, b)
 
 
@@ -6420,6 +6447,7 @@ def cmd_play(args):
     path = resolve_map(args.map)
     mapfile = path if path.suffix.lower() in (".map", ".reg") else \
         path.with_suffix(".map") if path.with_suffix(".map").is_file() else None
+    REPORT.begin(mapfile or path, "play")
     modes = map_modes(path)
     if args.choose_mode:
         mode = choose_mode(path.stem, modes)
@@ -6437,12 +6465,12 @@ def cmd_play(args):
         else:
             took = build_quietly(mapfile, "quick", args.verbose)
             if took is None:
-                say("Not started: the map did not build (above).", 3)
+                conclude("Not started: the map did not build (above).", 3)
                 return 1
             parts.append(("build", took))
     t = time.time()
     if check(mapfile or path, mode):
-        say("Not started: fix the problems above first, then play again.", 3)
+        conclude("Not started: fix the problems above first, then play again.", 3)
         return 1
     parts.append(("check", time.time() - t))
     bsp = (mapfile or path).with_suffix(".bsp")
@@ -6595,17 +6623,17 @@ def start_game(bsp, name, mode, gt, setup, dedicated, seconds, started, parts, v
     if state["in"] is None:
         problems.append(Problem("game-closed-early", Where(text="while the game ran %s" % name),
                                 how="stopped" if dedicated else "closed", log=log))
-    bad = any(p.severity == "problem" for p in problems)
+    bad = any(problem.severity == "problem" for problem in problems)
     if bad:
         say("The game's last lines:")
         for line in lines[-15:]:
             say("  | " + line)
-    for p in problems:
-        OUT.problem(p)
+    for problem in problems:
+        OUT.problem(problem)
     if bad:
-        say("The game's whole output is in %s" % log, 3)
+        conclude("The game did not run %s as it should (above); its whole output is in %s" % (name, log), 3)
         return 1
-    say("Played %s; the game %s." % (name, "ran %d s" % seconds if dedicated else "is closed"))
+    conclude("Played %s; the game %s." % (name, "ran %d s" % seconds if dedicated else "is closed"))
     return 0
 
 
@@ -6684,13 +6712,14 @@ def cmd_add_to_game(args):
     mapgen, shots = generators()
     mapfile = source_of(resolve_map(args.map), "add")
     name = mapfile.stem
+    REPORT.begin(mapfile, "add-to-game")
     if game_map_name(name) != name:
         # the game's menu and console name a map by its file's name
         raise EnvError("the game cannot use the name \"%s\" (it has spaces or other signs): save the map under a "
                        "name of letters, digits and _ only, for example %s (in Radiant: File, Save as %s.map), "
                        "then add that one" % (name, game_map_name(name), game_map_name(name)))
     if build_quietly(mapfile, "final") is None:
-        say("Not added: the map did not build (above).", 3)
+        conclude("Not added: the map did not build (above).", 3)
         return 1
     bsp = mapfile.with_suffix(".bsp")
     arena = own_file(mapfile, "scripts", (".arena",))
@@ -6700,7 +6729,7 @@ def cmd_add_to_game(args):
         write_new(arena, arena_text(name, long_name(name), map_modes(mapfile)).encode("utf-8"))
         note("wrote its menu entry %s" % shown(arena))
     if check(mapfile, "arena"):
-        say("Not added: fix the problems above first, then add it again.", 3)
+        conclude("Not added: fix the problems above first, then add it again.", 3)
         return 1
     # the picture: the tool's own drawing is drawn again from the map as it
     # is now; one the mapper made is kept as it is
@@ -7073,6 +7102,15 @@ def main(argv=None):
         return status
     except KeyboardInterrupt:
         OUT.error("Stopped (Ctrl+C).")
+        status = 2
+        return status
+    except BrokenPipeError:
+        # what reads the output stopped reading (a pipe into a program that
+        # ended): nothing more can be shown, and it is no fault of the tool's
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
         status = 2
         return status
     except Exception:

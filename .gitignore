@@ -90,3 +90,26 @@ __pycache__/
 mapping/.stage/
 mapping/.nrc/
 mapping/peacemap.local.json
+# The mapper's own maps (mapping/maps/*.map) are tracked; what building and
+# checking writes beside them is not: the compiled map and its side files,
+# the leak's line, the balance review's pictures and data, lightmap folders,
+# Radiant's autosaves and region files
+mapping/maps/*.bsp
+mapping/maps/*.prt
+mapping/maps/*.srf
+mapping/maps/*.lin
+mapping/maps/*_timings.png
+mapping/maps/*_audit.png
+mapping/maps/*.json
+mapping/maps/*/
+mapping/maps/*.autosave.map
+mapping/maps/autosave.map
+mapping/maps/*.reg
+# What the tool keeps on this machine only: the last game's output (play),
+# what add-to-game changed (the game folder and home folder paths in it are
+# this machine's; git keeps what it replaced in assets/baseq3), and the copies
+# kept before the tool replaced a file someone may have edited (every such
+# copy's place is printed when it is made)
+mapping/.play/
+mapping/.added/
+mapping/backups/

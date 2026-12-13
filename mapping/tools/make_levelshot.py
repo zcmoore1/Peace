@@ -733,6 +733,10 @@ def main(argv):
                 status = 1
             continue
         if not same:
+            if os.path.isfile(path):
+                # someone may have changed the picture: theirs is kept first
+                print("make_levelshot: %s was changed: the version being replaced is kept as %s"
+                      % (path, _mapgen().backup(path)))
             with open(path, "wb") as f:
                 f.write(data)
         print("%s %s (%dx%d)" % ("unchanged" if same else "wrote", path, W, H))

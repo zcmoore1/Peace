@@ -33,6 +33,7 @@ major lines 32.
 import argparse
 import struct
 import sys
+from collections import namedtuple
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -273,21 +274,83 @@ def ring(cx, cy, r_in, r_out):
 # Tool shader editor images (textures/common)
 # ---------------------------------------------------------------------------
 
-# name: (colour, label lines drawn large, note drawn small). Each tool has its
-# own colour, so a glance tells clip from caulk from trigger in the editor.
+# Every tool texture is declared here, once: its editor image (a colour of its
+# own, so a glance tells clip from caulk from trigger; the label drawn large;
+# the note drawn small), what it is for in plain words (the mapping guide on
+# Radiant's Help menu prints it: mapping/radiant/make_entities.py) and the
+# surfaceparms of its shader. The shader itself is written by hand, with its
+# reasons, in scripts/peace_common.shader; --check holds the two together
+# (a declared tool with no shader, or a shader with other surfaceparms, or a
+# common/ shader declared nowhere, is an error).
+Tool = namedtuple("Tool", "color lines note use parms")
+
 TOOLS = {
-    "caulk":          ("#b45ab4", ("CAULK",), "UNSEEN FACE"),
-    "nodraw":         ("#8c8c8c", ("NO", "DRAW"), "SOLID"),
-    "nodrawnonsolid": ("#b4b4b4", ("NODRAW",), "NONSOLID"),
-    "clip":           ("#e67878", ("PLAYER", "CLIP"), "SHOTS PASS"),
-    "weapclip":       ("#7884e6", ("FULL", "CLIP"), "STOPS SHOTS"),
-    "trigger":        ("#f09628", ("TRIGGER",), "BRUSH ENTITY"),
-    "hint":           ("#e6dc28", ("HINT",), "VIS SPLIT"),
-    "skip":           ("#f0eb9b", ("SKIP",), "HINT SIDES"),
-    "origin":         ("#3caa46", ("ORIGIN",), "PIVOT"),
-    "areaportal":     ("#a01e1e", ("AREA", "PORTAL"), "IN A DOOR"),
-    "nodrop":         ("#5a2878", ("NO", "DROP"), "PIT"),
-    "ladderclip":     ("#1eb48c", ("LADDER", "CLIP"), "CLIMB FACE"),
+    "caulk": Tool(
+        "#b45ab4", ("CAULK",), "UNSEEN FACE",
+        "Faces nobody sees: the outside of the map, the backs of walls, the undersides of floors. "
+        "Solid, never drawn, and it seals the map. Put it on every face the player cannot see.",
+        ("nodraw", "nolightmap", "nomarks")),
+    "nodraw": Tool(
+        "#8c8c8c", ("NO", "DRAW"), "SOLID",
+        "Invisible and solid to players, bullets and grenades, but it does not seal the map: for the "
+        "hidden faces of detail brushes.",
+        ("nodraw", "nolightmap", "nomarks", "trans")),
+    "nodrawnonsolid": Tool(
+        "#b4b4b4", ("NODRAW",), "NONSOLID",
+        "Invisible and stops nothing.",
+        ("nodraw", "nolightmap", "nonsolid", "trans", "nomarks")),
+    "clip": Tool(
+        "#e67878", ("PLAYER", "CLIP"), "SHOTS PASS",
+        "Stops players only: bullets and grenades go through. Smooths stairs, keeps players off "
+        "ledges and out of corners.",
+        ("nodraw", "nolightmap", "nonsolid", "trans", "nomarks", "noimpact", "playerclip")),
+    "weapclip": Tool(
+        "#7884e6", ("FULL", "CLIP"), "STOPS SHOTS",
+        "An invisible wall for players, bullets and grenades alike. It also blocks a bomb site's "
+        "line of sight.",
+        ("nodraw", "nolightmap", "nomarks", "trans")),
+    "trigger": Tool(
+        "#f09628", ("TRIGGER",), "BRUSH ENTITY",
+        "Every face of a trigger brush (Quake's trigger_ entities, which Peace's maps do not use).",
+        ("nodraw", "nolightmap", "nomarks", "trigger")),
+    "hint": Tool(
+        "#e6dc28", ("HINT",), "VIS SPLIT",
+        "Tells the compiler where to divide the map for what can be seen from where: hint on the one "
+        "face that divides, skip on the brush's other faces.",
+        ("nodraw", "nolightmap", "nonsolid", "structural", "trans", "noimpact", "hint")),
+    "skip": Tool(
+        "#f0eb9b", ("SKIP",), "HINT SIDES",
+        "The other faces of a hint brush.",
+        ("nodraw", "nolightmap", "nonsolid", "structural", "trans", "skip")),
+    "origin": Tool(
+        "#3caa46", ("ORIGIN",), "PIVOT",
+        "The pivot of a turning brush entity (Quake's movers, which Peace's maps do not use).",
+        ("nodraw", "nolightmap", "nonsolid", "origin")),
+    "areaportal": Tool(
+        "#a01e1e", ("AREA", "PORTAL"), "IN A DOOR",
+        "A thin brush in a doorway with a Quake door over it (Peace's maps have no doors).",
+        ("nodraw", "nolightmap", "nonsolid", "structural", "trans", "nomarks", "areaportal")),
+    "nodrop": Tool(
+        "#5a2878", ("NO", "DROP"), "PIT",
+        "Pits and places out of bounds: a body or a dropped item that ends up inside is removed, and a "
+        "Search and Destroy bomb dropped into it goes back to the attackers.",
+        ("nodraw", "nolightmap", "nonsolid", "trans", "nomarks", "nodrop")),
+    "ladderclip": Tool(
+        "#1eb48c", ("LADDER", "CLIP"), "CLIMB FACE",
+        "An invisible ladder: put it on the ONE face the player climbs, and player clip on the brush's "
+        "other faces.",
+        ("nodraw", "nolightmap", "nonsolid", "trans", "nomarks", "noimpact", "playerclip", "ladder")),
+    "scalekit": Tool(
+        "#e8509a", ("SCALE", "KIT"), "NOT IN GAME",
+        "The scale kit's reference shapes (File, Import): never drawn and never solid, so a piece left "
+        "in a map changes nothing in the game.",
+        ("nodraw", "nolightmap", "nonsolid", "trans", "nomarks")),
+    # The mantle's tool texture goes here when the mantle is ported (it is
+    # being ported on another branch): one entry like those above, its shader
+    # in scripts/peace_common.shader, then python3 mapping/tools/
+    # make_textures.py to draw it and make_entities.py to list it in the
+    # guide. The check that the mantle needs belongs to the map tool's checks
+    # (mapping/tools/peacemap.py).
 }
 TOOL_SIZE = 128
 
@@ -672,17 +735,17 @@ DEV = {
 def build():
     """Every image, as {relative path: TGA bytes}, in a fixed order."""
     out = {}
-    for name, (color, lines, note) in TOOLS.items():
-        out["textures/common/%s.tga" % name] = tool_image(color, lines, note).tga()
+    for name, tool in TOOLS.items():
+        out["textures/common/%s.tga" % name] = tool_image(tool.color, tool.lines, tool.note).tga()
     for name, make in DEV.items():
         out["textures/peace_dev/%s.tga" % name] = make().tga()
     return out
 
 
-def editor_images(base):
-    """({shader name: qer_editorimage or None}, [missing scripts]) for the
-    Peace scripts, read with a tiny brace-matching scanner (comments
-    stripped)."""
+def read_shaders(base):
+    """({shader name: {"image": qer_editorimage or None, "parms": [surfaceparm,
+    ...]}}, [missing scripts]) for the Peace scripts, read with a tiny
+    brace-matching scanner (comments stripped)."""
     found, missing = {}, []
     for rel in SCRIPTS:
         path = base / rel
@@ -702,12 +765,22 @@ def editor_images(base):
                 depth -= 1
             elif depth == 0:
                 name = t
-                found[name] = None
-            elif depth == 1 and t.lower() == "qer_editorimage" and i + 1 < len(tokens):
-                found[name] = tokens[i + 1]
-                i += 1
+                found[name] = {"image": None, "parms": []}
+            elif depth == 1 and i + 1 < len(tokens):
+                if t.lower() == "qer_editorimage":
+                    found[name]["image"] = tokens[i + 1]
+                    i += 1
+                elif t.lower() == "surfaceparm":
+                    found[name]["parms"].append(tokens[i + 1].lower())
+                    i += 1
             i += 1
     return found, missing
+
+
+def editor_images(base):
+    """({shader name: qer_editorimage or None}, [missing scripts])."""
+    found, missing = read_shaders(base)
+    return {name: s["image"] for name, s in found.items()}, missing
 
 
 def check(base, images):
@@ -718,7 +791,8 @@ def check(base, images):
             problems.append("missing %s" % rel)
         elif path.read_bytes() != data:
             problems.append("stale %s (run make_textures.py)" % rel)
-    shaders, missing = editor_images(base)
+    found, missing = read_shaders(base)
+    shaders = {name: s["image"] for name, s in found.items()}
     problems += ["missing %s" % rel for rel in missing]
     for name, image in shaders.items():
         if image is None:
@@ -731,6 +805,18 @@ def check(base, images):
     for rel in images:
         if rel[:-4] not in shaders:
             problems.append("%s has no shader of that name" % rel)
+    # each declared tool texture and its hand-written shader agree
+    for name, tool in TOOLS.items():
+        shader = found.get("textures/common/" + name)
+        if shader is None:
+            problems.append("tool texture %s has no shader in %s: add one with the surfaceparms %s"
+                            % (name, SCRIPTS[0], " ".join(tool.parms)))
+        elif sorted(shader["parms"]) != sorted(tool.parms):
+            problems.append("shader textures/common/%s has the surfaceparms %s, but make_textures.py "
+                            "declares %s" % (name, " ".join(shader["parms"]), " ".join(tool.parms)))
+    for name in found:
+        if name.startswith("textures/common/") and name[len("textures/common/"):] not in TOOLS:
+            problems.append("shader %s is not declared in make_textures.py's TOOLS" % name)
     return problems
 
 

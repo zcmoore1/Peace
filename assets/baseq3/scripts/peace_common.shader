@@ -211,3 +211,19 @@ textures/common/ladderclip
 	surfaceparm playerclip
 	surfaceparm ladder
 }
+
+// Peace: the scale kit's reference shapes (mapping/tools/make_scalekit.py
+// writes them; File, Import brings one into a map). Never drawn, never solid
+// and detail, so it neither seals the map nor changes what can be seen from
+// where: a piece left in a map changes nothing in the game.
+textures/common/scalekit
+{
+	qer_editorimage textures/common/scalekit.tga
+	qer_trans 0.5
+	qer_nocarve
+	surfaceparm nodraw
+	surfaceparm nolightmap
+	surfaceparm nonsolid
+	surfaceparm trans
+	surfaceparm nomarks
+}

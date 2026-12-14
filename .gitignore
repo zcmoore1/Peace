@@ -73,6 +73,7 @@ mapping/src/*_audit.png
 mapping/src/*_leak.png
 mapping/src/*.problems.json
 mapping/src/*.review.json
+mapping/src/*.json.tmp
 mapping/src/*/
 # NetRadiant-custom's autosaves and region files beside a map (autosave.cpp:
 # <name>.autosave.map, and maps/autosave.map for an unnamed map, which the
@@ -97,8 +98,8 @@ mapping/peacemap.local.json
 # checking writes beside them is not: the compiled map and its side files,
 # the leak's line and picture, the problems the tool found (NAME.problems.json,
 # which the tool's window reads), the balance review's findings
-# (NAME.review.json), pictures and data,
-# lightmap folders, Radiant's autosaves and region files
+# (NAME.review.json; either one is written as NAME.*.json.tmp first), pictures
+# and data, lightmap folders, Radiant's autosaves and region files
 mapping/maps/*.bsp
 mapping/maps/*.prt
 mapping/maps/*.srf
@@ -107,6 +108,7 @@ mapping/maps/*_leak.png
 mapping/maps/*_timings.png
 mapping/maps/*_audit.png
 mapping/maps/*.json
+mapping/maps/*.json.tmp
 mapping/maps/*/
 mapping/maps/*.autosave.map
 mapping/maps/autosave.map

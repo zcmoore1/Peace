@@ -493,6 +493,50 @@ static void TestLadderPlainGun(void) {
  CHECK(ViewStepMs(11)==-1 && viewPs.weaponstate==WEAPON_LADDER);
  viewGun=WP_SHOTGUN; viewHandle=VIEW_GUN;
 }
+/* Static carry models have no clips. Draw and holster run on the same
+ * clocks as Pmove, even if the drop interrupts a half-finished raise. */
+static float CarryHeight(playerState_t *ps) {
+ playerState_t before=*ps;
+ const float *offset=cg_weapons[ps->weapon].item->viewOffset;
+ float z;
+ int i;
+ cg.time+=8; cg.frametime=8; draws=0; CG_AddViewWeapon(ps);
+ CHECK(!memcmp(&before,ps,sizeof(before)) && draws==1 && rendered[0].hModel==VIEW_WORLD_GUN);
+ z=rendered[0].origin[2];
+ for(i=0;i<3;i++) z-=offset[i]*rendered[0].axis[i][2];
+ return z;
+}
+static void TestStaticCarry(void) {
+ playerState_t ps;
+ int duration,interrupt;
+ float z;
+ weaponInfo_t *info=&cg_weapons[WP_DEADWEIGHT];
+ memset(info,0,sizeof(*info)); info->registered=qtrue;
+ info->item=BG_FindItemForWeapon(WP_DEADWEIGHT); info->weaponModel=VIEW_WORLD_GUN;
+ CHECK(info->item && info->item->viewOffset);
+ for(interrupt=0;interrupt<2;interrupt++) {
+  CG_WeapAnim_Reset();
+  memset(&ps,0,sizeof(ps)); ps.stats[STAT_HEALTH]=100;
+  ps.weapon=WP_DEADWEIGHT; ps.weaponstate=WEAPON_RAISING;
+  ps.weaponTime=duration=BG_WeaponDrawTime(&ps);
+  CHECK(duration>0); NEAR(CarryHeight(&ps),-24);
+  ps.weaponTime=duration/2;
+  z=CarryHeight(&ps); NEAR(z,-24.0f*ps.weaponTime/duration);
+  if(!interrupt) {
+   ps.weaponTime=1; NEAR(CarryHeight(&ps),-24.0f/duration);
+   ps.weaponstate=WEAPON_READY; ps.weaponTime=0;
+   z=CarryHeight(&ps); NEAR(z,0);
+  }
+  ps.weapFlags=PWF_DISABLE_WEAPONS; ps.weaponstate=WEAPON_DROPPING;
+  ps.weaponTime=duration=BG_HolsterTime(&ps);
+  CHECK(duration>0); NEAR(CarryHeight(&ps),z);
+  ps.weaponTime=duration/2;
+  NEAR(CarryHeight(&ps),-24.0f+(24.0f+z)*ps.weaponTime/duration);
+  ps.weaponTime=0; NEAR(CarryHeight(&ps),-24);
+  ps.weaponstate=WEAPON_LADDER; draws=0; CG_AddViewWeapon(&ps); CHECK(!draws);
+ }
+}
+
 /* The G19's fitted mode model, drawn by the real CG_AddViewWeapon: the gun's
  * real mode, prediction's (cg.predictedPlayerState, the HUD's), whatever mode
  * the state the picture draws is in (MW2 reads its viewmodel weapon from the
@@ -564,7 +608,7 @@ int main(void) {
  CG_WeapAnim_RegisterClips(WP_THROWING_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/throw.cfg");
  CG_WeapAnim_RegisterClips(WP_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/melee.cfg");
  TestHeld(WP_THROWING_KNIFE);TestHeld(WP_SEMTEX);TestSlash();TestGameplay();
- TestLadderView(); TestLadderViewEdges(); TestLadderPlainGun(); TestSelectorModel();
+ TestLadderView(); TestLadderViewEdges(); TestLadderPlainGun(); TestStaticCarry(); TestSelectorModel();
  printf("PASS: %i equipment/slash pose, tag, hit/release/cancel, ladder view, fitted mode model and gameplay-immutability checks\n",checks);
  return 0;
 }

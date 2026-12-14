@@ -16,7 +16,9 @@ including `_perkfunctions.gsc:514–678` and `iw4x.exe` 0x5E49B0 and 0x5DD870.
 Peace keeps its two inventory slots and saved class format. The bag replaces
 the secondary at grant time. MW2 writes it in the class editor
 (`ui_mp/popup_cac_perk1.menu:1567–1572`). Peace uses its own placeholder
-bag, existing class picker, and use bar. Its holstered state represents
+bag, existing class picker, and use bar. The static model rises and lowers
+on the draw and drop clocks. It has no authored hand or sprint clips.
+Its holstered state represents
 weapon zero with the slot weapon retained for the picture. The server
 owns the wait and sends a progress fraction to followers and replay.
 The three-second Pro variant and MW2's bag sounds are outside this implementation.

@@ -312,8 +312,10 @@ static void UI_ClassSelectEvent( void *ptr, int event ) {
 	}
 	if ( event != QM_ACTIVATED ) return;
 	if ( item->id == CLASS_BACK ) {
-		if (classSelect.deadweightTicket)
+		if (classSelect.deadweightTicket) {
 			trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i back\n", classSelect.deadweightTicket));
+			return;
+		}
 		UI_PopMenu();
 		return;
 	}
@@ -329,7 +331,7 @@ static void UI_ClassSelectEvent( void *ptr, int event ) {
 			trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i %i\n", classSelect.deadweightTicket, item->id));
 		else
 			trap_Cmd_ExecuteText(EXEC_APPEND, va("dwselect %i \"%s\"\n", classSelect.deadweightTicket, text));
-		UI_ForceMenuOff();
+		// Only dwclose ends the live picker. A rejected request can be retried.
 		return;
 	}
 	trap_Cvar_Set("peace_loadout", text);

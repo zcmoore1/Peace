@@ -510,6 +510,17 @@ static void TestDisableGate(void) {
  CHECK(ps->weaponShotCount==1 && ps->ammo[WP_G19]==rounds-1);
  Step(0);
  CHECK(ps->weaponstate==WEAPON_LADDER && !ps->weaponShotCount);
+
+ /* An alternate raise leaves its kind on the gun. A new holster to
+  * empty hands uses the same ordinary clock for Pmove and the view. */
+ Start(WP_M16);
+ DW_Alt(); Step(0); WaitReady(WP_MASTERKEY);
+ CHECK(ps->weaponDraw==WDRAW_ALT);
+ ps->weapFlags|=PWF_DISABLE_WEAPONS;
+ Receive();
+ RunCommand(0);
+ CHECK(ps->weaponstate==WEAPON_DROPPING && ps->weaponTime==BG_WeaponDropTime(WP_MASTERKEY));
+ CHECK(ps->weaponDraw==WDRAW_NORMAL && BG_HolsterTime(ps)==ps->weaponTime);
 }
 
 static void TestRepeat(void) {
@@ -535,6 +546,7 @@ static void TestRepeat(void) {
 static void TestGrantRecords(void) {
  playerState_t copy;
  bg_class_t kit=Destination(qtrue);
+ int slot,old[SLOT_COUNT];
  memset(&copy,0,sizeof(copy));
  copy.weaponShotCount=BG_SHOT_COUNT_MAX;
  copy.grenadeTimeLeft=-1;
@@ -543,7 +555,16 @@ static void TestGrantRecords(void) {
  CHECK(copy.weaponShotCount==BG_SHOT_COUNT_MAX && copy.grenadeTimeLeft==-1);
  CHECK((copy.pm_flags&(PMF_PENDING_MAG|PMF_ADS))==(PMF_PENDING_MAG|PMF_ADS));
  copy.weapFlags=PWF_SELECTOR_HELD|PWF_PENDING_PULL|PWF_SPRINT_RELEASE;
+ copy.slotFlags[SLOT_PRIMARY]|=BG_GUN_GENERATION;
+ for(slot=0;slot<SLOT_COUNT;slot++) {
+  copy.slotFlags[slot]|=BG_GUN_UNCHAMBERED;
+  old[slot]=BG_WeaponCommand(&copy,slot,qfalse);
+ }
  BG_ChangeClass(&copy,&kit);
+ for(slot=0;slot<SLOT_COUNT;slot++) {
+  CHECK(!BG_SlotCommandCurrent(&copy,old[slot]));
+  CHECK(!(copy.slotFlags[slot]&BG_GUN_UNCHAMBERED));
+ }
  CHECK(copy.weaponShotCount==BG_SHOT_COUNT_MAX && copy.grenadeTimeLeft==-1);
  CHECK((copy.pm_flags&(PMF_PENDING_MAG|PMF_ADS))==(PMF_PENDING_MAG|PMF_ADS));
  CHECK(copy.weapFlags==(PWF_SELECTOR_HELD|PWF_PENDING_PULL|PWF_SPRINT_RELEASE));

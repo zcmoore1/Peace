@@ -16,7 +16,8 @@
  * Protocol 95 is a reload that took its gun's action delay (PWF_RELOAD_TOOK_DELAY, the sixth
  * weapFlags bit: MW2 nets the delay itself, weapState[0].weaponDelay, netfield 0x7422F0), and
  * the reload clock an owed reload's delayed action paid on (reloadSettleClock, 16 bits), from
- * which MW2 re-arms that delay for the first round. */
+ * which MW2 re-arms that delay for the first round.
+ * Protocol 96 adds four independent disable flags above those six bits. */
 #include "../../code/qcommon/q_shared.h"
 #include "../../code/qcommon/qcommon.h"
 #include "../../code/game/bg_public.h"
@@ -234,7 +235,7 @@ int main(void) {
   * of 4) and the rest of the field, each from every other and alone in a delta; and the three
   * low weapFlags bits used by the trigger and reload. */
  /* Above them the selector's held bit (PWF_SELECTOR_HELD, protocol 93), a burst gun's pending
-  * trigger pull (PWF_PENDING_PULL, protocol 94) and, the top one, a reload that took its gun's
+  * trigger pull (PWF_PENDING_PULL, protocol 94) and a reload that took its gun's
   * action delay (PWF_RELOAD_TOOK_DELAY, protocol 95): all six bits, every combination from
   * every other. */
  CHECK(BG_SHOT_COUNT_MAX==4 && PWF_RELOAD_INTERRUPT==4 && PWF_SPRINT_RELEASE==2 && PWF_USE_RELOAD==1);
@@ -248,8 +249,7 @@ int main(void) {
   CHECK(decoded.weaponShotCount==(j&7) && decoded.weapFlags==j && decoded.weaponAction==to.weaponAction);
   CHECK(!memcmp(&decoded,&to,sizeof(to)));
  }
- /* six bits and no more: the reload's taken delay alone in a delta arrives, as the pending
-  * pull and the selector's held bit do beside it, and a seventh bit does not */
+ /* Isolated changes in the original flags and the four new disables. */
  memset(&from,0,sizeof(from)); to=from; to.weapFlags=PWF_RELOAD_TOOK_DELAY;
  MSG_Init(&msg,data,sizeof(data)); MSG_WriteDeltaPlayerstate(&msg,&from,&to);
  MSG_BeginReading(&msg); MSG_ReadDeltaPlayerstate(&msg,&from,&decoded);
@@ -262,7 +262,15 @@ int main(void) {
  MSG_Init(&msg,data,sizeof(data)); MSG_WriteDeltaPlayerstate(&msg,&from,&to);
  MSG_BeginReading(&msg); MSG_ReadDeltaPlayerstate(&msg,&from,&decoded);
  CHECK(decoded.weapFlags==PWF_SELECTOR_HELD);
- to.weapFlags=PWF_RELOAD_TOOK_DELAY<<1;
+ CHECK(PS_WEAPFLAGS_BITS==10 && PWF_DISABLE_WEAPONS==64 && PWF_DISABLE_WEAPON_SWITCH==128 &&
+       PWF_DISABLE_OFFHANDS==256 && PWF_DISABLE_USABILITY==512);
+ for(i=PWF_DISABLE_WEAPONS;i<=PWF_DISABLE_USABILITY;i<<=1) {
+  to.weapFlags=i;
+  decoded=RoundTrip(&from,&to);
+  CHECK(decoded.weapFlags==i);
+ }
+ /* A bit above the ten-bit field does not travel. */
+ to.weapFlags=1<<PS_WEAPFLAGS_BITS;
  MSG_Init(&msg,data,sizeof(data)); MSG_WriteDeltaPlayerstate(&msg,&from,&to);
  MSG_BeginReading(&msg); MSG_ReadDeltaPlayerstate(&msg,&from,&decoded);
  CHECK(decoded.weapFlags==0);

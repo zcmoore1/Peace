@@ -6075,8 +6075,9 @@ static qboolean PM_LadderWeapon( void ) {
 	if ( pm->ps->weaponstate == WEAPON_DROPPING ) return qtrue;
 	if ( pml.recoveryEnds || pml.burstPending || !PM_WeaponChangeOpen() ) return qfalse;
 	if ( attached ) pm->ps->stats[STAT_LADDER] |= LADDER_HOLSTER;
+	else if ( pm->ps->weaponDraw == WDRAW_ALT ) pm->ps->weaponDraw = WDRAW_NORMAL;
+	pm->ps->weaponTime = BG_HolsterTime( pm->ps );
 	pm->ps->weaponstate = WEAPON_DROPPING;
-	pm->ps->weaponTime = attached ? BG_LADDER_DROP_TIME : BG_WeaponDropTime( pm->ps->weapon );
 	pm->ps->pm_flags &= ~PMF_ADS;
 	PM_StartTorsoAnim( TORSO_DROP );
 	return qtrue;

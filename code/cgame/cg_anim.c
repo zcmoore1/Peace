@@ -72,6 +72,7 @@ typedef struct {
 typedef struct {
 	weapAnimClip_t clips[WANIM_COUNT];
 	qboolean tracks;        // every clip's rotations are a continuous track (the config's "tracks" line)
+	qboolean staticView;    // a carried model with no draw or drop clips
 } weapAnimDef_t;
 
 typedef struct {
@@ -188,7 +189,12 @@ static int CG_WeapAnim_DrawClip(const weapAnimDef_t *def, const playerState_t *p
 // Called once on cgame init.
 // ---------------------------------------------------------------------------
 void CG_WeapAnim_Init( void ) {
+	const gitem_t *item;
 	Com_Memset( bg_weapAnimDefs, 0, sizeof(bg_weapAnimDefs) );
+	for ( item = bg_itemlist + 1; item->classname; item++ ) {
+		if ( item->giType == IT_WEAPON && item->viewOffset )
+			bg_weapAnimDefs[item->giTag].staticView = qtrue;
+	}
 	CG_WeapAnim_Reset();
 	bg_weapAnimDefsLoaded = qtrue;
 }
@@ -592,6 +598,8 @@ static void CG_WeapAnim_UpdateLayers( const weapAnimDef_t *def, playerState_t *p
 	// Its authored loop flag decides whether to loop or hold the final frame.
 	qboolean swapping    = ( ps->weaponstate == WEAPON_RAISING ||
 	                         ps->weaponstate == WEAPON_DROPPING );
+	qboolean lowering = ps->weaponstate == WEAPON_DROPPING &&
+		( def->staticView || ( ps->stats[STAT_LADDER] & LADDER_HOLSTER ) );
 	CG_WeapAnim_UpdateRetention(def, ps, msec);
 	// Only a posture still on screen can supply a reversal point. Inactive
 	// layers retain their clip clocks, but those clocks are not a visible pose.
@@ -854,8 +862,15 @@ static void CG_WeapAnim_UpdateLayers( const weapAnimDef_t *def, playerState_t *p
 	// (CG_WeapAnim_BeginHolster): a ladder grabbed again while a cancelled
 	// holster is still in its forced idle takes the gun down from where it is,
 	// over the new holster's time, never from the top.
-	if ( ( ps->stats[STAT_LADDER] & LADDER_HOLSTER ) && ps->weaponstate == WEAPON_DROPPING ) {
-		float fraction = CG_WeapAnim_HoldsDrop() ? 0.0f : 1.0f - (float)ps->weaponTime / BG_LADDER_DROP_TIME;
+	// A static carried model uses the same lowering for ordinary swaps.
+	// A drop interrupting its draw starts from the height already on screen.
+	if ( def->staticView && ps->weaponstate == WEAPON_RAISING ) {
+		int duration = BG_WeaponDrawTime( ps );
+		cg_ladderLower = cg_ladderLowerFrom = duration > 0 ? (float)ps->weaponTime / duration : 0.0f;
+	} else if ( lowering ) {
+		int duration = BG_HolsterTime( ps );
+		float fraction = duration > 0 ? 1.0f - (float)ps->weaponTime / duration : 1.0f;
+		if ( CG_WeapAnim_HoldsDrop() ) fraction = 0.0f;
 		if ( fraction < 0.0f ) fraction = 0.0f;
 		if ( fraction > 1.0f ) fraction = 1.0f;
 		if ( !cg_ladderHolster ) cg_ladderLowerStart = cg_ladderLower;
@@ -877,7 +892,7 @@ static void CG_WeapAnim_UpdateLayers( const weapAnimDef_t *def, playerState_t *p
 		}
 		if ( cg_ladderLower < 0.0f ) cg_ladderLower = cg_ladderLowerFrom = 0.0f;
 	}
-	cg_ladderHolster = ( ps->stats[STAT_LADDER] & LADDER_HOLSTER ) && ps->weaponstate == WEAPON_DROPPING;
+	cg_ladderHolster = lowering;
 	cg_ladderStowed = CG_WeapAnim_LadderStowed( ps );
 }
 

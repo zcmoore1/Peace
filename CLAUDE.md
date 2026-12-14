@@ -118,7 +118,9 @@ USP's clips (`viewmodel_uspmgs_*`, the ones multiplayer's `usp_tactical_mp`
 names) and single-player's SPAS clips (`viewmodel_spas12_*`). Multiplayer's
 SPAS clips (`viewmodel_spas12_HB_*`) are in the signed zones (`IWff0100`),
 which the dump tool reads since that first run (`dev/tests/mw2_zone_test.py`
-holds the layout); they wait for the owner's next run. The report is the
+holds the layout); they wait for the owner's next run, which also asks for
+the Intervention's clips (`viewmodel_cheytac*`: the M300's draw waits for
+its pullout). The report is the
 game's data and this repository is public: read it in a session, never
 commit it.
 
@@ -1407,6 +1409,61 @@ commit it.
   MW2's (0.02, 0.005) with no aim blend) and holds it in the air, so a sprint switching in the air moves
   the camera, as in MW2. Picture only: the muzzle, aim and the gun's own bob
   are unchanged.
+- **The gun's movement by stance is MW2's, and the gflip emerges (owner's
+  rule: do what MW2 does).** MW2 moves and turns the first-person gun toward
+  a target set by the stance, the speed and the strafe, and keeps where it
+  has got to from frame to frame (its `CG_AddViewWeapon`, 0x4ab140: the state
+  built at 0x59c560, moved by 0x57c6b0 with 0x57c2b0, 0x57c3e0 and 0x57c580,
+  read out by 0x57d020 and 0x57d120, placed at 0x59ca90 and 0x59c9b0).
+  `BG_WeaponMovement` is that frame and `bg_weaponMove` its data, the weapon
+  file's standMove, standRot, strafeMove, strafeRot, duckedOfs, duckedMove,
+  duckedRot, proneOfs, proneMove, proneRot, the three MoveMinSpeed fields,
+  posMoveRate, posProneMoveRate, posRotRate, posProneRotRate and adsAimPitch,
+  keyed by weapon for the guns the view kick's table names and the G19 (the
+  tactical USP's). The stance is the one pmove's flags say (MW2 reads its
+  eFlags' prone and crouch bits, which its stance code writes in the same
+  instructions as the flags, 0x571037-0x571102 and 0x570BA0). Lying down or
+  crouched the target has the stance's offset; moving (the view's speed and
+  the player's both over the stance's minimum, off a ladder, not in MW2's
+  RELOADING state) it has the stance's move and turn times the speed over
+  the player's speed, at most 1, and the strafe's times the share of the
+  speed that is sideways; turns are scaled by how far from aimed the gun is.
+  Each frame the kept place closes posMoveRate times the frame's seconds of
+  what is left and the kept turn posRotRate, lying down posProneMoveRate and
+  posProneRotRate (25 and 30 against 6 and 6 in every file read). It is drawn
+  times 1 - 2 * the aim fraction, nothing from half aimed on, the place along
+  the view's forward, left and up and the turn put before the gun's own axis
+  (`CG_ApplyWeaponMovement`); the stance and the speed are the predicted
+  player's, the row the drawn gun's (`BG_ViewmodelWeapon`: the gun under the
+  knife, none for equipment); it runs on while the gun is not drawn and
+  starts from nothing when the viewed player or their life changes (MW2's
+  0x4730C1-0x47310E, `CG_ViewedPlayerChanged`). cgame only: pmove, the
+  server and prediction never see it. So a crawl tucks every gun away (the
+  M300 37 units down and 33 degrees round at a crawl's 15% of the speed), a
+  strafe leans it, a crouch shifts it, and going prone on the move throws it
+  wide: MW2's prone move and turn are huge (the Intervention's 250 down and
+  220 and -200 degrees at full speed), and the speed is still most of a run
+  when the eye's target turns to prone. The owner's gflip is that and one
+  thing more: sprint out of prone as the next gun starts to come up, and the
+  sprint stands the player up on its first command (`PM_StanceForceStand`),
+  so the gun, still wide, comes home at the standing rates, four and five
+  times slower, turning back as it rises (on the test's timing 80 to 125
+  degrees round and 75 to 90 units down on the sprint's command, about half
+  of it left a tenth of a second on, home in some 0.7s). Standing still through the same buttons nothing
+  turns: the move made lying down is what throws it. Never add a prone,
+  sprint, raise or flip test to any of it, a rate of your own, or a weapon
+  id; a gun with no MW2 twin has no row and is moved toward nothing. Still
+  Peace's: the gun's own bob and idle drift (Quake 3's; MW2's other terms at
+  0x57c800, 0x57cd10 and 0x57ceb0 are not read), the equipment and knife
+  views, which are not moved, no night vision cases, and the M300's draw, a
+  placeholder that keeps the rifle under the view for most of its first two
+  thirds, by when the gun is home: on the M300 the flip is all but unseen
+  until the Intervention's pullout (`viewmodel_cheytac_pullout`, which the
+  dump tool now asks for) has been read; the SPAS, whose pullout is on
+  screen from a quarter of the way, shows it. `dev/tests/weapon_move_test.c`
+  (run-loadouts) holds the arithmetic to MW2's written out apart from the
+  code and presses the gflip's buttons through the real Pmove;
+  `dev/MW2_VIEWMODEL_ANIM.md`, "The gun's movement by stance", has the trace.
 - **The FOV is MW2's.** `cg_fov` (default 65, held to 65-80 by `CG_ClampFov`)
   is horizontal at 4:3, widened for the view (Hor+): `CG_ProjectFov` fixes the
   height by tan(fovY/2) = 0.75 tan(fov/2) and lets the width follow the aspect.
@@ -2616,6 +2673,35 @@ It also checks that an entity or pose running past the VM's memory is refused
 with ERR_DROP (`VM_ExplicitArgBlock`) before the renderer sees it.
 Loadouts UI and class definitions are documented in `dev/LOADOUTS.md`.
 
+`run-loadouts` also builds `weapon_move_test.c` (`.sh` and `.cmd`): MW2's
+weapon movement. Every gun's row and a gun with none against MW2's arithmetic
+written out apart from the code, in each stance, from rest to a sprint's
+speed, ahead, back and to either side, from the hip to fully aimed, on and
+off a ladder, in and out of a reload, at frames from 1 to 66ms
+(`TestArithmetic`), and against rows no gun has, so that every field, the
+minimum speeds included, is told from every other (`TestEveryField`); MW2's
+RELOADING against a segmented reload's start and end, the gun under the
+knife and equipment's none (`TestStates`); what is drawn of it by the aim
+(`TestOffsets`); a steady crawl and its stop (`TestCrawl`); and the gflip,
+only buttons pressed through the real Pmove at 8, 16 and 33ms
+(`TestProneSprint`): running, the swap to the M300 from the SPAS and from
+the machinegun, the stance timed to be lying down just before the M300's
+raise, the sprint pressed as it begins. The gun is thrown more than a
+quarter of its prone turn round lying down, the sprint's command stands the
+player up with `EV_STANCE_FORCE_STAND` and leaves the raise running, every
+frame after is the standing rate's (more than twice what the prone rate
+would leave a tenth of a second on), the raise runs its whole time and the
+sprint takes the gun the command after; standing still, nothing turns.
+`WEAPON_MOVE_FLIP=1` prints what it measured. `equipment_view_test.c`'s
+`TestWeaponMovement` draws it through the real `CG_AddViewWeapon`, for a
+view model and for a gun with none: the place along the view's axes and the
+turn before the gun's own axis, by the aim; a frame moving it from the
+predicted player's stance and the drawn gun's row, a frame of no time moving
+nothing, and the gun hidden on a ladder moved all the same;
+`event_ring_test.c` that another viewed player or a new life starts it from
+nothing and an ordinary snapshot does not. Every rule in the three was
+mutation-checked.
+
 `run-loadouts` also builds `move_order_test.c`: MW2's order, the sprint and
 the aim decided before the stance and the move (PmoveSingle 0x574A20,
 0x574A26), through the real `Pmove` at 8, 16 and 33ms commands, every speed
@@ -3197,7 +3283,12 @@ source tables and fill editable structs at runtime, as in `bg_loadout.c`.
   in at 1799 (MW2's `segmentedReload` 0: the trigger never stops it, and an
   owed bolt settles 600 into it), sprint 300/699/300 and aim 400/600. Its
   magazine-out cue, one reload length (MW2's empty reload is 3867), the
-  reserve and the hip spread are Peace's. Run
+  reserve and the hip spread are Peace's. So is its draw, a placeholder: the
+  rifle eases up from 20 units under its hold and is under the view for most
+  of the first two thirds of the raise, where MW2's pullouts show the gun
+  within their first third. The gflip is therefore all but unseen on it ("The
+  gun's movement by stance is MW2's") until the draw is authored on the
+  Intervention's pullout, which the dump tool now asks for. Run
   `python3 dev/tools/build_m40a3.py` after changes; it generates the IQM, MD3,
   clip/sight configs and `bg_m40a3_data.h`. `--check` is deterministic/read-only.
   Keep every IQM/MD3 surface below 1000 vertices for GL1. Run
@@ -3284,7 +3375,8 @@ crashes on spawn: `CG_RegisterWeapon` calls `CG_Error`, and `BG_FindItemForWeapo
 calls `Com_Error`. This has already caused one map-load crash. Also check every
 `MAX_WEAPONS` table in `bg_pmove.c` — they are positional. A gun that models
 an MW2 gun also gets that gun's row in `bg_viewKick` (keyed, not positional;
-see `dev/VIEW_KICK.md`), and equipment gets its zero row.
+see `dev/VIEW_KICK.md`) and in `bg_weaponMove` (its stance movement, from the
+same weapon file), and equipment gets its zero kick row.
 
 Semtex, the throwing knife and the Tactical Insertion (`BG_OffhandCancelable`): pre-release Y cancels to the same gun using its melee-return raise.
 The frag and flash wait in hand the same way but take no cancel.

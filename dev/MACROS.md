@@ -180,6 +180,26 @@ the `vstr` form:
 - Letting the key go runs the line's `-` commands, but they queue behind the
   line's wait, so they change nothing while it waits.
 
+## The gflip has no public line here
+
+The gflip (go prone on the move during a swap, sprint out of it as the next
+gun starts to come up: `CLAUDE.md`, "The gun's movement by stance is MW2's")
+is pressed by hand, and no public bind for it is in the configs read. A line
+of your own for it has one catch. The sprint stands the player up, and the
+client's own stance is then put back to standing by cgame through the hidden
+console command `_peaceSetStance` (`dev/STANCE.md`). That command is console
+text: while a line with a `wait` still to run is in the command buffer it
+waits behind the rest of the line, the client goes on sending prone, and the
+sprint ends on its second command. By hand there is no line in the buffer
+and it arrives before the next command. In a line, put the stance back
+yourself beside the sprint, as the run that was looked at did:
+
+    +forward;wait 30;weapnext;wait 112;toggleprone;wait 34;+sprint;toggleprone;wait 120;-sprint;-forward
+
+(the M300 in hand and the SPAS behind it, at 57 frames a second: the stance
+asked for 16 frames before the SPAS's raise begins, which has the player
+lying down three frames before it, and the sprint a frame into the raise).
+
 ## Not decoded
 
 Left out of the tests because MW2's code as read does not give their numbers.

@@ -31,7 +31,8 @@ file names and game data only: no path and nothing about your machine.
                               the rest of the SPAS (its aim clips, its
                               models), the view hands, the tactical USP's
                               clips (viewmodel_uspmgs*) and its gun
-                              (viewmodel_metal_gear*), and the plain USP.
+                              (viewmodel_metal_gear*), the plain USP, and the
+                              Intervention (viewmodel_cheytac*).
                               The first is the one looked for in every zone
                               until it is found.
 
@@ -63,7 +64,7 @@ animations".
 param(
 	[string]$Game = "",
 	[string[]]$Names = @("viewmodel_spas12_hb*", "viewmodel_spas12*", "viewmodel_base_viewhands*",
-		"viewmodel_uspmgs*", "viewmodel_metal_gear*", "viewmodel_usp*"),
+		"viewmodel_uspmgs*", "viewmodel_metal_gear*", "viewmodel_usp*", "viewmodel_cheytac*"),
 	[string]$Out = ""
 )
 $ErrorActionPreference = "Stop"

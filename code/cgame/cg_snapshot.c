@@ -70,14 +70,16 @@ MW2's (0x472ff0), which its snapshot transition calls when the viewed player
 or their life changes (4507cd-450811): the HUD's equipped offhand is taken
 from the playerstate (MW2's offHandIndex at 473078), so a killer's or a
 followed player's last press never stays on the viewer's own HUD, and the
-view kick is dropped. Peace's playerstate names an offhand only while one is
-out.
+view kick is dropped, and the weapon's movement starts from nothing
+(0x4730C1-0x47310E zero what the gun had been moved and turned by). Peace's
+playerstate names an offhand only while one is out.
 ==================
 */
 static void CG_ViewedPlayerChanged( const playerState_t *ps ) {
 	cg.equippedOffhand = BG_OffhandOut( ps ) ? BG_QuickActionWeapon( ps, ps->weaponAction ) : WP_NONE;
 	VectorClear( cg.kickAngles );
 	VectorClear( cg.kickAVel );
+	memset( &cg.weaponMove, 0, sizeof( cg.weaponMove ) );
 }
 
 /*

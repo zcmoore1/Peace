@@ -646,6 +646,76 @@ static void TestSelectorModel(void) {
  }
  memset(&cg.predictedPlayerState,0,sizeof(cg.predictedPlayerState));
 }
+/* MW2's weapon movement in the real CG_AddViewWeapon (MW2's 0x4ab140). What
+ * the gun has been moved and turned by is drawn along the view's axes, the
+ * turn put before the gun's own axis (0x59ca90, 0x59c9b0): all of it at the
+ * hip, none from half aimed on. Each frame moves it a frame, from the
+ * predicted player's stance and speed and the drawn gun's row; a frame of no
+ * time moves nothing (a second eye), and it runs on while the gun is not
+ * drawn. For a view model and for a gun with none. The arithmetic itself is
+ * weapon_move_test.c's. */
+static void MoveDraw(int msec) { cg.time+=msec; cg.frametime=msec; draws=0; CG_AddViewWeapon(&viewPs); }
+static void TestWeaponMovement(void) {
+ static const float aims[]={ 0, 0.25f, 0.5f, 1 };
+ vec3_t base[3], want[3], turn[3], ang, off, origin, home;
+ bg_weaponMove_t kept, e;
+ playerState_t *mover=&cg.predictedPlayerState;
+ int way, a, i, k;
+ for(way=0;way<2;way++) {
+  memset(cg_weapons,0,sizeof(cg_weapons));
+  if(!way) {
+   cg_weapons[WP_SHOTGUN].registered=qtrue; cg_weapons[WP_SHOTGUN].viewModel=VIEW_GUN;
+   CG_WeapAnim_RegisterClips(WP_SHOTGUN,VIEW_GUN,"assets/baseq3/models/weapons2/spas12/view.cfg");
+   viewGun=WP_SHOTGUN; viewHandle=VIEW_GUN;
+  } else {
+   cg_weapons[WP_MACHINEGUN].registered=qtrue; cg_weapons[WP_MACHINEGUN].weaponModel=VIEW_WORLD_GUN;
+   cg_weapons[WP_MACHINEGUN].handsModel=VIEW_HANDS;
+   viewGun=WP_MACHINEGUN; viewHandle=VIEW_WORLD_GUN;
+  }
+  cg_drawGun.integer=1; VectorClear(cg.refdef.vieworg); AxisClear(cg.refdef.viewaxis);
+  memset(mover,0,sizeof(*mover)); cg.xyspeed=0; cg.adsFrac=0; memset(&cg.weaponMove,0,sizeof(cg.weaponMove));
+  ViewBegin(); CHECK(ViewStep()==0);
+  /* at rest, nothing kept: where the gun is carried */
+  MoveDraw(0); CHECK(draws==1 && rendered[0].hModel==viewHandle);
+  AxisCopy(rendered[0].axis,base); VectorCopy(rendered[0].origin,home);
+  /* a kept movement, drawn */
+  VectorSet(cg.weaponMove.ang,4,100,-90); VectorSet(cg.weaponMove.org,-20,2,-100); kept=cg.weaponMove;
+  for(a=0;a<ARRAY_LEN(aims);a++) {
+   cg.adsFrac=aims[a]; MoveDraw(0);
+   CHECK(draws==1 && !memcmp(&kept,&cg.weaponMove,sizeof(kept)));
+   BG_WeaponMoveOffsets(&kept,aims[a],ang,off);
+   VectorCopy(home,origin);
+   for(i=0;i<3;i++) VectorMA(origin,off[i],cg.refdef.viewaxis[i],origin);
+   AnglesToAxis(ang,turn); MatrixMultiply(turn,base,want);
+   for(i=0;i<3;i++) {
+    CHECK(fabs(rendered[0].origin[i]-origin[i])<.001f);
+    for(k=0;k<3;k++) CHECK(fabs(rendered[0].axis[i][k]-want[i][k])<.0001f);
+   }
+   /* at the hip the gun is far below and turned more than a quarter turn; half aimed it is where it is carried */
+   if(!a) CHECK(rendered[0].origin[2]<home[2]-90 && DotProduct(rendered[0].axis[0],base[0])<0);
+   if(aims[a]>=0.5f) CHECK(VectorCompare(rendered[0].origin,home) && DotProduct(rendered[0].axis[0],base[0])>.9999f);
+  }
+  cg.adsFrac=0;
+  /* A frame moves it: lying down and moving is the predicted player's, the
+   * row the drawn gun's (the predicted state names another gun here). */
+  memset(&cg.weaponMove,0,sizeof(cg.weaponMove));
+  mover->pm_flags=PMF_PRONE; mover->speed=BG_PLAYER_SPEED; mover->velocity[0]=0.5f*BG_PLAYER_SPEED; mover->weapon=WP_RAILGUN;
+  cg.xyspeed=0.5f*BG_PLAYER_SPEED;
+  memset(&e,0,sizeof(e)); BG_WeaponMovement(&e,mover,&viewPs,cg.xyspeed,0,0.008f);
+  CHECK(BG_WeaponMoveDef(viewGun)->weapon==viewGun && fabs(e.ang[YAW])>1 && e.org[2]<-1);
+  MoveDraw(8); CHECK(draws==1 && !memcmp(&e,&cg.weaponMove,sizeof(e)));
+  MoveDraw(0); CHECK(draws==1 && !memcmp(&e,&cg.weaponMove,sizeof(e)));
+  /* the picture's own stance is not read */
+  viewPs.pm_flags|=PMF_DUCKED; BG_WeaponMovement(&e,mover,&viewPs,cg.xyspeed,0,0.008f); MoveDraw(8);
+  CHECK(!memcmp(&e,&cg.weaponMove,sizeof(e))); viewPs.pm_flags&=~PMF_DUCKED;
+  /* not drawn on a ladder, and moved all the same (a ladder has no move of its own: it comes home) */
+  viewPs.weaponstate=WEAPON_LADDER; mover->stats[STAT_LADDER]=LADDER_ATTACHED;
+  BG_WeaponMovement(&e,mover,&viewPs,cg.xyspeed,0,0.008f); MoveDraw(8);
+  CHECK(draws==0 && !memcmp(&e,&cg.weaponMove,sizeof(e)));
+  memset(mover,0,sizeof(*mover)); cg.xyspeed=0; memset(&cg.weaponMove,0,sizeof(cg.weaponMove));
+ }
+}
+
 int main(void) {
  FILE *file=fopen("assets/baseq3/models/weapons2/throwingknife/knife_hand.md3","rb");
  char name[64];int offset,i;
@@ -660,7 +730,7 @@ int main(void) {
  CG_WeapAnim_RegisterClips(WP_THROWING_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/throw.cfg");
  CG_WeapAnim_RegisterClips(WP_KNIFE,2,"assets/baseq3/models/weapons2/throwingknife/melee.cfg");
  TestHeld(WP_THROWING_KNIFE);TestHeld(WP_SEMTEX);TestSlash();TestCharge();TestGameplay();
- TestLadderView(); TestLadderViewEdges(); TestLadderPlainGun(); TestSelectorModel();
- printf("PASS: %i equipment/slash and lunge pose, tag, hit/release/cancel, ladder view, fitted mode model and gameplay-immutability checks\n",checks);
+ TestLadderView(); TestLadderViewEdges(); TestLadderPlainGun(); TestSelectorModel(); TestWeaponMovement();
+ printf("PASS: %i equipment/slash and lunge pose, tag, hit/release/cancel, ladder view, fitted mode model, weapon movement and gameplay-immutability checks\n",checks);
  return 0;
 }

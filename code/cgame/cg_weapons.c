@@ -1033,6 +1033,44 @@ static int CG_MapTorsoToWeaponFrame( clientInfo_t *ci, int frame ) {
 
 /*
 ==============
+MW2's weapon movement
+
+MW2's CG_AddViewWeapon (0x4ab140) each frame: the kept movement is taken from
+the client's view state (0x59c560: the predicted player, the view's
+horizontal speed, the frame's milliseconds times 0.001), moved a frame
+(0x4ec440 -> 0x57c6b0: BG_WeaponMovement), read out (0x57d020, 0x57d120:
+BG_WeaponMoveOffsets), placed (0x59ca90, 0x59c9b0) and kept again
+(0x59c6d0). The stance and the move are the predicted player's; the gun is
+the one the picture draws. It runs on while the gun is not drawn (on a
+ladder, behind equipment), and a respawn or another viewed player starts it
+from nothing (MW2 zeroes it with the rest of the view, 0x4730C1-0x47310E).
+Nothing here knows a trick: a gun thrown wide by a move made lying down,
+then seen coming home slowly because the player stood up, is these rates.
+==============
+*/
+static void CG_UpdateWeaponMovement( const playerState_t *gun ) {
+	BG_WeaponMovement( &cg.weaponMove, &cg.predictedPlayerState, gun, cg.xyspeed, cg.adsFrac,
+		cg.frametime * 0.001f );
+}
+
+// The place is along the view's axes; the turn is put before the gun's own
+// axis, which is the view's with Peace's sway on it (MW2's 0x59c9b0 turns the
+// weapon's angles into an axis of their own and multiplies the view's by it).
+static void CG_ApplyWeaponMovement( vec3_t origin, vec3_t axis[3] ) {
+	vec3_t angles, offset, turn[3], base[3];
+	int i;
+
+	BG_WeaponMoveOffsets( &cg.weaponMove, cg.adsFrac, angles, offset );
+	for ( i = 0; i < 3; i++ ) {
+		VectorMA( origin, offset[i], cg.refdef.viewaxis[i], origin );
+	}
+	AnglesToAxis( angles, turn );
+	AxisCopy( axis, base );
+	MatrixMultiply( turn, base, axis );
+}
+
+/*
+==============
 CG_CalculateWeaponPosition
 ==============
 */
@@ -1556,6 +1594,7 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	if ( ps->pm_type == PM_INTERMISSION ) {
 		return;
 	}
+	CG_UpdateWeaponMovement( ps );
 	// No climbing-hand asset yet. Occupied hands hide the gun, never change
 	// gameplay state or decide whether a reload is real. A holster that has
 	// run its time and hangs under the held trigger's lock is the same
@@ -1640,6 +1679,7 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		}
 		hand.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT;
 		AnglesToAxis( angles, hand.axis );
+		CG_ApplyWeaponMovement( hand.origin, hand.axis );
 		CG_WeapAnim_Apply( ps, &hand, cg.frametime );
 		// The ladder holster's own lowering: down over the holster's time, and
 		// eased back when pmove gives the gun back (CG_WeapAnim_LadderLower).
@@ -1715,6 +1755,7 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	}
 
 	AnglesToAxis( angles, hand.axis );
+	CG_ApplyWeaponMovement( hand.origin, hand.axis );
 
 	// Blend-tree path: evaluate the animation state machine and set re.pose.
 	// Falls back to the legacy torso-mapped frame path if no IQM clips are

@@ -344,6 +344,119 @@ be continuous and that nothing aligns one animation to another.
   read is single-player's set; multiplayer's `viewmodel_spas12_HB_*` is in
   the signed zones ("What is still unread").
 
+## The gun's movement by stance
+
+Besides its animations MW2 moves the whole first-person gun by code: toward a
+place and a turn set by the stance, the speed and the strafe, from numbers in
+the weapon file. Peace ports it (`BG_WeaponMovement`, `bg_weaponMove`,
+`CG_ApplyWeaponMovement`). The owner's gflip comes out of it.
+
+**The code.** `CG_AddViewWeapon` (0x4ab140) each frame builds a state on the
+stack (0x59c560: the predicted playerState, `cg.xyspeed`, the frame's
+milliseconds times 0.001, and what the gun had been moved by, kept in the
+view's state at +0x3328 for the place and +0x3334 for the turn), calls
+0x4ec440, places the gun (0x59ca90) and keeps the state again (0x59c6d0).
+0x4ec440 runs the movement (0x57c6b0), three more terms that are not read
+here (0x57c800, 0x57cd10, 0x57ceb0) and the two read-outs (0x57d020 angles,
+0x57d120 place).
+
+0x57c6b0, with `ps` the playerState and `def` the view model weapon's def
+(0x4be4d0, 0x42f690):
+
+```
+prone  = ps->eFlags & 8;  crouch = ps->eFlags & 4            // 0x57c6cb-0x57c6f9
+min    = prone ? def->proneMoveMinSpeed : crouch ? def->duckedMoveMinSpeed : def->standMoveMinSpeed
+moving = xyspeed > min && (float)ps->speed > min             // 0x57c71f-0x57c73d
+if (prone || crouch)                                          // 0x57c2b0
+    place += crouch ? def->duckedOfs : def->proneOfs          // the crouch is read first, 0x57c34d
+    turn.pitch += def->adsAimPitch * ps->fWeaponPosFrac       // for a weapon that aims, 0x57c3b1-0x57c3d1
+if (moving && !(ps->pm_flags & PMF_LADDER) && state != RELOADING)   // 0x57c7b2-0x57c7c3; 0x57c3e0
+    frac   = min((xyspeed - min) / (ps->speed - min), 1)
+    place += stanceMove * frac
+    turn  += stanceRot * frac * (1 - ps->fWeaponPosFrac)
+    strafe = (velocity . right) * frac / xyspeed             // right: the view angles', 0x41d760
+    place += def->strafeMove * strafe
+    turn  += def->strafeRot * strafe * (1 - ps->fWeaponPosFrac)
+// 0x57c580
+keptPlace += (place - keptPlace) * min((prone ? posProneMoveRate : posMoveRate) * frametime, 1)
+keptTurn  += (turn  - keptTurn)  * min((prone ? posProneRotRate  : posRotRate)  * frametime, 1)
+```
+
+Night vision's two states have cases of their own (skipped here: Peace has
+none). Nothing in it asks whether the player is sprinting or what the gun is
+doing, a reload apart. The read-outs scale both kept vectors by
+1 - 2 * fWeaponPosFrac and give nothing from half aimed on (0x57d036-0x57d054,
+0x57d130-0x57d14d). The place is added along the view's axis rows, forward,
+left and up (0x4959a0 over the matrix at the view's +0x73d18, where
+`cg_gun_x`, `y` and `z` go too, 0x59c900); the angles become an axis of their
+own, which multiplies the view's (0x59c9b0: 0x4e2620 twice, then 0x4e4fa0).
+So the gun turns about the view model's origin, the eye. The weapon file's
+F, R, U and P, Y, R load into the vectors in that order (the field table at
+0x79686c on, each a float).
+
+The stance bits are pmove's: `PM_CheckDuck` writes eFlags' 4 and 8 in the
+same instructions as pm_flags' crouch and prone (0x571037-0x571102, from the
+eye's target), and a sprint out of a crouch or prone clears both pairs at
+once (0x570BA0-0x570BBA). So they are Peace's `PMF_DUCKED` and `PMF_PRONE`.
+The kept vectors are zeroed with the rest of the view when the viewed player
+or their life changes (0x4730C1-0x47310E in 0x472ff0).
+
+**The data.** Every multiplayer weapon file read has the same rates
+(posMoveRate 6, posRotRate 6, posProneMoveRate 25, posProneRotRate 30), every
+minimum speed 0, standMove 0 0 -0.5, and, the launchers apart, strafeMove
+0 0.5 0 and strafeRot 0 0 5. They differ lying down:
+
+| MW2 file | Peace's gun | proneOfs | proneMove | proneRot |
+|---|---|---|---|---|
+| cheytac_mp | M300 | -2 1.5 0.8 | -55 3 -250 | 0 220 -200 |
+| spas12_mp | SPAS | -0.5 2 0.8 | -100 3 -105 | 0 220 -300 |
+| m4_mp | machinegun | -2 1.5 0 | -160 3 -120 | 0 300 -300 |
+| rpg_mp | rocket launcher | -2 1 -1 | -160 3 -120 | 0 300 -300 |
+| m16_shotgun_mp | M16 | -2 1.5 0 | -160 3 -120 | 0 300 -300 |
+| m16_shotgun_attach_mp | Masterkey | -0.5 0.65 0.8 | -100 3 -105 | 0 220 -300 |
+| usp_tactical_mp | G19 | 2 2 -1.6 | -20 -25 -95 | 0 270 -300 |
+
+The prone move and turn are meant to be met only at a crawl's speed, 15% of
+the player's: the M300 37 units down and 33 degrees round, off the screen.
+They are scaled by the speed with no test of how the speed came about.
+
+**The gflip.** The owner's inputs: start a swap, go prone, and sprint out of
+it as the Intervention starts to come up. Run through Peace's real Pmove
+with these functions (`dev/tests/weapon_move_test.c`, `TestProneSprint`):
+
+- Going prone on the move, the eye's target turns to prone a fifth of a
+  second after the stance is asked for (the target goes through a crouch),
+  with the player still at some 100 units a second: the target is then more
+  than half the prone move and turn, and at the prone rates the gun is there
+  within a tenth of a second (110 to 160 degrees of yaw at the widest).
+- The sprint stands the player up on its first command, so from that command
+  the rates are the standing ones: 6 against 25 and 30. The gun is 80 to 125
+  degrees round and 75 to 90 units down on that command, has about half of
+  that left a tenth of a second later, and is a degree from home after some
+  0.7s, all of it while the raise plays under it. At the prone rate it would
+  have been home in a tenth of a second.
+- Standing still through the same buttons nothing turns (the gun has only
+  the prone offset to come back from), and a crawl begun in the raise gives
+  the crawl's 15%.
+
+In the real game (`play_bind.py`, the SPAS coming up: its pullout is on
+screen from a quarter of the way) the gun comes into view turned in toward
+the middle of the screen and low, and swings out to its hold as it settles.
+Peace's M300 hardly shows it: its draw is a placeholder that eases the rifle
+up from 20 units under its hold and has it under the view for most of the
+first two thirds of the raise, by when the gun is home. MW2's pullouts show
+the gun within their first third; the M300's draw is to be authored on the
+Intervention's (`viewmodel_cheytac_pullout`), which the dump tool now asks
+for.
+
+**Still Peace's.** The gun's bob and idle drift are Quake 3's
+(`CG_CalculateWeaponPosition`); MW2's own are among the three terms not read.
+The equipment and knife views are not moved (MW2 moves its offhand view
+models by their own weapon files and plays the knife on the gun's view
+model). Peace's aim alignment blends the hip picture toward the sights, so
+between the hip and half aimed the movement fades by both that blend and
+MW2's 1 - 2 * the fraction.
+
 ## Reading MW2's animations
 
 Which side of a rotation each key is stored on is data, and MW2's is in its

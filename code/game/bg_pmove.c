@@ -2907,6 +2907,14 @@ static qboolean PM_UsingSniperScope( void ) {
 	return BG_WeaponScopeOverlay( pm->ps->weapon ) && ( pm->ps->pm_flags & PMF_ADS );
 }
 
+// MW2's weapon state RELOADING (8): a magazine's reload and a shell's loop. A
+// segmented reload's start and end are its RELOAD_START and RELOAD_END.
+static qboolean BG_StateReloading( const playerState_t *ps ) {
+	return ps->weaponstate == WEAPON_RELOADING &&
+		( ps->weaponAnimSeq == RSEQ_LOOP ||
+		  BG_WeaponReloadSegLength( ps->weapon, ps->weaponAnimSeq ) <= 0 );
+}
+
 // MW2's 0x572AA0: ready, raising, dropping or a magazine's reload (RELOADING;
 // a segmented reload's start and end are MW2's RELOAD_START and RELOAD_END).
 static qboolean PM_WeaponQuiet( void ) {
@@ -2919,8 +2927,7 @@ static qboolean PM_WeaponQuiet( void ) {
 	case WEAPON_DROPPING:
 		return qtrue;
 	case WEAPON_RELOADING:
-		return pm->ps->weaponAnimSeq == RSEQ_LOOP ||
-			BG_WeaponReloadSegLength( pm->ps->weapon, pm->ps->weaponAnimSeq ) <= 0;
+		return BG_StateReloading( pm->ps );
 	default:
 		return qfalse;
 	}
@@ -4687,6 +4694,208 @@ qboolean BG_WeaponFireRecoil( const playerState_t *ps, float adsFrac, vec3_t kic
 	kickAVel[YAW] = yaw;
 	kickAVel[ROLL] = yaw * -0.5f;
 	return qtrue;
+}
+
+/*
+===============
+MW2's weapon movement (weapon data)
+
+From the IW4 dump's weapons/mp files: standMove, standRot, strafeMove,
+strafeRot, duckedOfs, duckedMove, duckedRot, proneOfs, proneMove and proneRot
+(F, R, U and P, Y, R: MW2's field table, 0x79686c on, loads each as three
+floats in that order), posMoveRate, posProneMoveRate, the three MoveMinSpeed
+fields, posRotRate, posProneRotRate and adsAimPitch. The guns are the ones
+the view kick's table names: the machinegun MW2's M4 (m4_mp), the shotgun its
+SPAS-12 (spas12_mp), the rocket launcher its RPG (rpg_mp), the M300 the
+Intervention (cheytac_mp), the M16 rifle m16_shotgun_mp and the Masterkey
+m16_shotgun_attach_mp; and the G19 the tactical USP (usp_tactical_mp), whose
+times and knife it already has. A weapon with no row is moved toward nothing,
+at the rates every one of those files has. Keyed by weapon, never
+positional. Word-only, as q3asm needs.
+===============
+*/
+static const bg_weaponMoveDef_t bg_weaponMove[] = {
+	{ WP_MACHINEGUN,	// m4_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0.5f, 0 }, { 0, 0, 5 },
+		{ 0, 0.8f, 0 }, { -0.5f, 0, 0 }, { 0, 0, 0 },
+		{ -2, 1.5f, 0 }, { -160, 3, -120 }, { 0, 300, -300 },
+		6, 25, 0, 0, 0, 6, 30, 0 },
+	{ WP_SHOTGUN,		// spas12_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0.5f, 0 }, { 0, 0, 5 },
+		{ 0, 0.8f, 0 }, { -0.5f, 0, 0 }, { 0, 0, 0 },
+		{ -0.5f, 2, 0.8f }, { -100, 3, -105 }, { 0, 220, -300 },
+		6, 25, 0, 0, 0, 6, 30, -0.1f },
+	{ WP_ROCKET_LAUNCHER,	// rpg_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+		{ 0, 0.8f, 0 }, { -0.5f, 0, 0 }, { 0, 0, 0 },
+		{ -2, 1, -1 }, { -160, 3, -120 }, { 0, 300, -300 },
+		6, 25, 0, 0, 0, 6, 30, 0 },
+	{ WP_M40A3,		// cheytac_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0.5f, 0 }, { 0, 0, 5 },
+		{ 0, 0.8f, 0 }, { -0.5f, 0, 0 }, { 0, 0, 0 },
+		{ -2, 1.5f, 0.8f }, { -55, 3, -250 }, { 0, 220, -200 },
+		6, 25, 0, 0, 0, 6, 30, 0 },
+	{ WP_M16,		// m16_shotgun_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0.5f, 0 }, { 0, 0, 5 },
+		{ -1, 0.8f, 0 }, { -1, 0, 0 }, { 0, 0, 0 },
+		{ -2, 1.5f, 0 }, { -160, 3, -120 }, { 0, 300, -300 },
+		6, 25, 0, 0, 0, 6, 30, 0 },
+	{ WP_MASTERKEY,		// m16_shotgun_attach_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0.5f, 0 }, { 0, 0, 5 },
+		{ 0, 0.35f, 0 }, { -0.5f, 0, 0 }, { 0, 0, 0 },
+		{ -0.5f, 0.65f, 0.8f }, { -100, 3, -105 }, { 0, 220, -300 },
+		6, 25, 0, 0, 0, 6, 30, -0.1f },
+	{ WP_G19,		// usp_tactical_mp
+		{ 0, 0, -0.5f }, { 0, 0, 0 }, { 0, 0.5f, 0 }, { 0, 0, 5 },
+		{ 0, 0.8f, 0 }, { -0.5f, 0, 0 }, { 0, 0, 0 },
+		{ 2, 2, -1.6f }, { -20, -25, -95 }, { 0, 270, -300 },
+		6, 25, 0, 0, 0, 6, 30, 0 }
+};
+static const bg_weaponMoveDef_t bg_weaponMoveNone = {
+	WP_NONE,
+	{ 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+	{ 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+	{ 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+	6, 25, 0, 0, 0, 6, 30, 0
+};
+
+const bg_weaponMoveDef_t *BG_WeaponMoveDef( int weapon ) {
+	int row;
+	for ( row = 0; row < ARRAY_LEN( bg_weaponMove ); row++ ) {
+		if ( bg_weaponMove[row].weapon == weapon ) return &bg_weaponMove[row];
+	}
+	return &bg_weaponMoveNone;
+}
+
+/*
+===============
+BG_WeaponMovement
+
+MW2's weapon movement, a frame of it (0x57c6b0, which CG_AddViewWeapon
+reaches through 0x4ec440 each frame). The first-person gun has a place and
+a turn it is moved toward, and `last` is where it has got to.
+
+The stance is the one pmove's flags say: MW2 reads its eFlags' EF_PRONE and
+EF_CROUCHING, which its stance code writes with the flags, in the same
+instructions (0x571037-0x571102, and 0x570BA0 where a sprint stands the
+player up). So they follow the eye's target, and a sprint out of prone is
+standing on its first command.
+
+The target (0x57c2b0, 0x57c3e0): lying down or crouched, the stance's own
+offset (the crouch's read first); and moving, which is the view's horizontal
+speed and the player's speed both above the stance's MoveMinSpeed, off a
+ladder and not in MW2's RELOADING state, the stance's Move and Rot times how
+fast (the speed over the player's speed, each less the minimum, at most 1),
+and strafeMove and strafeRot times how much of that speed is sideways. The
+turns are also scaled by how far from aimed the gun is; the places are not.
+A crouched or prone gun's pitch target has adsAimPitch times the aim
+fraction as well (0x57c3bf; MW2 asks that the weapon aims at all, which
+every gun here does).
+
+The rates (0x57c580): each frame the place closes posMoveRate times the
+frame's seconds of what is left, and the turn posRotRate, at most all of it;
+lying down they are posProneMoveRate and posProneRotRate, four and five times
+as fast. So a gun thrown wide by a move made lying down comes back slowly
+once the player is no longer lying down.
+
+`ps` is the state the stance and the move are read from and `gun` the one
+whose gun is drawn; MW2 has one state for both. BG_WeaponMoveStep is the
+arithmetic for a given row; BG_WeaponMovement finds the drawn gun's row and
+whether it is reloading. MW2's night vision cases are not here (Peace has
+none).
+===============
+*/
+void BG_WeaponMoveStep( bg_weaponMove_t *last, const bg_weaponMoveDef_t *def, const playerState_t *ps,
+		qboolean reloading, float xyspeed, float adsFrac, float frametime ) {
+	qboolean prone = ( ps->pm_flags & PMF_PRONE ) != 0;
+	qboolean crouch = ( ps->pm_flags & PMF_DUCKED ) != 0;
+	const float *move, *rot;
+	vec3_t posT, rotT, right;
+	float minSpeed, frac, hip, side, strafe, posRate, rotRate;
+	int i;
+
+	VectorClear( posT );
+	VectorClear( rotT );
+	minSpeed = prone ? def->proneMoveMinSpeed : crouch ? def->duckedMoveMinSpeed : def->standMoveMinSpeed;
+
+	if ( prone || crouch ) {
+		move = crouch ? def->duckedOfs : def->proneOfs;
+		VectorAdd( posT, move, posT );
+		rotT[PITCH] += def->adsAimPitch * adsFrac;
+	}
+
+	if ( xyspeed > minSpeed && (float)ps->speed > minSpeed &&
+	     !( ps->stats[STAT_LADDER] & LADDER_ATTACHED ) && !reloading ) {
+		if ( prone ) {
+			move = def->proneMove;
+			rot = def->proneRot;
+		} else if ( crouch ) {
+			move = def->duckedMove;
+			rot = def->duckedRot;
+		} else {
+			move = def->standMove;
+			rot = def->standRot;
+		}
+		frac = ( xyspeed - minSpeed ) / ( (float)ps->speed - minSpeed );
+		if ( frac > 1.0f ) {
+			frac = 1.0f;
+		}
+		hip = 1.0f - adsFrac;
+		for ( i = 0; i < 3; i++ ) {
+			posT[i] += move[i] * frac;
+			rotT[i] += rot[i] * ( frac * hip );
+		}
+		AngleVectors( ps->viewangles, NULL, right, NULL );
+		side = ps->velocity[1] * right[1] + ps->velocity[0] * right[0];
+		strafe = side * frac / xyspeed;
+		for ( i = 0; i < 3; i++ ) {
+			posT[i] += def->strafeMove[i] * strafe;
+			rotT[i] += def->strafeRot[i] * ( strafe * hip );
+		}
+	}
+
+	posRate = ( prone ? def->posProneMoveRate : def->posMoveRate ) * frametime;
+	rotRate = ( prone ? def->posProneRotRate : def->posRotRate ) * frametime;
+	if ( posRate > 1.0f ) {
+		posRate = 1.0f;
+	}
+	if ( rotRate > 1.0f ) {
+		rotRate = 1.0f;
+	}
+	for ( i = 0; i < 3; i++ ) {
+		last->org[i] += ( posT[i] - last->org[i] ) * posRate;
+		last->ang[i] += ( rotT[i] - last->ang[i] ) * rotRate;
+	}
+}
+
+void BG_WeaponMovement( bg_weaponMove_t *last, const playerState_t *ps, const playerState_t *gun,
+		float xyspeed, float adsFrac, float frametime ) {
+	BG_WeaponMoveStep( last, BG_WeaponMoveDef( BG_ViewmodelWeapon( gun ) ), ps, BG_StateReloading( gun ),
+		xyspeed, adsFrac, frametime );
+}
+
+/*
+===============
+BG_WeaponMoveOffsets
+
+What of the kept movement the gun is drawn with (MW2's 0x57d020 for the
+turn and 0x57d120 for the place): all of it at the hip, none from half aimed
+on, 1 - 2 * the aim fraction between. The offset is along the view's forward,
+left and up (0x4959a0 over the view's axis, where cg_gun_x, y and z go too,
+0x59c900); the angles are a turn of their own, put before the view's
+(0x59c9b0), not added to its angles.
+===============
+*/
+void BG_WeaponMoveOffsets( const bg_weaponMove_t *last, float adsFrac, vec3_t angles, vec3_t offset ) {
+	float hip = 1.0f - ( adsFrac + adsFrac );
+
+	if ( hip > 0.0f ) {
+		VectorScale( last->ang, hip, angles );
+		VectorScale( last->org, hip, offset );
+	} else {
+		VectorClear( angles );
+		VectorClear( offset );
+	}
 }
 
 /*

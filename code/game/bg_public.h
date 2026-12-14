@@ -919,6 +919,34 @@ float BG_HorizontalViewBob( const playerState_t *ps, float cycle, float speed, f
 int BG_ViewmodelWeapon( const playerState_t *ps );
 float BG_WeaponViewKickCenterSpeed( int weapon, float adsFrac );
 qboolean BG_WeaponFireRecoil( const playerState_t *ps, float adsFrac, vec3_t kickAVel, unsigned int *holdrand );
+// MW2's weapon movement: the weapon file's stance offsets. The first-person
+// gun is moved and turned toward a target set by the stance, the speed and
+// the strafe, at the weapon's rates, and what it has reached is kept from
+// frame to frame (MW2's vLastMoveOrg and vLastMoveAng). Picture only: cgame
+// keeps and draws it; pmove never reads it. Vectors are forward, left, up
+// (the view's axes) and pitch, yaw, roll, as the weapon file's F/R/U and
+// P/Y/R load into them.
+typedef struct {
+	int		weapon;
+	float	standMove[3], standRot[3];
+	float	strafeMove[3], strafeRot[3];
+	float	duckedOfs[3], duckedMove[3], duckedRot[3];
+	float	proneOfs[3], proneMove[3], proneRot[3];
+	float	posMoveRate, posProneMoveRate;
+	float	standMoveMinSpeed, duckedMoveMinSpeed, proneMoveMinSpeed;
+	float	posRotRate, posProneRotRate;
+	float	adsAimPitch;
+} bg_weaponMoveDef_t;
+typedef struct {
+	vec3_t	ang;		// pitch, yaw, roll kept (MW2's vLastMoveAng)
+	vec3_t	org;		// forward, left, up kept (MW2's vLastMoveOrg)
+} bg_weaponMove_t;
+const bg_weaponMoveDef_t *BG_WeaponMoveDef( int weapon );
+void BG_WeaponMoveStep( bg_weaponMove_t *last, const bg_weaponMoveDef_t *def, const playerState_t *ps,
+	qboolean reloading, float xyspeed, float adsFrac, float frametime );
+void BG_WeaponMovement( bg_weaponMove_t *last, const playerState_t *ps, const playerState_t *gun,
+	float xyspeed, float adsFrac, float frametime );
+void BG_WeaponMoveOffsets( const bg_weaponMove_t *last, float adsFrac, vec3_t angles, vec3_t offset );
 typedef struct {
 	int buttons;		// the last command's buttons, as the use code saw them
 	qboolean done;		// this press has used something (MW2's useButtonDone)

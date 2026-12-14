@@ -687,6 +687,7 @@ typedef struct {
 	int			weaponForcedSelectTime;
 	int			reloadStartTime;		// cg.time when WEAPON_RELOADING began, 0 when not reloading
 	modelPose_t	weaponPose;			// blended skeletal pose for the viewmodel, built each frame by cg_anim.c
+	bg_weaponMove_t	weaponMove;		// MW2's weapon movement, where the gun has got to (BG_WeaponMovement)
 	int			weaponAnimation;
 	int			weaponAnimationTime;
 

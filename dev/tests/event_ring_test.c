@@ -428,10 +428,14 @@ static void TestEquippedOffhandReset( void ) {
 	/* the killcam: the cut to the killer's view, then the killer's press */
 	cg.equippedOffhand = WP_FLASH;	/* the viewer's own last press */
 	VectorSet( cg.kickAngles, -3, 1, -0.5f ); VectorSet( cg.kickAVel, -40, 10, -5 );
+	VectorSet( cg.weaponMove.ang, 0, 100, -90 ); VectorSet( cg.weaponMove.org, -20, 2, -100 );	/* the viewer's own gun, thrown wide */
 	Snapshot( NULL, 0, SNAPFLAG_REPLAY, &before );
 	CHECK( !cg.equippedOffhand && VectorCompare( cg.kickAngles, vec3_origin ) && VectorCompare( cg.kickAVel, vec3_origin ) );
+	CHECK( VectorCompare( cg.weaponMove.ang, vec3_origin ) && VectorCompare( cg.weaponMove.org, vec3_origin ) );
+	/* the same view's next snapshot leaves the weapon's movement alone */
+	VectorSet( cg.weaponMove.ang, 0, 30, -20 );
 	Snapshot( NULL, 0, SNAPFLAG_REPLAY, &knife );
-	CHECK( cg.equippedOffhand == WP_THROWING_KNIFE );
+	CHECK( cg.equippedOffhand == WP_THROWING_KNIFE && cg.weaponMove.ang[YAW] == 30 );
 	/* back to the viewer's own view: theirs again, no offhand out */
 	Snapshot( NULL, 0, 0, NULL );
 	CHECK( !cg.equippedOffhand );
@@ -443,8 +447,9 @@ static void TestEquippedOffhandReset( void ) {
 	/* the viewer's own new life */
 	cg.equippedOffhand = WP_FLASH; Snapshot( NULL, 0, 0, NULL ); CHECK( cg.equippedOffhand == WP_FLASH );
 	viewer.persistant[PERS_SPAWN_COUNT]++;
+	VectorSet( cg.weaponMove.org, -20, 2, -100 );
 	Snapshot( NULL, 0, 0, NULL );
-	CHECK( !cg.equippedOffhand );
+	CHECK( !cg.equippedOffhand && VectorCompare( cg.weaponMove.ang, vec3_origin ) && VectorCompare( cg.weaponMove.org, vec3_origin ) );
 	/* a demo keeps it, as MW2's does */
 	cg.demoPlayback = qtrue; cg.equippedOffhand = WP_FLASH;
 	Snapshot( NULL, 0, 0, &knife );

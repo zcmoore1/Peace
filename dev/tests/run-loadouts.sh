@@ -14,6 +14,10 @@ out/tests/semtex-test
 # the real Pmove at 8, 16 and 33ms commands, and replayed from the real codec.
 ${CC:-cc} $flags dev/tests/move_order_test.c $game code/qcommon/msg.c code/qcommon/huffman.c $common -Wl,--gc-sections -lm -o out/tests/move-order-test
 out/tests/move-order-test
+# MW2's weapon movement: the stance offsets and rates against its arithmetic, and
+# the prone sprint (the gflip) through the real Pmove at 8, 16 and 33ms commands.
+${CC:-cc} $flags dev/tests/weapon_move_test.c $game $common -Wl,--gc-sections -lm -o out/tests/weapon-move-test
+out/tests/weapon-move-test
 # MW2's knife lunge through the real Pmove on the stance suite's brush world, against
 # MW2's arithmetic, at 8, 16 and 33ms commands, chopped and fixed, and replayed from the codec.
 ${CC:-cc} $flags dev/tests/knife_lunge_test.c $game code/qcommon/msg.c code/qcommon/huffman.c $common -Wl,--gc-sections -lm -o out/tests/knife-lunge-test

@@ -1717,14 +1717,35 @@ def build_menu_var():
     return python, script
 
 
+def windowless_python(python):
+    """pythonw.exe beside python.exe on Windows, or None: a window program,
+    which Radiant's Build menu starts with no console window
+    (mapping/radiant/no_window.pyw says why)."""
+    if not WINDOWS:
+        return None
+    p = Path(python)
+    for name in (re.sub(r"(?i)^python", "pythonw", p.name), "pythonw.exe"):
+        w = p.with_name(name)
+        if w != p and w.is_file():
+            return str(w)
+    return None
+
+
 def render_build_menu():
+    """The Build menu from its template, and its [peacemap] variable: this
+    Python on this script, through no_window.pyw with pythonw.exe where there
+    is one (Windows), so a build opens no console window."""
     template = GAMEPACK / GAMEFILE / "default_build_menu.xml.in"
     text = template.read_text(encoding="utf-8")
     python, script = build_menu_var()
-    text = text.replace("@PYTHON@", xml_escape(python)).replace("@PEACEMAP@", xml_escape(script))
-    if "@PYTHON@" in text or "@PEACEMAP@" in text:
-        raise EnvError("could not render %s" % template)
-    return text, '"%s" -u "%s"' % (python, script)
+    var = '"%s" -u "%s"' % (python, script)
+    pythonw, quiet = windowless_python(python), GAMEPACK.parent / "no_window.pyw"
+    if pythonw and quiet.is_file():
+        var = '"%s" "%s" "%s" "%s"' % (pythonw, quiet.resolve(), python, script)
+    text = text.replace("@PEACEMAP_COMMAND@", xml_escape(var))
+    if "@PEACEMAP_COMMAND@" in text or "[peacemap]" not in text:
+        raise EnvError("could not make Radiant's Build menu from %s" % template)
+    return text, var
 
 
 def mirror_tree(src, dst, skip=lambda p: False, keep=()):

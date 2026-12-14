@@ -3652,7 +3652,13 @@ TEAM_OF = {"team_CTF_redplayer": "attackers", "team_CTF_blueplayer": "defenders"
 # not know, the balance review's findings and --verbose's lines.
 CHECKER_CITATION = re.compile(r"\s*\([^()]*\b[\w.]+\.(?:c|h|cpp|md)\b[^()]*\)|\s*\(G_KillBox\)")
 CHECKER_WORDS = [
+    (re.compile(r"\b(\d+) Pmove commands\b"), r"\1 moves of the game's movement code"),
     (re.compile(r"\bthe real Pmove\b|\bPmove\b"), "the game's movement code"),
+    (re.compile(r"\bMASK_SHOT; "), ""),
+    (re.compile(r"\bpast the PVS\b"), "past the quick visibility test"),
+    (re.compile(r"\bthe PVS\b"), "the map's visibility data"),
+    (re.compile(r"\bPVS\b"), "visibility data"),
+    (re.compile(r"\bhas no vis\b"), "has no visibility data"),
     (re.compile(r"\bq3map2\b"), "the compiler"),
     (re.compile(r"\bthe BSP's\b"), "the built map's"),
     (re.compile(r"\bthe BSP\b"), "the built map"),
@@ -3673,6 +3679,15 @@ CHECKER_WORDS = [
     (re.compile(r"\brun check\b"), "run peace check"),
     (re.compile(r"\bS&D\b"), "Search and Destroy"),
 ]
+
+
+def review_line(text):
+    """A line of the balance review's own report: in plain words for the
+    mapper's command (peace balance); as it always was for the older names
+    (timings, audit), whose output the workflow reads."""
+    if RUNNING != "balance":
+        return text
+    return text[:len(text) - len(text.lstrip())] + plain_checker_text(text)
 
 
 def plain_checker_text(text):
@@ -4646,7 +4661,7 @@ def cmd_timings(args):
         "for %.0f s at a time; %.1f s" % (nodes, d["grid"], len(d["edges"]), d["speed"], fmt_num(d["sprint_scale"]),
                                           d["sprint_ms"] / 1000.0, time.time() - started))
     for line in timings_table(d):
-        say(line)
+        say(review_line(line))
     data = timings_picture(d)
     image.parent.mkdir(parents=True, exist_ok=True)
     image.write_bytes(data)
@@ -5253,7 +5268,7 @@ def cmd_audit(args):
         if tmp:
             shutil.rmtree(str(tmp), ignore_errors=True)
     for line in audit_report(d, audit_seconds(out)):
-        say(line)
+        say(review_line(line))
     data = audit_picture(d)
     image.parent.mkdir(parents=True, exist_ok=True)
     image.write_bytes(data)

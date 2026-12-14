@@ -23,7 +23,11 @@ home folder in the same temporary folder:
   play --choose-mode asks in the console when there is no window;
   play on the dedicated server in every mode, the training dummy in it, when
   this repo has a dedicated server built (PEACE_TEST_GAME names a game
-  folder to use instead).
+  folder to use instead);
+  the balance review of a new map reports what it finds and stops nothing;
+  everything the mapper's commands print is plain words: none of the
+  tool's own words for its parts (stage, lint, rules, physics, ...) and
+  never a stack trace.
 
 Standard library only. Building, checking and playing need the editor's map
 compiler: the one this repo uses (peacemap.py setup gets it); without one
@@ -172,11 +176,15 @@ def tearDownModule():
 
 def run(*args, env=None, tool=None, timeout=600):
     """Runs the copy's peacemap.py (or another tool) as the mapper would;
-    returns (exit status, everything it printed)."""
+    returns (exit status, everything it printed). What a mapper's command
+    prints is held to plain words (plain_words)."""
     r = subprocess.run([sys.executable, str(tool or TOOL)] + [str(a) for a in args], cwd=str(COPY),
                        env=env or ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, timeout=timeout)
-    return r.returncode, r.stdout.decode("utf-8", "replace")
+    out = r.stdout.decode("utf-8", "replace")
+    if tool is None:
+        plain_words(args, out)
+    return r.returncode, out
 
 
 def in_process(*args):
@@ -193,7 +201,29 @@ def in_process(*args):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+    plain_words(args, out.getvalue())
     return status, out.getvalue()
+
+
+# A path (it names the tool's folders as they are: out/build/mapcheck, ...)
+PATH = re.compile(r"\S*[/\\]\S*")
+
+
+def plain_words(args, out):
+    """The mapper's commands speak plain words: none of the tool's own words
+    for its parts (peacemap_messages.INTERNAL_WORDS: stage, lint, rules,
+    physics, navgraph, q3map2, ...) and never a stack trace. Paths, and the
+    lines quoted from the game, the editor or the compiler ("  | "), are
+    theirs. The older command names are the developer's and keep their
+    words."""
+    if not args or str(args[0]) not in MAPPER_COMMANDS + ["--help"]:
+        return
+    words = re.compile(r"(?i)(?<![.\w-])(%s)\b(?!-)" % "|".join(map(re.escape, pm.messages.INTERNAL_WORDS)))
+    found = ["%s: %s" % (m.group(1), line) for line in out.splitlines() if not line.startswith("  | ")
+             for m in words.finditer(PATH.sub(" ", line))]
+    if found or "Traceback" in out:
+        raise AssertionError("%s printed words the mapper should not see:\n  %s\n--- all it printed:\n%s"
+                             % (" ".join(map(str, args)), "\n  ".join(found) or "a stack trace", out))
 
 
 def sha(p):
@@ -484,6 +514,41 @@ class Paths(unittest.TestCase):
         self.assertEqual(status, 2, out)
         self.assertIn("a_yard", out)
         self.assertNotIn("Traceback", out)
+
+
+class Balance(unittest.TestCase):
+    """The balance review is optional: it says what it finds, keeps it in a
+    file of its own and stops nothing."""
+
+    @needs_editor
+    def test_a_new_map(self):
+        status, out = run("new", "review_yard", "--modes", "sd,tdm", "--size", "small")
+        self.assertEqual(status, 0, out)
+        status, out = run("check", "review_yard")
+        self.assertEqual(status, 0, out)
+        problems = COPY / "mapping" / "maps" / "review_yard.problems.json"
+        before = problems.read_bytes()
+        status, out = run("balance", "review_yard")
+        self.assertEqual(status, 0, out)                  # whatever it found
+        self.assertIn("Balance review of review_yard (optional: nothing in it stops the map being played or "
+                      "added to the game).", out)
+        last = out.rstrip().splitlines()[-1]
+        self.assertRegex(last, r"^Balance review of review_yard: (.+ to look at|nothing to look at)\. The review "
+                               r"is optional: nothing in it stops the map being played or added to the game\.$")
+        review = json.loads((COPY / "mapping" / "maps" / "review_yard.review.json").read_text(encoding="utf-8"))
+        self.assertEqual((review["kind"], review["command"], review["name"], review["summary"]),
+                         ("review", "balance", "review_yard", last))
+        self.assertIn(review["result"], ("fine", "notes", "problems"))
+        self.assertEqual(problems.read_bytes(), before)  # the map's own list is left alone
+        # the same problem many times over is said three times, then where the rest are
+        unwrapped = out.replace("\n    ", " ")
+        for severity, label, like in (("problem", "PROBLEM", "problems"), ("note", "NOTE", "notes")):
+            titles = [p["title"] for p in review["problems"] if p["severity"] == severity]
+            for title in set(titles):
+                said = out.count("%s: %s\n" % (label, title))
+                self.assertEqual(said, min(titles.count(title), pm.Output.fold_after), title)
+                folded = re.findall(r'\.\.\.and (\d+) more %s like "%s", at ' % (like, re.escape(title)), unwrapped)
+                self.assertEqual(said + sum(map(int, folded)), titles.count(title), title)
 
 
 class ChooseMode(unittest.TestCase):

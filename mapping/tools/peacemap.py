@@ -4263,10 +4263,12 @@ def check_movement(run):
         rest.emit()
 
 
-# The checks peace check runs, in order. Each takes the CheckRun and says its
-# problems with report() (or OUT.problem); check counts them. To add a check
-# (the mantle check from the mantle branch, for one), write its function and
-# add it to this list: nothing else needs to change.
+# The checks peace check runs, in order (play and add-to-game run them too,
+# through check()). Each takes the CheckRun and says its problems with
+# report() (or OUT.problem); check counts them. To add a check (the mantle
+# check from the mantle branch, for one), write its function, give its
+# problems their messages in peacemap_messages.py, and add it to this list:
+# nothing else needs to change.
 CHECKS = [
     ("its textures, models and sounds", check_files),
     ("its entities", check_entities),
@@ -6662,8 +6664,9 @@ def start_game(bsp, name, mode, gt, setup, dedicated, seconds, started, parts, v
     cmd += ["+set", "sv_pure", "0", "+set", "vm_game", "0", "+set", "vm_cgame", "0", "+set", "vm_ui", "0",
             "+set", "g_gametype", str(gt), "+devmap", name,
             "+spawndummy"] + (["blue"] if gt >= GT_TEAM else [])
-    note("starting the game in %s (%s)%s" % (name, MENU[mode], ": you attack, a training dummy defends, with "
-                                             "the practice settings for playing alone" if mode == "sd" else ""))
+    with_whom = {"sd": ": you attack, a training dummy defends, with the practice settings for playing alone",
+                 "tdm": ", with a training dummy on the other team"}.get(mode, ", with a training dummy")
+    note("starting the game in %s (%s)%s." % (name, MENU[mode], with_whom))
     PLAY_LOG.parent.mkdir(parents=True, exist_ok=True)
     # The game's console comes through its output; a Windows client (a
     # window program) may print it nowhere, so the console's own log in the

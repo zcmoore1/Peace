@@ -334,6 +334,9 @@ static void TestDelivery(qboolean perk,int held) {
  char text[BG_CLASS_STRING_SIZE];
  int deadline,prior,empty=0,sprinted=0,oldCommand;
  Draw(WP_SHOTGUN);
+ /* A raise would reject melee by itself. Exercise the change's disable
+  * with a ready bag, when the menu alone still allows a knife. */
+ if(held==BUTTON_MELEE) WaitReady(WP_DEADWEIGHT);
  CHECK(BG_SerializeClass(&kit,text,sizeof(text)));
  Choose(text);
  oldCommand=DW_Command();

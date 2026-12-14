@@ -2,12 +2,15 @@
 """Every message the map tool shows the mapper, in one place.
 
 Each problem the tool can find has a short id that never changes, a
-severity ("problem": it must be fixed before the map is played or added;
-"note": worth a look, nothing stops), a title that never changes (one line,
-what the troubleshooting page is keyed by), what is wrong and how to fix it.
-peacemap.py prints a problem as one short paragraph, sends it to Radiant's
-build window (a click selects what it is about) and writes the problems of a
-command to NAME.problems.json beside the map, which the tool's window reads.
+severity ("problem": something wrong, which build, check, play and
+add-to-game stop on; "note": worth a look, nothing stops), a title that
+never changes (one line, what the troubleshooting page is keyed by), what is
+wrong and how to fix it. peacemap.py prints a problem as one short
+paragraph, sends it to Radiant's build window (a click selects what it is
+about) and writes the problems of a command to NAME.problems.json beside the
+map, which the tool's window reads. The balance review is optional and
+stops nothing: its findings go to NAME.review.json instead, so they never
+stand in the map's list of problems.
 
     PROBLEM: A bomb site cannot be planted
       Where: bomb site B (entity 9) at x 512, y -256, z 40, in Search and Destroy
@@ -605,6 +608,18 @@ class Where:
             parts.append("in " + m)
         return ", ".join(parts)
 
+    def short(self):
+        """Where it is in a few words, for a list of places: the entity or
+        brush, else the point, else the text; no modes."""
+        if self.text:
+            return self.text
+        if self.entity is not None and (self.brushes or self.entity > 0):
+            return Where(entity=self.entity, classname=self.classname, brushes=self.brushes[:1],
+                         label=self.label).describe()
+        if self.point is not None:
+            return plain_point(self.point)
+        return "the whole map"
+
     def select(self):
         """(entity, brush) for Radiant's <select>, or None."""
         if self.entity is None or not self.radiant:
@@ -678,20 +693,24 @@ class Problem:
 # ---------------------------------------------------------------------------
 
 PROBLEMS_SUFFIX = ".problems.json"
+REVIEW_SUFFIX = ".review.json"          # the balance review's findings (optional; they stop nothing)
+SUFFIXES = {"problems": PROBLEMS_SUFFIX, "review": REVIEW_SUFFIX}
 PROBLEMS_VERSION = 1
 
 
-def problems_path(mapfile, assets=None, examples=None):
-    """NAME.problems.json beside the map; for a map among the game's own
-    files (assets), in the examples' folder instead, as the balance pictures."""
+def problems_path(mapfile, assets=None, examples=None, kind="problems"):
+    """NAME.problems.json beside the map (kind "review": NAME.review.json,
+    the balance review's); for a map among the game's own files (assets),
+    in the examples' folder instead, as the balance pictures."""
     p = Path(mapfile)
+    suffix = SUFFIXES[kind]
     try:
         if assets is not None and examples is not None:
             p.resolve().relative_to(Path(assets).resolve())
-            return Path(examples) / (p.stem + PROBLEMS_SUFFIX)
+            return Path(examples) / (p.stem + suffix)
     except (ValueError, OSError):
         pass
-    return p.with_name(p.stem + PROBLEMS_SUFFIX)
+    return p.with_name(p.stem + suffix)
 
 
 def write_problems(path, data):
@@ -703,15 +722,19 @@ def write_problems(path, data):
     os.replace(str(tmp), str(path))
 
 
-def load_problems(path):
-    """The problems file of a map (give the map or the file itself) as a dict:
-    {version, map, name, command, finished, result, summary, problems: [{id,
+def load_problems(path, kind="problems"):
+    """The problems file of a map (give the map, or the file itself; kind
+    "review": the balance review's file) as a dict: {version, kind, map,
+    name, command, finished, result, summary, modes, problems: [{id,
     severity, title, what, fix, where: {text, entity, brush, brushes, point,
     classname, modes, radiant_numbers}, leak?: {line, picture, start, gap,
-    entity}}]}; None when there is none or it cannot be read."""
+    side, entity, outside}}]}. result: "fine", "notes", "problems" (one or
+    more of severity problem, or the command stopped on the map) or "could
+    not" (the tool could not do it: see summary and the could-not problem).
+    None when there is none or it cannot be read."""
     p = Path(path)
-    if not p.name.endswith(PROBLEMS_SUFFIX):
-        p = p.with_name(p.stem + PROBLEMS_SUFFIX)
+    if not p.name.endswith(tuple(SUFFIXES.values())):
+        p = p.with_name(p.stem + SUFFIXES[kind])
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):

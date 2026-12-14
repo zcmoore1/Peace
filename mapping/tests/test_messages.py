@@ -339,6 +339,94 @@ class ProblemModel(unittest.TestCase):
             pm.REPORT.begin(mapfile, "build")
             pm.REPORT.finish(0)
         self.assertEqual(messages.load_problems(mapfile)["result"], "fine")
+        self.assertEqual(messages.load_problems(mapfile)["kind"], "problems")
+
+    def test_the_balance_review_has_a_file_of_its_own(self):
+        """The review is optional and stops nothing: what it finds never
+        stands in the map's list of problems."""
+        d = scratch("review")
+        mapfile = d / "a yard.map"
+        mapfile.write_text("{\n\"classname\" \"worldspawn\"\n}\n", encoding="utf-8")
+        with fresh_report(), quiet():
+            pm.REPORT.begin(mapfile, "check")
+            pm.conclude("Checked a yard: no problems.")
+            pm.REPORT.finish(0)
+        problems = (d / "a yard.problems.json").read_bytes()
+        for command in pm.REVIEW_COMMANDS:
+            with fresh_report(), quiet():
+                pm.REPORT.begin(mapfile, command)
+                pm.report("spawns-see-each-other", pm.Where(entity=3, classname="team_CTF_redplayer"),
+                          detail="They see each other.", fix="Block the line.")
+                written = pm.REPORT.finish(0)              # the review ends with 0 whatever it found
+            self.assertEqual(written, d / "a yard.review.json")
+            data = messages.load_problems(mapfile, "review")
+            self.assertEqual((data["kind"], data["command"], data["result"]), ("review", command, "problems"))
+            self.assertEqual([p["id"] for p in data["problems"]], ["spawns-see-each-other"])
+            self.assertEqual(messages.load_problems(d / "a yard.review.json"), data)
+        self.assertEqual((d / "a yard.problems.json").read_bytes(), problems)       # left alone
+        self.assertEqual(messages.load_problems(mapfile)["command"], "check")
+        self.assertEqual(messages.problems_path(mapfile, kind="review"), d / "a yard.review.json")
+        self.assertEqual(messages.problems_path(pm.ASSETS / "maps" / "x.map", pm.ASSETS, pm.SOURCE_MAPS, "review"),
+                         pm.SOURCE_MAPS / "x.review.json")
+
+
+class Console(unittest.TestCase):
+    """The same problem many times over (an open room where every attackers'
+    spawn sees every defenders' spawn) is not a page of the same words."""
+
+    def spawns(self, n, verbose=False):
+        mon = Monitor()
+        with fresh_report(), quiet() as (out, _):
+            if verbose:
+                pm.OUT.fold_after = None
+            pm.OUT.link = pm.RadiantLink(mon.address)
+            for i in range(n):
+                pm.report("spawn-in-solid", pm.Where(entity=3 + i % 4, classname="team_CTF_redplayer",
+                                                     point=(0, 0, 24)))
+            pm.report("no-sites")
+            pm.conclude("Checked a yard: %d problems." % (n + 1), 3)
+            pm.OUT.close(1, "check")
+        return out.getvalue(), mon.stream()
+
+    def test_repeats_are_folded(self):
+        out, root = self.spawns(9)
+        title = messages.CATALOGUE["spawn-in-solid"].title
+        self.assertEqual(out.count("PROBLEM: %s\n" % title), pm.Output.fold_after)
+        self.assertEqual(out.count("PROBLEM: The map has no bomb sites\n"), 1)
+        fold = re.search(r"^\.\.\.and (\d+) more problems like \"(.*?)\", at (.*?)\. Radiant's build list and the "
+                         r"tool's window show each one in full\.$", out.replace("\n    ", " "), re.M)
+        self.assertIsNotNone(fold, out)
+        self.assertEqual(fold.group(1), str(9 - pm.Output.fold_after))
+        self.assertEqual(fold.group(2), title)
+        # each place once, never split over two lines
+        self.assertEqual(fold.group(3), "attackers' spawn (entity 6), attackers' spawn (entity 3), attackers' "
+                                        "spawn (entity 4), attackers' spawn (entity 5)")
+        self.assertNotRegex(out, r"\(entity\n")
+        # said before the next ordinary line, and everything else as before
+        self.assertLess(out.index("...and "), out.index("Checked a yard: 10 problems."))
+        plain(self, out, "the console")
+        # Radiant's list still has every one, each selecting its spawn
+        self.assertEqual(sorted(b.text for b in root.iter("brush")),
+                         sorted("%d 0" % (3 + i % 4) for i in range(9)))
+
+    def test_a_few_are_never_folded(self):
+        out, _ = self.spawns(pm.Output.fold_after)
+        self.assertNotIn("...and ", out)
+
+    def test_verbose_shows_every_one(self):
+        out, _ = self.spawns(9, verbose=True)
+        self.assertEqual(out.count("PROBLEM: A spawn is inside a wall or the floor\n"), 9)
+        self.assertNotIn("...and ", out)
+
+    def test_every_run_folds_on_its_own(self):
+        """ci checks one example after another: a run's count starts at 0."""
+        with fresh_report(), quiet() as (out, _):
+            for name in ("one", "two"):
+                pm.REPORT.begin(Path(TMP.name) / ("%s.map" % name), "check")
+                for _ in range(pm.Output.fold_after):
+                    pm.report("no-sites")
+        self.assertEqual(out.getvalue().count("PROBLEM: The map has no bomb sites\n"), 2 * pm.Output.fold_after)
+        self.assertNotIn("...and ", out.getvalue())
 
 
 # ---------------------------------------------------------------------------
@@ -831,6 +919,46 @@ class Faults(unittest.TestCase):
         status, out, err, log = self.run_main(BrokenPipeError())
         self.assertEqual((status, out, err), (2, "", ""))
         self.assertFalse(log.exists())
+
+    def test_a_fault_outside_a_command(self):
+        """A fault before a command runs (reading the command line, the
+        tool's start) is caught at the very top: entry()."""
+        log = scratch("entry") / "peacemap-error.log"
+
+        def broken_main(argv=None):
+            raise AttributeError("the parser broke")
+        with mock.patch.object(pm, "main", broken_main), mock.patch.object(pm, "ERROR_LOG", log), \
+                quiet() as (out, err):
+            status = pm.entry(["check", "a yard"])
+        self.assertEqual((status, out.getvalue()), (2, ""))
+        self.assertEqual(err.getvalue().count("\n"), 1)
+        self.assertIn("The map tool hit a fault of its own while it was starting (this is not a problem in your "
+                      "map). The details are in %s." % log.resolve(), err.getvalue())
+        self.assertIn("AttributeError: the parser broke", log.read_text(encoding="utf-8"))
+
+        def interrupted(argv=None):
+            raise KeyboardInterrupt()
+        with mock.patch.object(pm, "main", interrupted), quiet() as (out, err):
+            self.assertEqual(pm.entry([]), 2)
+        self.assertEqual(err.getvalue(), "Stopped (Ctrl+C).\n")
+        with quiet() as (out, err):                       # a refused command line is argparse's own exit
+            with self.assertRaises(SystemExit):
+                pm.entry(["no-such-command"])
+
+    def test_the_command_line_entry_is_entry(self):
+        text = (TOOLS / "peacemap.py").read_text(encoding="utf-8")
+        self.assertTrue(text.rstrip().endswith('if __name__ == "__main__":\n    sys.exit(entry())'), text[-200:])
+
+    def test_a_damaged_copy_of_the_tool(self):
+        """The catalogue module missing: one plain line, never a stack trace."""
+        d = scratch("damaged copy")
+        (d / "peacemap.py").write_bytes((TOOLS / "peacemap.py").read_bytes())
+        r = subprocess.run([sys.executable, "-I", str(d / "peacemap.py"), "help"], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=60)
+        err = r.stderr.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 2, err)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("The map tool is incomplete: %s is missing or damaged." % (d / "peacemap_messages.py"), err)
 
 
 class CommandLine(unittest.TestCase):

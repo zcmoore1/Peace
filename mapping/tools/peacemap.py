@@ -82,6 +82,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import urllib.error
@@ -95,8 +96,16 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 sys.dont_write_bytecode = True          # no __pycache__ beside the tools
-import peacemap_messages as messages    # noqa: E402  every message the mapper sees
-from peacemap_messages import Problem, Where   # noqa: E402
+try:
+    import peacemap_messages as messages    # noqa: E402  every message the mapper sees
+    from peacemap_messages import Problem, Where   # noqa: E402
+except Exception:
+    if __name__ != "__main__":
+        raise
+    # a damaged copy of the tool: said plainly, never as a stack trace
+    sys.stderr.write("The map tool is incomplete: %s is missing or damaged. Get the repository's copy back "
+                     "(git checkout -- mapping/tools), then try again.\n" % (TOOLS / "peacemap_messages.py"))
+    sys.exit(2)
 
 MAPPING = TOOLS.parent
 REPO = MAPPING.parent
@@ -238,9 +247,35 @@ class Output:
     a <pointmsg> alone, listed there too: a click marks the point."""
     link = None
     held = None
+    # The console shows this many paragraphs of one problem (one catalogue
+    # id) in a run; the rest are counted and named in one short paragraph
+    # (fold_flush), so a room where every attackers' spawn sees every
+    # defenders' spawn is not a page of the same words. Radiant's list and
+    # the problems file still get every one. None: show them all (--verbose).
+    fold_after = 3
 
     def __init__(self):
         self.said = {"problem": 0, "note": 0}
+        self.shown = {}                 # id -> paragraphs printed in this run
+        self.folded = {}                # id -> [severity, title, places not printed]
+
+    def fold_reset(self):
+        self.fold_flush()
+        self.shown = {}
+
+    def fold_flush(self):
+        """Says, in one paragraph for each problem, how many more were found
+        than were printed and where they are."""
+        folded, self.folded = self.folded, {}
+        for severity, title, places in folded.values():
+            unique = list(dict.fromkeys(places))
+            shown = [p.replace(" ", "\0") for p in unique[:12]]       # a place is never split over two lines
+            more = " and %d more places" % (len(unique) - len(shown)) if len(unique) > len(shown) else ""
+            text = ("...and %d more %s \"%s\", at %s%s. Radiant's build list and the tool's window show each one "
+                    "in full." % (len(places), "problems like" if severity == "problem" else "notes like", title,
+                                  ", ".join(shown), more))
+            print("\n".join(textwrap.wrap(text, width=100, subsequent_indent="    ", break_long_words=False,
+                                          break_on_hyphens=False)).replace("\0", " ") + "\n", flush=True)
 
     def counted(self, since=None):
         """(problems, notes) said so far, or since an earlier counted()."""
@@ -250,6 +285,8 @@ class Output:
         return now[0] - since[0], now[1] - since[1]
 
     def line(self, text, level=1, select=None, point=None):
+        if self.folded:
+            self.fold_flush()
         print(text, flush=True)
         if not self.link:
             return
@@ -275,7 +312,12 @@ class Output:
         self.said[p.severity] = self.said.get(p.severity, 0) + 1
         if line is None:
             line = getattr(p, "line", None)
-        print(p.paragraph(defaults) + "\n", flush=True)
+        printed = self.shown.get(p.id, 0)
+        if self.fold_after is None or printed < self.fold_after:
+            self.shown[p.id] = printed + 1
+            print(p.paragraph(defaults) + "\n", flush=True)
+        else:
+            self.folded.setdefault(p.id, [p.severity, p.texts(defaults)[0], []])[2].append(p.where.short())
         if not self.link:
             return
         self._flush(2)
@@ -297,6 +339,8 @@ class Output:
 
     def error(self, text):
         """An error that ends the run: stderr, and Radiant's last line."""
+        if self.folded:
+            self.fold_flush()
         print(text, file=sys.stderr, flush=True)
         if self.link:
             self._flush(2)
@@ -348,10 +392,14 @@ def report(id, where=None, extra=None, line=None, **fields):
     return p
 
 
+REVIEW_COMMANDS = ("balance", "timings", "audit")      # their findings go to NAME.review.json
+
+
 class Report:
     """The problems of one command about one map, written at the end to
     NAME.problems.json beside it (peacemap_messages.problems_path) for the
-    tool's window: what was found, where, and how to fix it."""
+    tool's window: what was found, where, and how to fix it. The balance
+    review's (optional, it stops nothing) go to NAME.review.json instead."""
 
     def __init__(self):
         self.map = None
@@ -368,6 +416,11 @@ class Report:
         self.items = []
         self.modes = []
         self.summary = ""
+        OUT.fold_reset()
+
+    @property
+    def kind(self):
+        return "review" if self.command in REVIEW_COMMANDS else "problems"
 
     def defaults(self):
         """Fields every message may use: the map's name."""
@@ -384,17 +437,20 @@ class Report:
         """Writes the problems file; returns its path (None without a map)."""
         if self.map is None:
             return None
+        OUT.fold_flush()
         problems = [p.to_json(self.defaults()) for p in self.items]
-        if status == 0:
-            result = "notes" if any(p["severity"] == "note" for p in problems) else "fine"
-        elif status == 1:
-            result = "problems"
-        else:
+        if status not in (0, 1):
             result = "could not"
-        data = {"version": messages.PROBLEMS_VERSION, "map": str(self.map), "name": self.map.stem,
-                "command": self.command, "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+        elif status == 1 or any(p["severity"] == "problem" for p in problems):
+            result = "problems"          # the optional review's are said, though it ends with 0
+        elif problems:
+            result = "notes"
+        else:
+            result = "fine"
+        data = {"version": messages.PROBLEMS_VERSION, "kind": self.kind, "map": str(self.map),
+                "name": self.map.stem, "command": self.command, "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "result": result, "summary": summary or self.summary, "modes": self.modes, "problems": problems}
-        path = messages.problems_path(self.map, ASSETS, SOURCE_MAPS)
+        path = messages.problems_path(self.map, ASSETS, SOURCE_MAPS, self.kind)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             messages.write_problems(path, data)
@@ -1748,17 +1804,18 @@ def mirror_tree(src, dst, skip=lambda p: False, keep=()):
 def install_gamepack(layout):
     games = layout["app"] / "gamepacks" / "games"
     if not games.is_dir():
-        raise EnvError("%s has no gamepacks/games/ folder: is it a NetRadiant-custom folder?" % layout["app"])
+        raise EnvError("the editor in %s is not a complete NetRadiant-custom (it has no gamepacks folder) - run "
+                       "peace setup, which gets the editor again" % layout["app"])
     if not os.access(str(games), os.W_OK):
-        raise EnvError("%s is not writable (an AppImage's own folders are read-only): use an extracted "
-                       "copy, e.g. 'peacemap.py editor'" % games)
+        raise EnvError("the tool cannot add Peace's settings to the editor in %s (that folder cannot be written "
+                       "to) - run peace setup, which gets a copy of the editor the tool can use" % games)
     shutil.copy2(str(GAMEPACK / "games" / GAMEFILE), str(games / GAMEFILE))
     packdir = layout["app"] / "gamepacks" / GAMEFILE
     mirror_tree(GAMEPACK / GAMEFILE, packdir, skip=lambda p: p.name.endswith(".in"),
                 keep=("default_build_menu.xml",))
     menu, var = render_build_menu()
     (packdir / "default_build_menu.xml").write_text(menu, encoding="utf-8")
-    note("gamepack installed in %s (Build menu runs %s)" % (layout["app"] / "gamepacks", var))
+    note("Radiant has Peace's settings, entities and Build menu.")
     refresh_menu_copies(layout, var)
 
 
@@ -1783,14 +1840,15 @@ def refresh_menu_copies(layout, var):
         text = copy.read_text(encoding="utf-8", errors="replace")
         m = re.search(r'(<var name="peacemap">)(.*?)(</var>)', text, re.S)
         if not m:
-            warn("%s is a customised Build menu without Peace's [peacemap] variable; Radiant uses it "
-                 "instead of Peace's menu: delete it to get Peace's menu back" % copy)
+            warn("Radiant uses your own Build menu, %s, instead of Peace's, and it cannot run the map tool: "
+                 "delete that file to get Peace's menu back" % copy)
             continue
         if xml_unescape(m.group(2)) == var:
             continue
-        backup_copy(copy)                       # the mapper's own menu: kept before it is changed
+        kept = backup_copy(copy)                # the mapper's own menu: kept before it is changed
         copy.write_text(text[:m.start(2)] + wanted + text[m.end(2):], encoding="utf-8")
-        note("refreshed the [peacemap] variable in your customised Build menu %s" % copy)
+        note("Your own Build menu, %s, now runs this copy of the map tool (the menu as it was is kept as %s)."
+             % (copy, shown(kept)))
 
 
 def xml_unescape(s):
@@ -2313,22 +2371,29 @@ class Leak:
                 pic.rect(x0, y0, max(x1, x0 + 1), max(y1, y0 + 1), colour)
         red, yellow, white = (236, 44, 40), (255, 210, 0), (240, 240, 240)
 
-        def label(x, y, gap, text, colour):
-            """A label beside a mark, on its left where the right has no room."""
+        def label(x, y, gap, text, colour, dy=0):
+            """A label beside a mark, on its left where the right has no room;
+            dy moves it up (negative) or down."""
             width = 6 * len(text)
             left = x + gap + width > w - 2
-            pic.text(x - gap - width if left else x + gap, y - 3, text, colour, outline=(0, 0, 0))
+            pic.text(x - gap - width if left else x + gap, y - 3 + dy, text, colour, outline=(0, 0, 0))
         for a, b in zip(pts, pts[1:]):
             pic.line(*(px(a[0], a[1]) + px(b[0], b[1])), red, 1)
         sx, sy = px(pts[0][0], pts[0][1])
         pic.circle(sx, sy, 7, white)
         pic.circle(sx, sy, 8, white)
-        label(sx, sy, 11, "START (OUTSIDE)", white)
+        # the line usually starts just outside the gap: their labels then go
+        # above and below the marks, the start's on the side away from the gap
+        start_dy = gap_dy = 0
         if self.gap:
             gx, gy = px(self.gap[0], self.gap[1])
+            if abs(gx - sx) < 120 and abs(gy - sy) < 24:
+                start_dy, gap_dy = (-10, 10) if sy <= gy else (10, -10)
+        label(sx, sy, 11, "START (OUTSIDE)", white, start_dy)
+        if self.gap:
             for r in (9, 10, 11):
                 pic.circle(gx, gy, r, yellow)
-            label(gx, gy, 14, "GAP", yellow)
+            label(gx, gy, 14, "GAP", yellow, gap_dy)
         ex, ey = px(pts[-1][0], pts[-1][1])
         pic.dot(ex, ey, 4, red)
         label(ex, ey, 9, "ENTITY %d" % self.entity.num if self.entity is not None else "ENTITY", red)
@@ -2966,6 +3031,18 @@ def old_verdict(command, errors, warnings):
         say("%s: FAIL (%d errors, %d warnings)" % (command, errors, warnings), 3)
     else:
         say("%s: PASS (%d warnings)" % (command, warnings))
+
+
+def review_part_end(command, summary, errors, warnings, args):
+    """The last line of a part of the balance review (timings, audit), and
+    its exit status. Under the older name it is a check, as it always was:
+    red with problems, 1, and the old verdict line. As part of peace balance
+    (args.optional) the review is optional: its findings are said (in a
+    warning's colour in Radiant) and stop nothing, 0."""
+    optional = getattr(args, "optional", False)
+    say(summary, 1 if not errors else 2 if optional else 3)
+    old_verdict(command, errors, warnings)
+    return 0 if optional else (1 if errors else 0)
 
 
 def counted(problems, notes):
@@ -3681,13 +3758,26 @@ CHECKER_WORDS = [
 ]
 
 
+# The review's own report (audit_report) marks a kind of finding as the
+# checker's ERROR or WARN, and starts with what each part cost
+REVIEW_WORDS = [
+    (re.compile(r"\(ERROR\)"), "(problems)"),
+    (re.compile(r"\(WARN\)"), "(notes)"),
+    (re.compile(r"^cost: graph "), "time taken: where players can go "),
+]
+
+
 def review_line(text):
     """A line of the balance review's own report: in plain words for the
     mapper's command (peace balance); as it always was for the older names
     (timings, audit), whose output the workflow reads."""
     if RUNNING != "balance":
         return text
-    return text[:len(text) - len(text.lstrip())] + plain_checker_text(text)
+    indent = text[:len(text) - len(text.lstrip())]
+    text = plain_checker_text(text)
+    for rx, words in REVIEW_WORDS:
+        text = rx.sub(words, text)
+    return indent + text
 
 
 def plain_checker_text(text):
@@ -4669,9 +4759,8 @@ def cmd_timings(args):
     if args.json:
         say("Where players can go and the routes, as JSON: %s" % args.json)
     errors += sum(1 for p in problems if p.severity == "problem")
-    say("Balance review, part 1 of 2 (times): %s." % counted(errors, warnings), 3 if errors else 1)
-    old_verdict("timings", errors, warnings)
-    return 1 if errors else 0
+    return review_part_end("timings", "Balance review, part 1 of 2 (times): %s." % counted(errors, warnings),
+                           errors, warnings, args)
 
 
 # ---------------------------------------------------------------------------
@@ -5277,9 +5366,8 @@ def cmd_audit(args):
         say("The review's data, as JSON: %s" % args.json)
     say("The sight lines took %.1f s to review." % (time.time() - started))
     errors += sum(1 for p in problems if p.severity == "problem")
-    say("Balance review, part 2 of 2 (sight lines): %s." % counted(errors, warnings), 3 if errors else 1)
-    old_verdict("audit", errors, warnings)
-    return 1 if errors else 0
+    return review_part_end("audit", "Balance review, part 2 of 2 (sight lines): %s." % counted(errors, warnings),
+                           errors, warnings, args)
 
 
 # ---------------------------------------------------------------------------
@@ -6360,17 +6448,30 @@ def cmd_check(args):
 
 
 def cmd_balance(args):
-    """The optional balance review: today's timings and audit, as they are."""
+    """The optional balance review: today's timings and audit, as they are.
+    What it finds stops nothing (exit 0; its findings go to NAME.review.json,
+    not to the map's problems); a map that does not build stops it (1), and
+    a review that cannot run is the tool's (2)."""
     path = resolve_map(args.map)
     REPORT.begin(path, "balance")
     say("Balance review of %s (optional: nothing in it stops the map being played or added to the game)."
         % path.stem)
     before = OUT.counted()
-    a = cmd_timings(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
-    b = cmd_audit(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None))
+    for part in (cmd_timings, cmd_audit):
+        if part(argparse.Namespace(map=str(path), gametype="arena", image=None, json=None, grid=None,
+                                   optional=True)):
+            conclude("No balance review of %s: the map does not build (see above)." % path.stem, 3)
+            return 1
     problems, notes = OUT.counted(before)
-    conclude("Balance review of %s: %s." % (path.stem, counted(problems, notes)), 3 if max(a, b) else 1)
-    return max(a, b)
+    if problems:
+        found = "%s to look at" % counted(problems, notes)
+    elif notes:
+        found = "%d note%s to look at" % (notes, "" if notes == 1 else "s")
+    else:
+        found = "nothing to look at"
+    conclude("Balance review of %s: %s. The review is optional: nothing in it stops the map being played or "
+             "added to the game." % (path.stem, found), 2 if problems else 1)
+    return 0
 
 
 def cmd_window(args):
@@ -6561,8 +6662,8 @@ def start_game(bsp, name, mode, gt, setup, dedicated, seconds, started, parts, v
     cmd += ["+set", "sv_pure", "0", "+set", "vm_game", "0", "+set", "vm_cgame", "0", "+set", "vm_ui", "0",
             "+set", "g_gametype", str(gt), "+devmap", name,
             "+spawndummy"] + (["blue"] if gt >= GT_TEAM else [])
-    note("starting the game in %s (%s)%s" % (name, MENU[mode], ", with S&D's solo practice settings and a "
-                                             "defending dummy" if mode == "sd" else ""))
+    note("starting the game in %s (%s)%s" % (name, MENU[mode], ": you attack, a training dummy defends, with "
+                                             "the practice settings for playing alone" if mode == "sd" else ""))
     PLAY_LOG.parent.mkdir(parents=True, exist_ok=True)
     # The game's console comes through its output; a Windows client (a
     # window program) may print it nowhere, so the console's own log in the
@@ -7115,6 +7216,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     global RUNNING
     RUNNING = args.command
+    if getattr(args, "verbose", False):
+        OUT.fold_after = None                 # --verbose: every problem in full on the console too
     if args.command == "help":
         if args.topic:
             topic = sub.choices.get(args.topic)
@@ -7199,5 +7302,19 @@ COMMAND_VERBS = {
 }
 
 
+def entry(argv=None):
+    """The tool's start: main(), with a fault outside a command's own code
+    (main says those itself) said as one plain line too, its details in
+    mapping/peacemap-error.log, never as a stack trace."""
+    try:
+        return main(argv)
+    except KeyboardInterrupt:
+        print("Stopped (Ctrl+C).", file=sys.stderr)
+        return 2
+    except Exception:
+        print(messages.report_fault(ERROR_LOG, "was starting", argv), file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())

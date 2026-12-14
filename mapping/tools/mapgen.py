@@ -288,13 +288,15 @@ class Game(object):
         try:
             text = header.read_text(encoding="latin-1")
         except OSError:
-            raise MapError(["cannot read %s: run mapgen.py from the Peace repo "
-                            "(or pass --root)" % header])
+            raise MapError(["the game's file %s cannot be read, and the room's sizes come from it: this "
+                            "copy of Peace is incomplete - get a fresh one (git pull), or give mapgen.py "
+                            "the Peace folder with --root" % header])
 
         def define(name):
             m = re.search(_DEFINE_RE % name, text, re.M)
             if not m:
-                raise MapError(["%s has no #define %s" % (header, name)])
+                raise MapError(["the game's file %s does not give %s, which the room's sizes come "
+                                "from - get a fresh copy of Peace (git pull)" % (header, name)])
             return int(m.group(1))
 
         # The player box: -PLAYER_WIDTH..PLAYER_WIDTH, MINS_Z..DEFAULT_HEIGHT
@@ -309,8 +311,9 @@ class Game(object):
         self.shaders = {}  # name without "textures/" -> set of surfaceparms
         scripts = self.assets / "scripts"
         if not scripts.is_dir():
-            raise MapError(["cannot find %s: run mapgen.py from the Peace repo "
-                            "(or pass --root)" % scripts])
+            raise MapError(["the folder %s, which says what each of Peace's textures is, is not "
+                            "there: this copy of Peace is incomplete - get a fresh one (git pull), or "
+                            "give mapgen.py the Peace folder with --root" % scripts])
         for path in sorted(scripts.glob("*.shader")):
             self._parse_shaders(path.read_text(encoding="latin-1"))
 

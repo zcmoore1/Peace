@@ -635,7 +635,7 @@ def plan_from_map(mapfile, title, w=W, h=H):
     drawn from it."""
     brushes, entities = read_map_plan(Path(mapfile).read_text(encoding="utf-8", errors="replace"))
     if not brushes:
-        raise ValueError("%s has no brushes to draw" % mapfile)
+        raise ValueError("%s has nothing to draw: it has no brushes (walls, floors and such)" % mapfile)
     floors = []
     for e in entities:
         if e.get("classname") not in SPAWNS:

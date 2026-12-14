@@ -723,16 +723,21 @@ def load_problems(path):
 # Faults of the tool itself: never a stack trace on the screen
 # ---------------------------------------------------------------------------
 
-def report_fault(log, doing="was working", argv=None):
-    """Call inside an except block. Appends the details of the exception to
-    the log file and returns one plain line saying what failed and where the
+def report_fault(log, doing="was working", argv=None, exc_info=None):
+    """Call inside an except block (or give exc_info, the exception's
+    (type, value, traceback)). Appends the details of the exception to the
+    log file and returns one plain line saying what failed and where the
     details are (the log's full path)."""
     log = Path(log).resolve()
     try:
+        log.parent.mkdir(parents=True, exist_ok=True)
         with open(str(log), "a", encoding="utf-8") as f:
             f.write("==== %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
-                                      " ".join(sys.argv if argv is None else argv)))
-            traceback.print_exc(file=f)
+                                      " ".join(str(a) for a in (sys.argv if argv is None else argv))))
+            if exc_info and exc_info[0] is not None:
+                traceback.print_exception(exc_info[0], exc_info[1], exc_info[2], file=f)
+            else:
+                traceback.print_exc(file=f)
         where = "The details are in %s" % log
     except OSError:
         where = "Its details could not be saved in %s" % log
@@ -740,12 +745,19 @@ def report_fault(log, doing="was working", argv=None):
             % (doing, where))
 
 
-def install_tk_handler(root, log, show):
-    """For the tool's window: a fault in a button's code is logged and shown
-    as one plain line (show(line)), never as a stack trace."""
-    def handler(*_exc):
-        show(report_fault(log, "ran the window"))
+def install_tk_handler(root, log, show, doing="ran the window"):
+    """For the tool's window: a fault in a button's or a timer's code (Tk
+    calls root.report_callback_exception with it) is logged and shown as one
+    plain line (show(line)), never as a stack trace. A fault in show itself
+    goes no further than the log."""
+    def handler(*exc):
+        line = report_fault(log, doing, exc_info=exc if len(exc) == 3 else None)
+        try:
+            show(line)
+        except Exception:
+            report_fault(log, "showed a fault")
     root.report_callback_exception = handler
+    return handler
 
 
 def run_safely(log, doing, fn, *args, **kw):

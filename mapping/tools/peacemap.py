@@ -361,8 +361,8 @@ class Report:
         self.summary = ""
 
     def begin(self, mapfile, command):
-        """Starts the report for mapfile (a .map or .bsp); a command about
-        another map first finishes the one before it (ci)."""
+        """Starts the report for mapfile (a .map or .bsp), dropping what was
+        not finished; ci starts and finishes one for each example."""
         self.map = Path(mapfile).resolve() if mapfile else None
         self.command = command
         self.items = []
@@ -6744,7 +6744,8 @@ def cmd_add_to_game(args):
             shots.draw_map_levelshot(mapfile, block.get("longname", name) if block else name, shot)
             pictures = [shot]
         except (ValueError, OSError) as e:
-            warn("no picture for the menu: %s" % e)
+            warn("the game's menu gets no picture of %s (%s): it shows its \"unknown map\" picture instead"
+                 % (name, e))
             pictures = []
     record_file = ADDED / (name + ".json")
     record = {"map": name, "files": [], "folders": []}
@@ -6875,22 +6876,60 @@ MAPPER_COMMANDS = ["setup", "new", "edit", "build", "play", "check", "add-to-gam
                    "balance", "window", "help"]
 
 
+def plain_argument_error(prog, message):
+    """argparse's complaint about a command line (its wording is the same
+    in every Python from 3.9) in plain words; one it does not know as it is."""
+    m = re.match(r"argument (\S+): invalid choice: '?(.*?)'? \(choose from (.*)\)$", message)
+    if m:
+        option, value, choices = m.groups()
+        names = [c.strip().strip("'\"") for c in choices.split(",")]
+        return "%s %s is not one of its choices, which are %s" % (option, value, ", ".join(
+            "%s (%s)" % (c, messages.MODE_NAMES[c]) if c in messages.MODE_NAMES else c for c in names))
+    m = re.match(r"the following arguments are required: (.*)$", message)
+    if m:
+        if m.group(1).split(",")[0].strip().lower() == "name":
+            return "give the new map a name, for example: %s dust_yard" % prog
+        return "give the map's name, for example: %s my_map" % prog
+    m = re.match(r"unrecognized arguments: (.*)$", message)
+    if m:
+        return "%s does not take %s (peace help says what each command takes)" % (
+            "the command" if prog == "peace" else prog, m.group(1))
+    m = re.match(r"argument (\S+): invalid \w+ value: '?(.*?)'?$", message)
+    if m:
+        return "%s takes a number, not %s" % m.groups()
+    m = re.match(r"argument (\S+): expected one argument$", message)
+    if m:
+        return "%s needs a value after it" % m.group(1)
+    return message
+
+
 class Parser(argparse.ArgumentParser):
     """argparse, with a plain line for a command that does not exist (its
-    own lists every command, the hidden older names too)."""
+    own lists every command, the hidden older names too) and for the rest
+    of what it refuses."""
 
     def error(self, message):
         if "invalid choice" in message and self.prog == "peace":
-            m = re.search(r"invalid choice: '([^']*)'", message)
+            m = re.search(r"invalid choice: '?([^' ]*)'?", message)
             message = "there is no command %s - the commands are %s (peace help explains them)" % (
                 m.group(1) if m else "like that", ", ".join(MAPPER_COMMANDS))
+        else:
+            message = plain_argument_error(self.prog, message)
         self.print_usage(sys.stderr)
-        self.exit(2, "peace: %s\n" % message)
+        self.exit(2, "%s: %s\n" % (self.prog, message))
+
+
+class CommandParser(argparse.ArgumentParser):
+    """A command's own arguments, refused in plain words."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, "%s: %s\n" % (self.prog, plain_argument_error(self.prog, message)))
 
 
 def main(argv=None):
     ap = Parser(prog="peace", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="command", metavar="COMMAND", parser_class=argparse.ArgumentParser)
+    sub = ap.add_subparsers(dest="command", metavar="COMMAND", parser_class=CommandParser)
 
     def add(name, help_text, gametype=None, hidden=False):
         """A command. Every one takes --connect (Radiant's Build menu passes

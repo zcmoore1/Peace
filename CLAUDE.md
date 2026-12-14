@@ -1586,8 +1586,8 @@ entries per array, a six-bit perk mask and ten weapon flag bits.
   fired latch (1), previous action buttons (3), cancel return acknowledgement,
   swap edge latch, post-throw recovery, `WA_LEFT_EMPTY`, and `WA_ATTACK_HELD`
   (the last step's trigger, MW2's `pm->oldcmd`, for a reload's fresh press;
-  written every step and kept through a freeze). Protocol 95 (GAME_VERSION
-  -25) requires client, server and all modules rebuilt together. Older
+  written every step and kept through a freeze). Protocol 96 (GAME_VERSION
+  -27) requires client, server and all modules rebuilt together. Older
   builds/demos are incompatible.
 - `weaponShotCount` — MW2's `weapState[hand].weaponShotCount` (ps+0x200, its
   netfield's 3 bits, 0x742600): the shots of this pull of the trigger, 0 to

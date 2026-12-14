@@ -95,19 +95,20 @@ run at Assault 180.5, Sniper 190, Demolition 152 and Support 190. Aiming also
 takes the gun in hand's MW2 `adsMoveSpeedScale` (SPAS-12 2, the rest 1).
 
 Attachment choices are now per gun in Create Class. Capacity and compatibility
-are validated on the server as part of the saved class. They apply to spawn
-loadouts, not to looted guns: pickup instances keep the attachments they carried.
+are validated on the server as part of the saved class. They apply on spawn
+and on a Deadweight grant. Pickup instances keep the attachments they carried.
 Removing Second Nature trims attachments to the remaining capacity. Duplicate
 perks/attachments are rejected rather than stacked.
 
 Class serialization version 2 adds the two attachment masks; version 1 classes
-still load and inherit the old `cg_sight` preference at spawn. New editor saves
+still load and inherit the old `cg_sight` preference at each grant. New editor saves
 store explicit choices, so changing `cg_sight` will not overwrite them. The active
 perk mask is a predicted/replayed playerstate field. The current build uses **protocol 96 / game -27**. The two ammo arrays
 have 25 entries each. The perk mask has six bits and `weapFlags` has ten,
 including independent disables for weapons, selection, offhands and use.
-Only the server holds the reply ticket, chosen kit and deadline. Snapshots
-and killcams carry the restrictions and the bar in the existing use stats.
+The server sends a ticket with the picker and checks it on reply. It keeps
+the chosen kit and deadline in the server client record. Snapshots and
+killcams carry the restrictions and the bar in the existing use stats.
 
 Game -26 moved sprint and aim before movement under protocol 95.
 Protocol 95 / game -25 added `PWF_RELOAD_TOOK_DELAY` to `weapFlags`
@@ -137,8 +138,7 @@ added MW2's `grenadeTimeLeft` playerstate field,
 and protocol 84 / game -13 the Tactical Insertion's 3-bit use hint type.
 Rebuild the executable, server and all modules together. A saved class stores
 raw weapon numbers, so a Tactical Insertion class saved in baseq3 (17) is not
-the same number in missionpack (20), as for every appended weapon. Changing
-class during a life takes effect only at the next spawn.
+the same number in missionpack (20), as for every appended weapon.
 
 Custom names allow 1–23 letters, numbers, spaces, hyphens and underscores. Leaving
 an edited draft requires confirming discard. Editing an already selected class updates its next-spawn
@@ -166,7 +166,9 @@ using the supplied controller config. Classes can also be selected with
 In a match, press Escape and choose **CHANGE CLASS**, or enter `class` in the
 console. Highlight a saved class and activate it with Enter/A or a mouse click
 to equip it and resume the match. `class 4` directly selects the first saved custom
-class. The new loadout arrives on the next spawn (next round in S&D), not instantly.
+class. Outside the Deadweight picker these selections take effect on the
+next spawn (next round in S&D). During a picker they select the current
+life's kit and leave the spawn selection alone.
 
 ### G19 Tactical Knife
 
@@ -473,11 +475,13 @@ next spawn is there (never in S&D), its owner picks it up with use and enemies
 smash it with use or 21 damage; see `dev/TACTICAL_INSERTION.md`.
 
 Only the selected validated definition is sent in `peace_loadout` userinfo.
-`peace_class_0`–`peace_class_4` stay local. The server rejects malformed names,
+`peace_class_0`–`peace_class_4` stay local. Deadweight sends the chosen
+preset index or one serialized custom kit in `dwselect` with the ticket.
+The server rejects malformed names,
 invalid guns, duplicate slots, unsupported perks, and impossible counts without
 partially replacing the last valid selection.
 
-The ten-bit `weaponAction` field is carried by playerstate deltas so prediction
+The eleven-bit `weaponAction` field is carried by playerstate deltas so prediction
 replays do not forget a tap or replay it twice. So is MW2's `grenadeTimeLeft`
 (signed 16 bits, protocol 85): the fuse of the offhand in hand, written on
 both sides by pmove and zeroed by the server at the throw or the death drop;
@@ -493,14 +497,20 @@ and the engine drops the game (`VM_ExplicitArgBlock`) rather than let a pose,
 or the entity carrying it, run past the QVM's memory.
 
 This UI and gameplay validation target Peace/baseq3. The legacy Team Arena
-missionpack builds but does not have this class menu. Its equipment capacity and
-positional tables are fixed in protocol 72: 24 ammo entries and a full-width
-inventory mask. Both builds run the shared class/action regression tests.
+missionpack uses the console for the picker. Both builds use protocol 96
+with 25 ammo entries per array and a full-width inventory mask.
 
 ## Checks
 
-Run `dev/tests/run-loadouts.cmd` from the VS native tools prompt, or
-`sh dev/tests/run-loadouts.sh` on Linux. These exercise the real gameplay,
+Run `sh dev/tests/run-deadweight.sh` and repeat with
+`DEADWEIGHT_TEST_FLAGS=-DMISSIONPACK`. The suite drives the client, server,
+prediction, snapshot codec, spectator view and killcam at 8, 16 and 33 ms.
+
+Run `sh dev/tests/run-loadouts.sh` on Linux for the full loadout suite.
+The standalone Windows runners `run-loadouts.cmd` and `run-snd.cmd` can
+stop at the menu and HUD links because MSVC resolves unused engine
+references before dropping those functions. The Linux suite uses GNU ld
+to discard unused functions. Its checks exercise the real gameplay,
 menu callbacks, real menu input/stack, archived cvar boundary, playerstate codec
 and pose layers. Menu checks cover mouse hitboxes, directional gamepad navigation,
 nested Back, dirty-draft confirmation, perk/weapon compatibility, all five custom
